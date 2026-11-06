@@ -26,7 +26,10 @@ local function first_result(response)
     end
 end
 
---- Return the first line of a hover result, truncated to MAX_HOVER_CHARS.
+--- Return the signature line of a hover result, truncated to MAX_HOVER_CHARS.
+--- Rust servers answer with Markdown: a leading blank line, a code fence and a
+--- container line come before the signature, so skip them and prefer the line
+--- that holds a function signature.
 ---@param result any
 ---@return string?
 local function hover_text(result)
@@ -41,11 +44,22 @@ local function hover_text(result)
         return nil
     end
 
-    local first_line = vim.trim(contents:match '^[^\n]*' or '')
-    if first_line == '' then
+    local first_line, signature
+    for line in contents:gmatch '[^\n]*' do
+        line = vim.trim(line)
+        if line ~= '' and line:sub(1, 3) ~= '```' then
+            first_line = first_line or line
+            if not signature and (line:find('fn ', 1, true) or line:find('fn(', 1, true)) then
+                signature = line
+            end
+        end
+    end
+
+    local chosen = signature or first_line
+    if not chosen then
         return nil
     end
-    return vim.fn.strcharpart(first_line, 0, MAX_HOVER_CHARS)
+    return vim.fn.strcharpart(chosen, 0, MAX_HOVER_CHARS)
 end
 
 --- Symbol kinds whose names are listed on their parent's line instead of taking
@@ -186,35 +200,47 @@ local function collect_context(bufnr, row, col, config)
         end
     end
 
-    if config.call_signature and config.async_workspace then
+    if config.call_signature then
         local cursor_line = vim.api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ''
-        local called_name = cursor_line:match '([%a_][%w_]*)%s*%('
-        if called_name and not symbol_names[called_name] then
+        local name_start, called_name = cursor_line:match '()([%a_][%w_]*)%s*%('
+        if called_name then
             local signature = workspace_cache[called_name]
             if signature == nil then
                 signature = false
-                local symbols = first_result(vim.lsp.buf_request_sync(bufnr, 'workspace/symbol', {
-                    query = called_name,
-                }, config.timeout_ms))
-                local match
-                for _, symbol in ipairs(type(symbols) == 'table' and symbols or {}) do
-                    if symbol.name == called_name then
-                        match = symbol
-                        break
+                -- The cursor sits in the argument list, so hover the called
+                -- name itself.
+                signature = hover_text(first_result(vim.lsp.buf_request_sync(bufnr, 'textDocument/hover', {
+                    textDocument = { uri = uri },
+                    position = { line = row, character = name_start - 1 },
+                }, config.timeout_ms))) or false
+
+                if not signature and config.async_workspace and not symbol_names[called_name] then
+                    local symbols = first_result(vim.lsp.buf_request_sync(bufnr, 'workspace/symbol', {
+                        query = called_name,
+                    }, config.timeout_ms))
+                    local match
+                    for _, symbol in ipairs(type(symbols) == 'table' and symbols or {}) do
+                        if symbol.name == called_name then
+                            match = symbol
+                            break
+                        end
+                    end
+                    if match and match.location and match.location.range then
+                        local location = match.location
+                        local target_bufnr = vim.uri_to_bufnr(location.uri)
+                        vim.fn.bufload(target_bufnr)
+                        signature = hover_text(
+                            first_result(vim.lsp.buf_request_sync(target_bufnr, 'textDocument/hover', {
+                                textDocument = { uri = location.uri },
+                                position = {
+                                    line = location.range.start.line,
+                                    character = location.range.start.character,
+                                },
+                            }, config.timeout_ms))
+                        ) or false
                     end
                 end
-                if match and match.location and match.location.range then
-                    local location = match.location
-                    local target_bufnr = vim.uri_to_bufnr(location.uri)
-                    vim.fn.bufload(target_bufnr)
-                    signature = hover_text(first_result(vim.lsp.buf_request_sync(target_bufnr, 'textDocument/hover', {
-                        textDocument = { uri = location.uri },
-                        position = {
-                            line = location.range.start.line,
-                            character = location.range.start.character,
-                        },
-                    }, config.timeout_ms))) or false
-                end
+
                 workspace_cache[called_name] = signature
                 table.insert(workspace_order, called_name)
                 if #workspace_order > MAX_CACHE_ENTRIES then
