@@ -181,12 +181,14 @@ if context_on then
     if not client_id then
         fail('language server start', 'vim.lsp.start returned no client id')
     end
+    ---@cast client_id integer
     local client = vim.lsp.get_client_by_id(client_id)
     if not vim.wait(init_timeout_s * 1000, function()
         return client ~= nil and client.initialized == true
     end, 20) then
         fail('language server initialize', ('client %d not initialized after %d s'):format(client_id, init_timeout_s))
     end
+    ---@cast client vim.lsp.Client
     diag_namespace = vim.lsp.diagnostic.get_namespace(client_id)
     log(
         'rust-analyzer client %d initialized (%s), diagnostics namespace %d',
@@ -272,6 +274,7 @@ end
 ---@param bufnr integer
 ---@return boolean ready
 local function wait_for_index(bufnr)
+    ---@cast client_id integer
     local started = vim.uv.hrtime()
     log('waiting for the workspace index (budget %d s)', index_timeout_s)
     local ok = vim.wait(index_timeout_s * 1000, function()
@@ -377,12 +380,16 @@ local function score(case, output)
     return got == vim.trim(case.expected), got
 end
 
+--- A result plus the text the model wrote, for the debug output.
+---@class bench.ScoredResult : bench.Result
+---@field got string?
+
 ---@param case bench.Case
 ---@param text string?
 ---@param err string?
 ---@param ms number
 ---@param context_chars integer
----@return bench.Result
+---@return bench.ScoredResult
 local function make_result(case, text, err, ms, context_chars)
     local match, got = false, nil
     if not err then
@@ -403,7 +410,7 @@ end
 
 --------------------------------------------------------------------- run
 
-local results = {} ---@type bench.Result[]
+local results = {} ---@type bench.ScoredResult[]
 local pending = 0
 local win = vim.api.nvim_get_current_win()
 
@@ -525,6 +532,7 @@ local function request(index, case, body, context_chars)
 end
 
 if context_on then
+    ---@cast client_id integer
     local first_bufnr = buffer_for(cases[1])
     vim.api.nvim_set_current_buf(first_bufnr)
     local first_client = vim.lsp.get_client_by_id(client_id)
