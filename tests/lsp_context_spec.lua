@@ -1,0 +1,189 @@
+local helpers = require 'tests.helpers'
+
+---@return table
+local function make_cmp_context()
+    return {
+        cursor = { line = 0, col = 0, row = 1 },
+        cursor_before_line = '',
+        cursor_after_line = 'local x = fake_symbol()',
+    }
+end
+
+return {
+    {
+        name = 'utils.get_context leaves lsp_context nil while the provider is disabled',
+        run = function()
+            helpers.setup_root_config()
+
+            local utils = helpers.reload 'minuet.utils'
+            local bufnr = helpers.create_buffer({ 'local x = fake_symbol()' }, { 1, 0 })
+            local context = utils.get_context(make_cmp_context())
+
+            helpers.expect_falsy(context.opts.lsp_context)
+            helpers.expect_falsy(package.loaded['minuet.context.lsp'])
+
+            helpers.delete_buffer(bufnr)
+        end,
+    },
+    {
+        name = 'utils.get_context attaches lsp context when the provider is enabled',
+        run = function()
+            helpers.setup_root_config {
+                context_providers = {
+                    lsp = {
+                        enable = true,
+                    },
+                },
+            }
+
+            local bufnr = helpers.create_buffer({ 'local x = fake_symbol()' }, { 1, 0 })
+            local utils = helpers.reload 'minuet.utils'
+
+            local original_parser = vim.treesitter.get_parser
+            local original_request = vim.lsp.buf_request_sync
+            local original_diagnostic = vim.diagnostic.get
+
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.treesitter.get_parser = function()
+                return nil
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.lsp.buf_request_sync = function(_, method)
+                if method == 'textDocument/documentSymbol' then
+                    return { [1] = { result = { { name = 'fake_symbol', kind = 12, detail = 'value' } } } }
+                end
+                if method == 'textDocument/hover' then
+                    return { [1] = { result = { contents = { kind = 'markdown', value = 'fake hover\nextra' } } } }
+                end
+                return { [1] = { result = {} } }
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.diagnostic.get = function()
+                return { { lnum = 0, severity = vim.diagnostic.severity.ERROR, message = 'fake diagnostic' } }
+            end
+
+            local ok, context = pcall(function()
+                return utils.get_context(make_cmp_context())
+            end)
+
+            vim.treesitter.get_parser = original_parser
+            vim.lsp.buf_request_sync = original_request
+            vim.diagnostic.get = original_diagnostic
+
+            helpers.delete_buffer(bufnr)
+            if not ok then
+                error(context, 0)
+            end
+
+            helpers.expect_match(context.opts.lsp_context, '<editor_context>')
+            helpers.expect_match(context.opts.lsp_context, 'fake_symbol')
+            helpers.expect_match(context.opts.lsp_context, 'fake hover')
+            helpers.expect_match(context.opts.lsp_context, 'line 1: fake diagnostic')
+        end,
+    },
+    {
+        name = 'minuet.context.lsp.collect reuses the cache for the same changedtick',
+        run = function()
+            helpers.setup_root_config {
+                context_providers = {
+                    lsp = {
+                        enable = true,
+                        call_signature = false,
+                    },
+                },
+            }
+
+            local bufnr = helpers.create_buffer({ 'local x = fake_symbol()' }, { 1, 0 })
+            local lsp = helpers.reload 'minuet.context.lsp'
+
+            local original_parser = vim.treesitter.get_parser
+            local original_request = vim.lsp.buf_request_sync
+            local original_diagnostic = vim.diagnostic.get
+            local symbol_requests = 0
+
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.treesitter.get_parser = function()
+                return nil
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.diagnostic.get = function()
+                return {}
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.lsp.buf_request_sync = function(_, method)
+                if method == 'textDocument/documentSymbol' then
+                    symbol_requests = symbol_requests + 1
+                    return { [1] = { result = { { name = 'fake_symbol', kind = 12 } } } }
+                end
+                return nil
+            end
+
+            local ok, first, second = pcall(function()
+                local first_text = lsp.collect(bufnr, {})
+                local second_text = lsp.collect(bufnr, {})
+                return first_text, second_text
+            end)
+
+            vim.treesitter.get_parser = original_parser
+            vim.lsp.buf_request_sync = original_request
+            vim.diagnostic.get = original_diagnostic
+
+            helpers.delete_buffer(bufnr)
+            if not ok then
+                error(first, 0)
+            end
+
+            helpers.expect_match(first, '<editor_context>')
+            helpers.expect_equal(first, second)
+            helpers.expect_equal(symbol_requests, 1)
+        end,
+    },
+    {
+        name = 'minuet.context.lsp.collect keeps the closing tag when the text is truncated',
+        run = function()
+            helpers.setup_root_config {
+                context_providers = {
+                    lsp = {
+                        enable = true,
+                        max_chars = 40,
+                        max_diagnostics = 3,
+                    },
+                },
+            }
+
+            local bufnr = helpers.create_buffer({ 'local x = fake_symbol()' }, { 1, 0 })
+            local lsp = helpers.reload 'minuet.context.lsp'
+
+            local original_request = vim.lsp.buf_request_sync
+            local original_diagnostic = vim.diagnostic.get
+
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.lsp.buf_request_sync = function(_, method)
+                if method == 'textDocument/documentSymbol' then
+                    return { [1] = { result = { { name = 'a_very_long_fake_symbol_name', kind = 12 } } } }
+                end
+                return nil
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.diagnostic.get = function()
+                return {
+                    { lnum = 1, severity = vim.diagnostic.severity.WARN, message = 'a diagnostic message' },
+                }
+            end
+
+            local ok, text = pcall(lsp.collect, bufnr, {})
+
+            vim.lsp.buf_request_sync = original_request
+            vim.diagnostic.get = original_diagnostic
+
+            helpers.delete_buffer(bufnr)
+            if not ok then
+                error(text, 0)
+            end
+
+            helpers.expect_truthy(text)
+            helpers.expect_equal(vim.fn.strchars(text), 40)
+            helpers.expect_match(text, '</editor_context>$')
+        end,
+    },
+}
