@@ -259,6 +259,7 @@ end
 ---   - opts: table - Options indicating if context was truncated:
 ---     - is_incomplete_before: boolean - True if content before cursor was truncated
 ---     - is_incomplete_after: boolean - True if content after cursor was truncated
+---     - lsp_context: string? - Editor context collected from language servers when enabled
 function M.get_context(cmp_context)
     local config = require('minuet').config
 
@@ -275,6 +276,7 @@ function M.get_context(cmp_context)
     local n_chars_before = vim.fn.strchars(lines_before)
     local n_chars_after = vim.fn.strchars(lines_after)
 
+    ---@type minuet.ChatInputExtraInfo
     local opts = {
         is_incomplete_before = false,
         is_incomplete_after = false,
@@ -304,6 +306,16 @@ function M.get_context(cmp_context)
 
             opts.is_incomplete_before = true
             opts.is_incomplete_after = true
+        end
+    end
+
+    local lsp_provider = config.context_providers and config.context_providers.lsp
+    if lsp_provider and lsp_provider.enable then
+        local ok, lsp_context = pcall(function()
+            return require('minuet.context.lsp').collect(0, opts)
+        end)
+        if ok and lsp_context then
+            opts.lsp_context = lsp_context
         end
     end
 
