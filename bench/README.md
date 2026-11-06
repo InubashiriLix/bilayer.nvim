@@ -115,3 +115,87 @@ per-case expected and generated text.
   version, so a case cannot see another case's diagnostics.
 - Only the target text is removed from the buffer; the file on disk is never
   modified.
+
+## Repair benchmark
+
+`bench/repair.lua` measures whether the diagnostics block in the duet repair
+prompt helps a model fix broken Rust code. Every case runs twice:
+
+- `repair` sends the prompt `:Minuet duet repair` builds, which starts with the
+  diagnostics block.
+- `control` sends the same messages with the diagnostics block removed.
+
+The model, sampling settings and editable region are the same, so the
+difference between the two pass rates is the effect of the diagnostics.
+
+Diagnostics come from `cargo check --message-format=json`, not from
+rust-analyzer. In headless Neovim 0.12 rust-analyzer does not deliver
+diagnostics to `vim.diagnostic`; it only answers pull requests, and an explicit
+pull returned an empty list. The harness reads the compiler errors from cargo
+and puts them into the buffer's diagnostics, which is what the plugin reads
+when it builds the repair prompt.
+
+Each case makes one deterministic edit in a real Rust file. The break kinds
+are:
+
+| kind | edit |
+| --- | --- |
+| `field` | rename a field at its use |
+| `method` | rename a method call |
+| `arity` | remove the last argument of a call |
+| `await` | delete the `.await` before a `?` |
+| `path` | rename a call to a function defined in the same file |
+| `str` | pass a string literal where a `String` is expected |
+
+A candidate is used only when `cargo check` reports the expected kind of error
+on the edited line. Candidates that produce no error, an error on another line
+or a different error are skipped and listed in the result file.
+
+The harness copies the project to `BENCH_SCRATCH/project` and uses
+`BENCH_SCRATCH/target` as `CARGO_TARGET_DIR`, so the original project is never
+built or modified. For each case it applies the break, builds the context with
+the diagnostic, sends both prompts, applies each answer at the context range
+and runs `cargo check` again. An arm passes when the crate compiles after its
+answer.
+
+### Running
+
+Needs Neovim 0.12, `cargo`, `curl`, the key at
+`~/.config/sm-ds/siliconflow.key`, and a project whose `target` directory is
+already built.
+
+```sh
+cd /home/inubashiri/proj/neovim-plugin/minuet-ai.nvim
+
+BENCH_PROJECT=/home/inubashiri/proj/codex-auth-switcher \
+BENCH_SCRATCH=/tmp/repair-bench \
+BENCH_CASES=24 \
+nvim --headless --clean -u NONE -c "luafile bench/repair.lua" -c "qa!"
+```
+
+| variable | default | meaning |
+| --- | --- | --- |
+| `BENCH_PROJECT` | required | project root with `Cargo.toml` |
+| `BENCH_SCRATCH` | `/tmp/minuet-repair-bench` | scratch root, outside the project |
+| `BENCH_CASES` | 24 | number of cases |
+| `BENCH_MODEL` | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | model name |
+| `BENCH_MAX_TOKENS` | 4096 | completion budget |
+| `BENCH_TEMPERATURE` | 0 | sampling temperature |
+| `BENCH_TPM` | 200000 | starting tokens-per-minute budget |
+| `BENCH_RESULTS` | `bench/results` | where JSON files go |
+| `BENCH_DEBUG` | 0 | write the first case prompts to the results directory |
+| `BENCH_DEADLINE_S` | 3600 | budget for the whole run |
+| `BENCH_COLD_TARGET` | 0 | 1 skips copying the project `target` directory |
+
+Requests are sent one at a time. A request that keeps failing after its retries
+stops the run with status 2 instead of being scored as a failed repair.
+
+### Output
+
+The printed table has one row per arm with cases, passes, pass rate, prompt
+tokens and completion tokens. The run also prints the delta in percentage
+points, the 60% gate verdict for the repair arm, the mean cost per case and the
+wall-clock time. Each run writes
+`bench/results/repair_n<count>_<timestamp>.json` with both arms, every case and
+the skipped candidates.
+
