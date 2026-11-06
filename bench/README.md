@@ -233,7 +233,8 @@ the skipped candidates.
 ## Recorded results
 
 These are the runs on this machine. The completion runs use
-`Qwen/Qwen3-Coder-30B-A3B-Instruct` with `temperature = 0`. Each number is exact
+`Qwen/Qwen3-Coder-30B-A3B-Instruct` with `temperature = 0`, except the row marked
+chat, which uses `deepseek-ai/DeepSeek-V3.2`. Each number is exact
 matches out of the cases of one arm, and the JSON file is in `bench/results/`
 with the model it used.
 
@@ -244,6 +245,7 @@ with the model it used.
 | `line` | codex-auth-switcher | 200 | 118 (59.0%) | 117 (58.5%) | −0.5 pp |
 | `line` | babel | 200 | 133 (66.5%) | 130 (65.0%) | −1.5 pp |
 | `args` | codex-auth-switcher | 50 | 25 (50.0%) | 24 (48.0%) | −2.0 pp |
+| `args` (chat) | codex-auth-switcher | 50 | 28 (56.0%) | 26 (52.0%) | −4.0 pp |
 | `block` | codex-auth-switcher | 60 | 9 (15.0%) | 8 (13.3%) | −1.7 pp |
 
 The context arm is not idle in these runs. The collected block averages 730
@@ -251,9 +253,9 @@ characters per case in the `line` run, 286 in the `args` run and 222 in the
 `block` run, and the call signature of the called name reaches the prompt in 34
 of the 50 argument cases.
 
-None of the four comparisons shows a gain, and the four deltas are all inside
+None of the five comparisons shows a gain, and the deltas are all inside
 the sampling noise: a 95% interval for the difference is about 7 points for the
-200-case runs, 14 points for the 50-case argument run and 9 points for the
+200-case runs, 14 points for the 50-case argument runs and 9 points for the
 60-case block run. The conclusion these runs support is that the editor context
 does not change completion quality on this model, not that it makes completions
 worse. The `block` line accuracy moved from 61/180 to 67/180, which is +3.3
