@@ -1,7 +1,8 @@
--- Posts one FIM request to SiliconFlow and returns the generated text.
+-- Posts one completion request to SiliconFlow and returns the generated text.
 local M = {}
 
-local END_POINT = 'https://api.siliconflow.cn/v1/completions'
+local FIM_END_POINT = 'https://api.siliconflow.cn/v1/completions'
+local CHAT_END_POINT = 'https://api.siliconflow.cn/v1/chat/completions'
 local KEY_PATH = '~/.config/sm-ds/siliconflow.key'
 
 ---@type string?
@@ -34,17 +35,18 @@ end
 
 --- Write the request body to a temporary file and a curl config to stdin.
 --- The key stays out of argv and out of any file.
+---@param end_point string
 ---@param body table
 ---@param timeout_s number
 ---@return string[] cmd
 ---@return string config
 ---@return string body_path
-local function make_request(body, timeout_s)
+local function make_request(end_point, body, timeout_s)
     request_id = request_id + 1
     local body_path = ('%s/body-%d.json'):format(get_body_dir(), request_id)
     vim.fn.writefile({ vim.json.encode(body) }, body_path)
     local config = table.concat({
-        'url = "' .. END_POINT .. '"',
+        'url = "' .. end_point .. '"',
         'header = "Content-Type: application/json"',
         'header = "Authorization: Bearer ' .. get_api_key() .. '"',
         'data = "@' .. body_path .. '"',
@@ -56,12 +58,14 @@ local function make_request(body, timeout_s)
     return { 'curl', '--config', '-' }, config, body_path
 end
 
---- Send one completion request.
+--- Send one request and return the text of the first choice.
+---@param end_point string
 ---@param body table Request body.
 ---@param timeout_s number
+---@param field 'text'|'message' Where the generated text is in the choice.
 ---@param callback fun(text: string?, err: string?, ms: number)
-function M.complete(body, timeout_s, callback)
-    local cmd, config, body_path = make_request(body, timeout_s)
+local function send(end_point, body, timeout_s, field, callback)
+    local cmd, config, body_path = make_request(end_point, body, timeout_s)
     local started = vim.uv.hrtime()
 
     vim.system(cmd, { stdin = config, text = true, timeout = (timeout_s + 5) * 1000 }, function(result)
@@ -89,13 +93,35 @@ function M.complete(body, timeout_s, callback)
                 return
             end
             local choice = json.choices and json.choices[1]
-            if not choice or type(choice.text) ~= 'string' then
-                callback(nil, 'response has no choices[1].text', ms)
+            local text
+            if field == 'text' then
+                text = choice and choice.text
+            elseif choice and type(choice.message) == 'table' then
+                text = choice.message.content
+            end
+            if type(text) ~= 'string' then
+                callback(nil, 'response has no completion text', ms)
                 return
             end
-            callback(choice.text, nil, ms)
+            callback(text, nil, ms)
         end)
     end)
+end
+
+--- Send one fill-in-the-middle request.
+---@param body table Request body.
+---@param timeout_s number
+---@param callback fun(text: string?, err: string?, ms: number)
+function M.complete(body, timeout_s, callback)
+    send(FIM_END_POINT, body, timeout_s, 'text', callback)
+end
+
+--- Send one chat request.
+---@param body table Request body.
+---@param timeout_s number
+---@param callback fun(text: string?, err: string?, ms: number)
+function M.complete_chat(body, timeout_s, callback)
+    send(CHAT_END_POINT, body, timeout_s, 'message', callback)
 end
 
 return M

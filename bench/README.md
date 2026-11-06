@@ -20,7 +20,15 @@ made the way `complete_openai_fim_base` does it:
 
 The `<editor_context>` block is therefore the only difference between the two
 arms. The endpoint is SiliconFlow's standard FIM endpoint with
-`Qwen/Qwen3-Coder-30B-A3B-Instruct`.
+`Qwen/Qwen3-Coder-30B-A3B-Instruct`; `BENCH_MODEL` overrides the model name.
+
+`BENCH_PROVIDER=chat` sends the plugin's chat request instead. The body is
+built the way `complete_openai_base` does it: the system prompt, the few-shot
+messages and the chat input rendered by the plugin are sent as `messages` to
+SiliconFlow's chat endpoint. The chat input template renders the same
+`<editor_context>` block, so it is still the only difference between the two
+arms. The request uses `temperature = 0`, `stream = false` and `max_tokens`
+from `BENCH_MAX_TOKENS`, and the reply is scored the same way.
 
 ## Experiments
 
@@ -92,6 +100,8 @@ file in `bench/results/`, the delta is printed too.
 | --- | --- | --- |
 | `BENCH_EXPERIMENT` | required | `line`, `args` or `block` |
 | `BENCH_PROJECT` | required | project root with `Cargo.toml` |
+| `BENCH_PROVIDER` | `fim` | `fim` sends the fill-in-the-middle request, `chat` sends the plugin's chat request |
+| `BENCH_MODEL` | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | model name |
 | `BENCH_CONTEXT` | `on` | `on` or `off` |
 | `BENCH_CASES` | 200 / 50 / 60 | number of cases |
 | `BENCH_CONCURRENCY` | 2 | parallel requests |

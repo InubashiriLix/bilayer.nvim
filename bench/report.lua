@@ -75,6 +75,7 @@ function M.find_peer(meta, context_on)
             ok
             and type(json) == 'table'
             and json.experiment == meta.experiment
+            and (json.provider or 'fim') == (meta.provider or 'fim')
             and json.project == meta.project
             and json.n_cases == meta.n_cases
             and json.context_on ~= context_on
@@ -104,6 +105,7 @@ function M.write(meta, context_on, results, wall_s)
     local lines_ok, lines_total = block_lines(results)
     local payload = {
         experiment = meta.experiment,
+        provider = meta.provider,
         context_on = context_on,
         project = meta.project,
         n_cases = meta.n_cases,

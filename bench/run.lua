@@ -3,8 +3,10 @@
 -- Environment variables:
 --   BENCH_EXPERIMENT       line | args | block          (required)
 --   BENCH_PROJECT          path of the Rust project      (required)
---   BENCH_CASES            number of cases                (default: 200 line, 50 args, 60 block)
---   BENCH_CONTEXT          on | off                       (default: on)
+--   BENCH_PROVIDER         fim | chat                    (default: fim)
+--   BENCH_MODEL            model name                    (default: Qwen/Qwen3-Coder-30B-A3B-Instruct)
+--   BENCH_CASES            number of cases               (default: 200 line, 50 args, 60 block)
+--   BENCH_CONTEXT          on | off                      (default: on)
 --   BENCH_CONCURRENCY      parallel requests              (default: 2)
 --   BENCH_MAX_TOKENS       completion budget              (default: 24 line, 40 args, 128 block)
 --   BENCH_BLOCK_LINES      lines per block case           (default: 3)
@@ -66,6 +68,14 @@ local experiment = vim.env.BENCH_EXPERIMENT
 if experiment ~= 'line' and experiment ~= 'args' and experiment ~= 'block' then
     fail('config', 'BENCH_EXPERIMENT must be "line", "args" or "block"')
 end
+local provider_name = vim.env.BENCH_PROVIDER or 'fim'
+if provider_name ~= 'fim' and provider_name ~= 'chat' then
+    fail('config', 'BENCH_PROVIDER must be "fim" or "chat"')
+end
+local model = vim.env.BENCH_MODEL
+if not model or model == '' then
+    model = MODEL
+end
 local project = vim.env.BENCH_PROJECT
 if not project or project == '' then
     fail('config', 'BENCH_PROJECT is required')
@@ -100,9 +110,11 @@ local function check_deadline(stage)
 end
 
 log(
-    'start: nvim %s, experiment=%s, project=%s, cases=%d, context=%s, concurrency=%d',
+    'start: nvim %s, experiment=%s, provider=%s, model=%s, project=%s, cases=%d, context=%s, concurrency=%d',
     tostring(vim.version().major) .. '.' .. tostring(vim.version().minor) .. '.' .. tostring(vim.version().patch),
     experiment,
+    provider_name,
+    model,
     project,
     n_cases,
     context_on and 'on' or 'off',
@@ -118,9 +130,12 @@ log('runtime path set, loading the plugin')
 local minuet = require 'minuet'
 local config = require 'minuet.config'
 config.context_providers.lsp.enable = context_on
+-- The bench asks for and scores one completion per case.
+config.n_completions = 1
 minuet.config = config
 
 local utils = require 'minuet.utils'
+local common = require 'minuet.backends.common'
 local cases_mod = require 'cases'
 local provider = require 'provider'
 local report = require 'report'
@@ -319,11 +334,10 @@ end
 --- Build the request body the same way `complete_openai_fim_base` does: the
 --- template function makes the prompt, then the collected context is put in
 --- front of it with two newlines between.
----@param case bench.Case
 ---@return table body
 ---@return integer context_chars
 ---@return string? lsp_context
-local function build_body(case)
+local function build_fim_body()
     local ctx = utils.get_context(utils.make_cmp_context())
     local opts = ctx.opts
     local prompt = template.prompt(ctx.lines_before, ctx.lines_after, opts)
@@ -333,13 +347,41 @@ local function build_body(case)
     end
     local suffix = template.suffix and template.suffix(ctx.lines_before, ctx.lines_after, opts) or nil
     return {
-        model = MODEL,
+        model = model,
         prompt = prompt,
         suffix = suffix,
         max_tokens = max_tokens,
         temperature = 0,
         stream = false,
     }, lsp_context and #lsp_context or 0, lsp_context
+end
+
+--- Build the request body the same way `complete_openai_base` does. The chat
+--- input and system prompt specs are modified in place, so the options are
+--- copied first.
+---@return table body
+---@return integer context_chars
+---@return string? lsp_context
+local function build_chat_body()
+    local ctx = utils.get_context(utils.make_cmp_context())
+    local lsp_context = ctx.opts.lsp_context
+    local options = vim.deepcopy(config.provider_options.openai_compatible)
+    local chat_input = utils.make_chat_llm_shot(ctx, options.chat_input)
+    local chat_messages = common.create_chat_messages_from_list(chat_input)
+    local few_shots = vim.deepcopy(utils.get_or_eval_value(options.few_shots))
+    local system = utils.make_system_prompt(options.system, config.n_completions)
+    table.insert(few_shots, 1, { role = 'system', content = system })
+    vim.list_extend(few_shots, chat_messages)
+    local body = { model = model, messages = few_shots, stream = false }
+    body = vim.tbl_deep_extend('force', body, options.optional or {})
+    body.max_tokens = max_tokens
+    body.temperature = 0
+    return body, lsp_context and #lsp_context or 0, lsp_context
+end
+
+local build_body = build_fim_body
+if provider_name == 'chat' then
+    build_body = build_chat_body
 end
 
 --- First non-empty line of the generated text.
@@ -510,19 +552,35 @@ local function request(index, case, body, context_chars)
     local attempts = 0
     local total_ms = 0
     -- Rust code is roughly four characters per token; overestimating is safe.
-    local estimate = math.ceil((#body.prompt + #(body.suffix or '')) / 3.5) + max_tokens
+    local prompt_chars = #(body.prompt or '')
+    if body.messages then
+        prompt_chars = 0
+        for _, message in ipairs(body.messages) do
+            prompt_chars = prompt_chars + #message.content
+        end
+    end
+    local estimate = math.ceil((prompt_chars + #(body.suffix or '')) / 3.5) + max_tokens
+
+    local complete = provider.complete
+    if provider_name == 'chat' then
+        complete = provider.complete_chat
+    end
 
     local function send()
         attempts = attempts + 1
         if index == 1 and attempts == 1 then
-            log(
-                'first request sent: prompt=%d chars, suffix=%d chars, about %d tokens',
-                #body.prompt,
-                body.suffix and #body.suffix or 0,
-                estimate
-            )
+            if body.messages then
+                log('first request sent: %d messages, %d chars, about %d tokens', #body.messages, prompt_chars, estimate)
+            else
+                log(
+                    'first request sent: prompt=%d chars, suffix=%d chars, about %d tokens',
+                    #body.prompt,
+                    body.suffix and #body.suffix or 0,
+                    estimate
+                )
+            end
         end
-        provider.complete(body, MAX_TIMEOUT_S, function(text, err, ms)
+        complete(body, MAX_TIMEOUT_S, function(text, err, ms)
             total_ms = total_ms + ms
             if err and retryable(err) and attempts <= #RETRY_DELAYS_MS and total_ms < request_budget_ms then
                 local delay_ms = RETRY_DELAYS_MS[attempts]
@@ -611,17 +669,34 @@ for index, case in ipairs(cases) do
         settle(bufnr)
     end
 
-    local body, context_chars, lsp_context = build_body(case)
+    local body, context_chars, lsp_context = build_body()
     if index <= debug_cases then
-        print(('case %d: %s:%d ctx=%d prompt=%d suffix=%d prep=%.0fms'):format(
-            index,
-            case.file,
-            case.row + 1,
-            context_chars,
-            #body.prompt,
-            body.suffix and #body.suffix or 0,
-            (vim.uv.hrtime() - prep_start) / 1e6
-        ))
+        if body.messages then
+            print(('case %d: %s:%d ctx=%d messages=%d prep=%.0fms'):format(
+                index,
+                case.file,
+                case.row + 1,
+                context_chars,
+                #body.messages,
+                (vim.uv.hrtime() - prep_start) / 1e6
+            ))
+            if index == 1 then
+                local last = body.messages[#body.messages]
+                print('--- last chat message (first 600 chars) ---')
+                print(last.content:sub(1, 600))
+                print '--- end ---'
+            end
+        else
+            print(('case %d: %s:%d ctx=%d prompt=%d suffix=%d prep=%.0fms'):format(
+                index,
+                case.file,
+                case.row + 1,
+                context_chars,
+                #body.prompt,
+                body.suffix and #body.suffix or 0,
+                (vim.uv.hrtime() - prep_start) / 1e6
+            ))
+        end
         if lsp_context and index == 1 then
             print('--- editor_context (first 600 chars) ---')
             print(lsp_context:sub(1, 600))
@@ -670,9 +745,10 @@ log('all %d requests finished in %.1f s, writing the result', #cases, wall_s)
 
 local meta = {
     experiment = experiment,
+    provider = provider_name,
     project = project,
     n_cases = #cases,
-    model = MODEL,
+    model = model,
     max_tokens = max_tokens,
     concurrency = concurrency,
     lsp_settle_ms = settle_ms,
