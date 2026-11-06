@@ -244,7 +244,8 @@ return {
             end
 
             helpers.expect_truthy(text)
-            helpers.expect_equal(vim.fn.strchars(text), 40)
+            helpers.expect_truthy(vim.fn.strchars(text) <= 40)
+            helpers.expect_match(text, '^<editor_context>')
             helpers.expect_match(text, '</editor_context>$')
         end,
     },

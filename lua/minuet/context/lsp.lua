@@ -257,7 +257,9 @@ local function collect_context(bufnr, row, col, config)
     if vim.fn.strchars(text) > config.max_chars then
         local closing = '\n</editor_context>'
         local budget = math.max(config.max_chars - vim.fn.strchars(closing), 0)
-        text = vim.fn.strcharpart(text, 0, budget) .. closing
+        local truncated = vim.fn.strcharpart(text, 0, budget)
+        -- Drop the partial last line so the text never ends in half a symbol.
+        text = (truncated:match '^(.*)\n[^\n]*$' or truncated) .. closing
     end
     return text
 end
