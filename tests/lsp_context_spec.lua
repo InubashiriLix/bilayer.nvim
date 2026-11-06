@@ -139,6 +139,68 @@ return {
         end,
     },
     {
+        name = 'minuet.context.lsp.collect keeps a separate cache entry for each cursor position',
+        run = function()
+            helpers.setup_root_config {
+                context_providers = {
+                    lsp = {
+                        enable = true,
+                        call_signature = false,
+                    },
+                },
+            }
+
+            local bufnr = helpers.create_buffer({ 'local one = 1', 'local two = 2' }, { 1, 0 })
+            local lsp = helpers.reload 'minuet.context.lsp'
+
+            local original_parser = vim.treesitter.get_parser
+            local original_request = vim.lsp.buf_request_sync
+            local original_diagnostic = vim.diagnostic.get
+            local symbol_requests = 0
+
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.treesitter.get_parser = function()
+                return nil
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.diagnostic.get = function()
+                return {}
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.lsp.buf_request_sync = function(_, method)
+                if method == 'textDocument/documentSymbol' then
+                    symbol_requests = symbol_requests + 1
+                    local row = vim.api.nvim_win_get_cursor(0)[1]
+                    return { [1] = { result = { { name = 'fake_symbol_' .. row, kind = 12 } } } }
+                end
+                return nil
+            end
+
+            local changedtick = vim.api.nvim_buf_get_changedtick(bufnr)
+
+            local ok, first, second, changedtick_after = pcall(function()
+                local first_text = lsp.collect(bufnr, {})
+                vim.api.nvim_win_set_cursor(0, { 2, 0 })
+                local second_text = lsp.collect(bufnr, {})
+                return first_text, second_text, vim.api.nvim_buf_get_changedtick(bufnr)
+            end)
+
+            vim.treesitter.get_parser = original_parser
+            vim.lsp.buf_request_sync = original_request
+            vim.diagnostic.get = original_diagnostic
+
+            helpers.delete_buffer(bufnr)
+            if not ok then
+                error(first, 0)
+            end
+
+            helpers.expect_equal(changedtick_after, changedtick)
+            helpers.expect_match(first, 'fake_symbol_1')
+            helpers.expect_match(second, 'fake_symbol_2')
+            helpers.expect_equal(symbol_requests, 2)
+        end,
+    },
+    {
         name = 'minuet.context.lsp.collect keeps the closing tag when the text is truncated',
         run = function()
             helpers.setup_root_config {

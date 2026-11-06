@@ -69,13 +69,11 @@ end
 
 --- Collect editor context from the syntax tree and the attached language servers.
 ---@param bufnr integer
+---@param row integer Zero-based cursor line.
+---@param col integer Zero-based cursor byte column.
 ---@param config minuet.LspContextProvider
 ---@return string?
-local function collect_context(bufnr, config)
-    local winid = vim.fn.bufwinid(bufnr)
-    local cursor = winid ~= -1 and vim.api.nvim_win_get_cursor(winid) or { 1, 0 }
-    local row = cursor[1] - 1
-    local col = cursor[2]
+local function collect_context(bufnr, row, col, config)
     local uri = vim.uri_from_bufnr(bufnr)
 
     local parts = { '<editor_context>' }
@@ -214,13 +212,15 @@ function M.collect(bufnr, opts)
         end
 
         local changedtick = vim.api.nvim_buf_get_changedtick(bufnr)
-        local cache_key = bufnr .. ':' .. changedtick
+        local winid = vim.fn.bufwinid(bufnr)
+        local cursor = winid ~= -1 and vim.api.nvim_win_get_cursor(winid) or { 1, 0 }
+        local cache_key = bufnr .. ':' .. changedtick .. ':' .. cursor[1] .. ':' .. cursor[2]
         if cache[cache_key] then
             return cache[cache_key]
         end
 
         local config = require('minuet').config.context_providers.lsp
-        local collected = collect_context(bufnr, config)
+        local collected = collect_context(bufnr, cursor[1] - 1, cursor[2], config)
         if not collected then
             return nil
         end
