@@ -153,12 +153,13 @@ end
 ---@field template string Template string with placeholders for context parts
 ---@field language minuet.ChatInputFunction function to add language comment based on filetype
 ---@field tab minuet.ChatInputFunction function to add indentation style comment
+---@field lsp_context minuet.ChatInputFunction function to add editor context collected from language servers
 ---@field context_before_cursor minuet.ChatInputFunction function to process text before cursor
 ---@field context_after_cursor minuet.ChatInputFunction function to process text after cursor
 
 ---@type minuet.ChatInput
 local default_chat_input = {
-    template = '{{{language}}}\n{{{tab}}}\n<contextAfterCursor>\n{{{context_after_cursor}}}\n<contextBeforeCursor>\n{{{context_before_cursor}}}<cursorPosition>',
+    template = '{{{language}}}\n{{{tab}}}\n{{{lsp_context}}}<contextAfterCursor>\n{{{context_after_cursor}}}\n<contextBeforeCursor>\n{{{context_before_cursor}}}<cursorPosition>',
     language = function(_, _, _)
         local utils = require 'minuet.utils'
         return utils.add_language_comment()
@@ -166,6 +167,11 @@ local default_chat_input = {
     tab = function(_, _, _)
         local utils = require 'minuet.utils'
         return utils.add_tab_comment()
+    end,
+    -- The value absorbs the separator so an empty context leaves no blank line.
+    lsp_context = function(_, _, opts)
+        local context = opts and opts.lsp_context
+        return context and (context .. '\n') or ''
     end,
     context_before_cursor = function(context_before_cursor, _, opts)
         if opts.is_incomplete_before then
@@ -188,7 +194,7 @@ local default_chat_input = {
 ---@type minuet.ChatInput
 local default_chat_input_prefix_first = vim.deepcopy(default_chat_input)
 default_chat_input_prefix_first.template =
-    '{{{language}}}\n{{{tab}}}\n<contextBeforeCursor>\n{{{context_before_cursor}}}<cursorPosition>\n<contextAfterCursor>\n{{{context_after_cursor}}}'
+    '{{{language}}}\n{{{tab}}}\n{{{lsp_context}}}<contextBeforeCursor>\n{{{context_before_cursor}}}<cursorPosition>\n<contextAfterCursor>\n{{{context_after_cursor}}}'
 
 local M = {
     -- Enable or disable auto-completion. Note that you still need to add
