@@ -18,6 +18,7 @@
 - [Selecting a Provider or Model](#selecting-a-provider-or-model)
   - [Understanding Model Speed](#understanding-model-speed)
 - [Configuration](#configuration)
+  - [Editor Context from the Language Server](#editor-context-from-the-language-server)
 - [API Keys](#api-keys)
 - [Prompt](#prompt)
   - [Prefix-First vs. Suffix-First](#prefix-first-vs-suffix-first)
@@ -30,6 +31,7 @@
   - [OpenAI-compatible](#openai-compatible)
   - [OpenAI-FIM-compatible](#openai-fim-compatible)
     - [Non-OpenAI-FIM-Compatible APIs](#non-openai-fim-compatible-apis)
+  - [Other FIM Providers](#other-fim-providers)
 - [Commands](#commands)
   - [`Minuet change_provider`, `Minuet change_model`](#minuet-change_provider-minuet-change_model)
   - [`Minuet change_preset`](#minuet-change_preset)
@@ -40,6 +42,7 @@
 - [Duet (Next Edit Prediction)](#duet-next-edit-prediction)
   - [Auto Trigger](#auto-trigger)
   - [Recent Edits](#recent-edits)
+  - [Repairing Diagnostics](#repairing-diagnostics)
   - [TODO](#todo)
   - [Default Config](#default-config)
 - [API](#api)
@@ -806,6 +809,49 @@ default_config = {
 }
 ```
 
+## Editor Context from the Language Server
+
+Minuet can add a short summary of the code around the cursor, collected from
+the attached language servers, to each completion request. The LSP context
+provider is off by default. Turn it on with:
+
+```lua
+require('minuet').setup {
+    context_providers = {
+        lsp = {
+            enable = true,
+        },
+    },
+}
+```
+
+The available options and their defaults are:
+
+```lua
+context_providers = {
+    lsp = {
+        enable = false, -- Collect editor context from the language servers.
+        max_chars = 1200, -- Maximum number of characters in the collected text.
+        symbols = true, -- Include the symbols defined in the current file.
+        hover = true, -- Include the hover text of the symbol under the cursor.
+        call_signature = true, -- Include the signature of the function called at the cursor.
+        async_workspace = true, -- Search workspace symbols for a called function defined in another file.
+        timeout_ms = 50, -- Timeout in milliseconds for each language server request.
+        max_diagnostics = 5, -- Maximum number of error and warning diagnostics to include.
+    },
+},
+```
+
+The collected text includes the first line of the enclosing function or type,
+lists the symbols defined in the file with their signatures, includes the hover
+text of the symbol under the cursor, adds the signature of the function called
+at the cursor, and ends with the error and warning diagnostics in the buffer.
+The text is limited to `max_chars` characters. The called function's signature
+is collected only when both `call_signature` and `async_workspace` are on.
+
+The same context is added to requests from chat-based providers and from
+fill-in-the-middle (FIM) providers.
+
 # API Keys
 
 Minuet AI requires API keys to function. Set the following environment variables:
@@ -1301,6 +1347,44 @@ For providers like **DeepInfra FIM**
 (`https://api.deepinfra.com/v1/inference/`), refer to
 [recipes.md](./recipes.md) for advanced configuration instructions.
 
+## Other FIM Providers
+
+These services work through the existing generic provider, so you do not need
+a dedicated Minuet provider for them. In both examples, `api_key` names the
+environment variable that holds your key.
+
+SiliconFlow standard FIM:
+
+```lua
+require('minuet').setup {
+    provider = 'openai_fim_compatible',
+    provider_options = {
+        openai_fim_compatible = {
+            model = 'Qwen/Qwen3-Coder-30B-A3B-Instruct',
+            end_point = 'https://api.siliconflow.cn/v1/completions',
+            api_key = 'SILICONFLOW_API_KEY',
+            name = 'SiliconFlow',
+        },
+    },
+}
+```
+
+DeepSeek native FIM:
+
+```lua
+require('minuet').setup {
+    provider = 'openai_fim_compatible',
+    provider_options = {
+        openai_fim_compatible = {
+            model = 'deepseek-v4-flash',
+            end_point = 'https://api.deepseek.com/beta/completions',
+            api_key = 'DEEPSEEK_API_KEY',
+            name = 'DeepSeek',
+        },
+    },
+}
+```
+
 # Commands
 
 ## `Minuet change_provider`, `Minuet change_model`
@@ -1417,6 +1501,8 @@ The Minuet duet command provides next-edit prediction controls:
 
 - `:Minuet duet predict`: Request an NES prediction for the current editable
   region and show it as a preview.
+- `:Minuet duet repair`: Request a prediction that fixes the error or warning
+  diagnostic on the cursor line, or the nearest one in the buffer.
 - `:Minuet duet apply`: Apply the current duet prediction.
 - `:Minuet duet dismiss`: Dismiss the current duet prediction preview.
 - `:Minuet duet enable`: Enable automatic duet prediction in the **current buffer**.
@@ -1595,6 +1681,50 @@ recent_edits = {
 },
 ```
 
+## Repairing Diagnostics
+
+`:Minuet duet repair` asks the duet provider to fix a diagnostic. It picks the
+error or warning diagnostic on the cursor line, or the nearest one in the
+buffer when the cursor line has none. The editable region then covers the
+diagnostic plus `repair.context_lines` lines above and below it, and the prompt
+lists up to `repair.max_diagnostics` problems and asks the model to fix them.
+
+Repair makes a normal duet prediction, so the result appears in the same
+preview. Apply it with `:Minuet duet apply` or discard it with
+`:Minuet duet dismiss`.
+
+The `repair` options and their defaults are:
+
+- `enable` (`true`): Turn `:Minuet duet repair` on or off.
+- `context_lines` (`10`): Number of lines above and below the diagnostic
+  included in the editable region.
+- `max_diagnostics` (`5`): Maximum number of problems named in the prompt.
+- `hint` (`true`): Let `require('minuet.duet').hint()` report the number of
+  error and warning diagnostics in the buffer.
+- `keymap` (`false`): A normal-mode key that runs `:Minuet duet repair`, or
+  `false` to bind no key.
+
+To bind a key, set `repair.keymap` before setup:
+
+```lua
+require('minuet').setup {
+    duet = {
+        repair = {
+            keymap = '<leader>mr',
+        },
+    },
+}
+```
+
+For a statusline, call `require('minuet.duet').hint()` after setup. It returns
+an empty string when repair is disabled, `repair.hint` is `false`, or the
+buffer has no error or warning diagnostics. Otherwise it returns a count such
+as `2 errors`. To show it in the statusline:
+
+```lua
+vim.o.statusline = "%{%v:lua.require'minuet.duet'.hint()%}"
+```
+
 ## TODO
 
 - [x] Implement a proper diff mechanism to include recent edit changes in prompts.
@@ -1637,6 +1767,13 @@ require('minuet').setup {
             diff_program = 'diff', -- External diff program used to compute edit diffs, as a command name or a command list. Defaults to 'diff', or 'git' diff on Windows when `diff` is not available.
             flush_timeout = 200, -- Max milliseconds a prediction waits for in-flight diffs before proceeding with slightly stale history.
             enable_predicates = { ... }, -- Per-buffer predicates called with a buffer number; a buffer is tracked only while all return true. Defaults to rejecting dotenv files (.env, .env.*); overriding replaces that default.
+        },
+        repair = {
+            enable = true, -- Enable `:Minuet duet repair`.
+            context_lines = 10, -- Lines above and below the diagnostic included in the editable region.
+            max_diagnostics = 5, -- Maximum number of problems named in the repair prompt.
+            hint = true, -- Report error and warning counts from `require('minuet.duet').hint()`.
+            keymap = false, -- Normal-mode key bound to `:Minuet duet repair` when set to a string.
         },
         markers = {
             editable_region_start = '<editable_region>', -- Marker that wraps the start of the editable region in prompts and responses.
@@ -1725,12 +1862,16 @@ The duet module provides functions to programmatically control duet prediction:
     require('minuet.duet').action.predict,
     require('minuet.duet').action.apply,
     require('minuet.duet').action.dismiss,
+    -- Repair the error or warning diagnostic on the cursor line, or the nearest one
+    require('minuet.duet').action.repair,
     -- Check if a duet preview is currently visible in the current buffer
     require('minuet.duet').action.is_visible,
     -- Control automatic duet prediction in the current buffer
     require('minuet.duet').action.enable_auto_trigger,
     require('minuet.duet').action.disable_auto_trigger,
     require('minuet.duet').action.toggle_auto_trigger,
+    -- Statusline hint: the number of error and warning diagnostics, or an empty string
+    require('minuet.duet').hint,
 }
 ```
 
