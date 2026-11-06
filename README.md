@@ -832,22 +832,23 @@ context_providers = {
     lsp = {
         enable = false, -- Collect editor context from the language servers.
         max_chars = 1200, -- Maximum number of characters in the collected text.
-        symbols = true, -- Include the symbols defined in the current file.
+        symbols = false, -- Include the symbols defined in the current file.
         hover = true, -- Include the hover text of the symbol under the cursor.
         call_signature = true, -- Include the signature of the function called at the cursor.
-        async_workspace = true, -- Search workspace symbols for a called function defined in another file.
-        timeout_ms = 50, -- Timeout in milliseconds for each language server request.
+        async_workspace = true, -- Search workspace symbols when the hover gives no signature.
+        timeout_ms = 300, -- Timeout in milliseconds for each language server request.
         max_diagnostics = 5, -- Maximum number of error and warning diagnostics to include.
     },
 },
 ```
 
 The collected text includes the first line of the enclosing function or type,
-lists the symbols defined in the file with their signatures, includes the hover
-text of the symbol under the cursor, adds the signature of the function called
-at the cursor, and ends with the error and warning diagnostics in the buffer.
-The text is limited to `max_chars` characters. The called function's signature
-is collected only when both `call_signature` and `async_workspace` are on.
+lists the symbols defined in the file with their signatures when `symbols` is
+on, includes the hover text of the symbol under the cursor, adds the signature
+of the function called at the cursor, and ends with the error and warning
+diagnostics in the buffer. The text is limited to `max_chars` characters. The
+called function's signature comes from a hover of its name; when that gives
+nothing, `async_workspace` searches the workspace symbols instead.
 
 The same context is added to requests from chat-based providers and from
 fill-in-the-middle (FIM) providers.

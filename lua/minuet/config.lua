@@ -286,16 +286,16 @@ local M = {
             -- Maximum number of characters in the collected text.
             max_chars = 1200,
             -- Include symbols defined in the current file.
-            symbols = true,
+            symbols = false,
             -- Include the hover text of the symbol under the cursor.
             hover = true,
             -- Look up the signature of the function called at the cursor.
             call_signature = true,
-            -- Query workspace symbols for calls to functions that are not
-            -- defined in the current file.
+            -- Search workspace symbols when the hover of the called name gives
+            -- no signature.
             async_workspace = true,
             -- Timeout in milliseconds for each language server request.
-            timeout_ms = 50,
+            timeout_ms = 300,
             -- Maximum number of error and warning diagnostics to include.
             max_diagnostics = 5,
         },

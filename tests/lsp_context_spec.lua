@@ -32,6 +32,7 @@ return {
                 context_providers = {
                     lsp = {
                         enable = true,
+                        symbols = true,
                     },
                 },
             }
@@ -88,6 +89,7 @@ return {
                 context_providers = {
                     lsp = {
                         enable = true,
+                        symbols = true,
                         call_signature = false,
                     },
                 },
@@ -145,6 +147,7 @@ return {
                 context_providers = {
                     lsp = {
                         enable = true,
+                        symbols = true,
                         call_signature = false,
                     },
                 },
@@ -207,6 +210,7 @@ return {
                 context_providers = {
                     lsp = {
                         enable = true,
+                        symbols = true,
                         max_chars = 40,
                         max_diagnostics = 3,
                     },
@@ -247,6 +251,74 @@ return {
             helpers.expect_truthy(vim.fn.strchars(text) <= 40)
             helpers.expect_match(text, '^<editor_context>')
             helpers.expect_match(text, '</editor_context>$')
+        end,
+    },
+    {
+        name = 'minuet.context.lsp.collect omits file symbols by default and reads the called signature',
+        run = function()
+            helpers.setup_root_config {
+                context_providers = {
+                    lsp = {
+                        enable = true,
+                    },
+                },
+            }
+
+            local bufnr = helpers.create_buffer({ 'local x = fake_symbol(1)' }, { 1, 0 })
+            local lsp = helpers.reload 'minuet.context.lsp'
+
+            local original_parser = vim.treesitter.get_parser
+            local original_request = vim.lsp.buf_request_sync
+            local original_diagnostic = vim.diagnostic.get
+            local symbol_requests = 0
+            local hover_position
+
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.treesitter.get_parser = function()
+                return nil
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.diagnostic.get = function()
+                return {}
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.lsp.buf_request_sync = function(_, method, params)
+                if method == 'textDocument/documentSymbol' then
+                    symbol_requests = symbol_requests + 1
+                    return { [1] = { result = { { name = 'fake_symbol', kind = 12 } } } }
+                end
+                if method == 'textDocument/hover' then
+                    hover_position = params.position
+                    return {
+                        [1] = {
+                            result = {
+                                contents = {
+                                    kind = 'markdown',
+                                    value = '\n```rust\nfake::module\n```\n\n```rust\nfn fake_symbol(x: integer) -> integer\n```\n',
+                                },
+                            },
+                        },
+                    }
+                end
+                return nil
+            end
+
+            local ok, text = pcall(lsp.collect, bufnr)
+
+            vim.treesitter.get_parser = original_parser
+            vim.lsp.buf_request_sync = original_request
+            vim.diagnostic.get = original_diagnostic
+
+            helpers.delete_buffer(bufnr)
+            if not ok then
+                error(text, 0)
+            end
+
+            helpers.expect_equal(symbol_requests, 0)
+            helpers.expect_falsy(text:find('symbols:', 1, true))
+            helpers.expect_match(text, 'call_signature: fn fake_symbol%(x: integer%) %-> integer')
+            helpers.expect_equal(hover_position.line, 0)
+            helpers.expect_equal(hover_position.character, 10)
         end,
     },
 }
