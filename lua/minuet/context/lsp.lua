@@ -2,6 +2,7 @@ local M = {}
 
 local MAX_CACHE_ENTRIES = 200
 local MAX_SYMBOLS = 20
+local MAX_MEMBERS = 8
 local MAX_HOVER_CHARS = 200
 local MAX_DIAGNOSTIC_CHARS = 160
 
@@ -47,7 +48,51 @@ local function hover_text(result)
     return vim.fn.strcharpart(first_line, 0, MAX_HOVER_CHARS)
 end
 
---- Append document symbols and their children as `kind name(signature)` lines.
+--- Symbol kinds whose names are listed on their parent's line instead of taking
+--- a line of their own.
+local MEMBER_KINDS = {
+    [7] = true, -- Property
+    [8] = true, -- Field
+    [22] = true, -- EnumMember
+}
+
+--- Return the names of `symbol`'s children when every child is a member, and nil
+--- otherwise.
+---@param symbol table
+---@return string[]?
+local function member_names(symbol)
+    local children = symbol.children
+    if type(children) ~= 'table' or #children == 0 then
+        return nil
+    end
+
+    local names = {}
+    for _, child in ipairs(children) do
+        if type(child.name) ~= 'string' or not MEMBER_KINDS[child.kind] then
+            return nil
+        end
+        if #names < MAX_MEMBERS then
+            table.insert(names, child.name)
+        end
+    end
+
+    if #children > MAX_MEMBERS then
+        names[#names + 1] = '…'
+    end
+    return names
+end
+
+--- Collapse whitespace in a symbol detail so the symbol stays on one line.
+---@param detail string
+---@return string
+local function clean_detail(detail)
+    return (detail:gsub('%s+', ' '):gsub('%(%s', '('):gsub('^ ', ''):gsub(' $', ''))
+end
+
+--- Append document symbols as lines of the form `kind name(signature)`. A symbol
+--- whose children are all members is written on one line as
+--- `kind name: member, member`, so a long struct or enum cannot crowd out the
+--- other symbols.
 ---@param symbols table[]
 ---@param lines string[]
 ---@param names table<string, boolean>
@@ -56,12 +101,28 @@ local function add_symbols(symbols, lines, names)
         if #lines >= MAX_SYMBOLS then
             return
         end
+        local members = member_names(symbol)
         if type(symbol.name) == 'string' then
-            local kind = vim.lsp.protocol.SymbolKind[symbol.kind] or 'symbol'
-            table.insert(lines, ('%s %s(%s)'):format(string.lower(kind), symbol.name, symbol.detail or ''))
+            local kind = string.lower(vim.lsp.protocol.SymbolKind[symbol.kind] or 'symbol')
             names[symbol.name] = true
+
+            local detail = clean_detail(symbol.detail or '')
+            if members then
+                for _, member in ipairs(members) do
+                    names[member] = true
+                end
+                table.insert(lines, ('%s %s: %s'):format(kind, symbol.name, table.concat(members, ', ')))
+            elseif detail:sub(1, 2) == 'fn' then
+                -- Rust servers describe a function as `fn(args) -> type`; the
+                -- kind already says it is a function.
+                table.insert(lines, ('%s %s%s'):format(kind, symbol.name, detail:sub(3)))
+            elseif detail ~= '' then
+                table.insert(lines, ('%s %s(%s)'):format(kind, symbol.name, detail))
+            else
+                table.insert(lines, ('%s %s'):format(kind, symbol.name))
+            end
         end
-        if type(symbol.children) == 'table' then
+        if not members and type(symbol.children) == 'table' then
             add_symbols(symbol.children, lines, names)
         end
     end
@@ -203,9 +264,8 @@ end
 
 --- Collect a short description of the editor state around the cursor.
 ---@param bufnr integer Buffer to read, 0 for the current buffer.
----@param opts table? Options returned by `utils.get_context`.
 ---@return string? Collected text, or nil when collection fails or finds nothing.
-function M.collect(bufnr, opts)
+function M.collect(bufnr)
     local ok, text = pcall(function()
         if bufnr == 0 then
             bufnr = vim.api.nvim_get_current_buf()

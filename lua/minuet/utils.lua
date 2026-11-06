@@ -312,7 +312,7 @@ function M.get_context(cmp_context)
     local lsp_provider = config.context_providers and config.context_providers.lsp
     if lsp_provider and lsp_provider.enable then
         local ok, lsp_context = pcall(function()
-            return require('minuet.context.lsp').collect(0, opts)
+            return require('minuet.context.lsp').collect(0)
         end)
         if ok and lsp_context then
             opts.lsp_context = lsp_context

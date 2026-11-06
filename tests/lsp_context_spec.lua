@@ -119,8 +119,8 @@ return {
             end
 
             local ok, first, second = pcall(function()
-                local first_text = lsp.collect(bufnr, {})
-                local second_text = lsp.collect(bufnr, {})
+                local first_text = lsp.collect(bufnr)
+                local second_text = lsp.collect(bufnr)
                 return first_text, second_text
             end)
 
@@ -179,9 +179,9 @@ return {
             local changedtick = vim.api.nvim_buf_get_changedtick(bufnr)
 
             local ok, first, second, changedtick_after = pcall(function()
-                local first_text = lsp.collect(bufnr, {})
+                local first_text = lsp.collect(bufnr)
                 vim.api.nvim_win_set_cursor(0, { 2, 0 })
-                local second_text = lsp.collect(bufnr, {})
+                local second_text = lsp.collect(bufnr)
                 return first_text, second_text, vim.api.nvim_buf_get_changedtick(bufnr)
             end)
 
@@ -233,7 +233,7 @@ return {
                 }
             end
 
-            local ok, text = pcall(lsp.collect, bufnr, {})
+            local ok, text = pcall(lsp.collect, bufnr)
 
             vim.lsp.buf_request_sync = original_request
             vim.diagnostic.get = original_diagnostic
