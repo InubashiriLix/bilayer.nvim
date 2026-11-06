@@ -133,6 +133,17 @@ end
 ---@class minuet.ChatInputExtraInfo
 ---@field is_incomplete_before boolean
 ---@field is_incomplete_after boolean
+---@field lsp_context string? Editor context collected from language servers.
+
+---@class minuet.LspContextProvider
+---@field enable boolean
+---@field max_chars integer
+---@field symbols boolean
+---@field hover boolean
+---@field call_signature boolean
+---@field async_workspace boolean
+---@field timeout_ms integer
+---@field max_diagnostics integer
 
 ---@alias minuet.ChatInputFunction fun(context_before_cursor: string, context_after_cursor: string, opts: minuet.ChatInputExtraInfo): string
 ---@alias minuet.FIMTemplateFunction minuet.ChatInputFunction
@@ -260,6 +271,29 @@ local M = {
     -- context before cursor will be used. This option should be between 0 and
     -- 1, context_ratio = 0.75 means the ratio will be 3:1.
     context_ratio = 0.75,
+    -- Extra editor context that is attached to each completion request.
+    context_providers = {
+        -- Collect context from the language servers attached to the buffer and
+        -- from the syntax tree.
+        lsp = {
+            enable = false,
+            -- Maximum number of characters in the collected text.
+            max_chars = 1200,
+            -- Include symbols defined in the current file.
+            symbols = true,
+            -- Include the hover text of the symbol under the cursor.
+            hover = true,
+            -- Look up the signature of the function called at the cursor.
+            call_signature = true,
+            -- Query workspace symbols for calls to functions that are not
+            -- defined in the current file.
+            async_workspace = true,
+            -- Timeout in milliseconds for each language server request.
+            timeout_ms = 50,
+            -- Maximum number of error and warning diagnostics to include.
+            max_diagnostics = 5,
+        },
+    },
     throttle = 1000, -- only send the request every x milliseconds, use 0 to disable throttle.
     -- debounce the request in x milliseconds, set to 0 to disable debounce
     debounce = 400,
