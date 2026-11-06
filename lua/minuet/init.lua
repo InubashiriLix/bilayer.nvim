@@ -182,7 +182,15 @@ local function minuet_complete(arglead, cmdline, _)
     local completions = {
         cmp = { enable = true, disable = true, toggle = true },
         blink = { enable = true, disable = true, toggle = true },
-        duet = { predict = true, apply = true, dismiss = true, enable = true, disable = true, toggle = true },
+        duet = {
+            predict = true,
+            apply = true,
+            dismiss = true,
+            repair = true,
+            enable = true,
+            disable = true,
+            toggle = true,
+        },
         virtualtext = { enable = true, disable = true, toggle = true },
         lsp = {
             attach = true,
@@ -281,6 +289,7 @@ vim.api.nvim_create_user_command('Minuet', function(args)
         predict = duet_action.predict,
         apply = duet_action.apply,
         dismiss = duet_action.dismiss,
+        repair = duet_action.repair,
         enable = duet_action.enable_auto_trigger,
         disable = duet_action.disable_auto_trigger,
         toggle = duet_action.toggle_auto_trigger,

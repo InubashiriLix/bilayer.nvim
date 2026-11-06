@@ -48,7 +48,7 @@ local function current_provider()
     return require('minuet').config.duet.provider
 end
 
----@param opts? { flush_timeout?: integer } flush_timeout bounds the recent-edits wait in milliseconds; defaults to recent_edits.flush_timeout
+---@param opts? { flush_timeout?: integer, context_lines?: integer, diagnostic?: vim.Diagnostic } flush_timeout bounds the recent-edits wait in milliseconds; defaults to recent_edits.flush_timeout. The other fields are passed to the context builder.
 local function predict(opts)
     stop_timer()
 
@@ -67,7 +67,7 @@ local function predict(opts)
     -- in-flight diffs so the history is as fresh as possible.
     edits.flush(bufnr, { wait = true, timeout = opts and opts.flush_timeout })
 
-    local current_context = context.build(bufnr)
+    local current_context = context.build(bufnr, opts)
     local provider_name = current_provider()
     local ok, backend = pcall(require, 'minuet.duet.backends.' .. provider_name)
 
@@ -152,6 +152,55 @@ local function dismiss()
     clear_state(bufnr, get_state(bufnr))
 end
 
+--- Repair the diagnostic on the cursor line, or the nearest one in the buffer.
+local function repair()
+    local config = require('minuet').config.duet
+    if not config.repair.enable then
+        utils.notify('Minuet duet repair is disabled.', 'warn', vim.log.levels.WARN)
+        return
+    end
+
+    local bufnr = api.nvim_get_current_buf()
+    local cursor_line = api.nvim_win_get_cursor(0)[1] - 1
+    local diagnostics = vim.diagnostic.get(bufnr, {
+        severity = { min = vim.diagnostic.severity.ERROR, max = vim.diagnostic.severity.WARN },
+    })
+
+    local target
+    local nearest
+    local nearest_distance
+    for _, diagnostic in ipairs(diagnostics) do
+        if diagnostic.lnum <= cursor_line and cursor_line <= diagnostic.end_lnum then
+            target = diagnostic
+            break
+        end
+
+        local distance
+        if diagnostic.end_lnum < cursor_line then
+            distance = cursor_line - diagnostic.end_lnum
+        else
+            distance = diagnostic.lnum - cursor_line
+        end
+
+        if
+            not nearest_distance
+            or distance < nearest_distance
+            or (distance == nearest_distance and diagnostic.lnum > cursor_line and nearest.lnum < cursor_line)
+        then
+            nearest = diagnostic
+            nearest_distance = distance
+        end
+    end
+
+    target = target or nearest
+    if not target then
+        utils.notify('Minuet duet found no diagnostic to repair.', 'warn', vim.log.levels.WARN)
+        return
+    end
+
+    predict { diagnostic = target }
+end
+
 ---Debounced automatic prediction: each text change restarts the timer, so a
 ---prediction only fires after the configured idle gap. The guards run at
 ---fire time because the buffer, mode, or completion menu may have changed
@@ -194,6 +243,7 @@ local action = {
     predict = predict,
     apply = apply,
     dismiss = dismiss,
+    repair = repair,
     is_visible = function()
         local bufnr = api.nvim_get_current_buf()
         local state = get_state(bufnr)

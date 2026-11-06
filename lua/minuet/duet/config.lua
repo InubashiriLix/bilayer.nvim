@@ -60,7 +60,7 @@ end
 ---@type minuet.DuetChatInput
 local default_chat_input = {
     template = function()
-        return render_markers [[{{{recent_edits}}}{{{non_editable_region_before}}}
+        return render_markers [[{{{recent_edits}}}{{{diagnostics}}}{{{non_editable_region_before}}}
 {{{editable_region_start}}}
 {{{editable_region_before_cursor}}}{{{cursor_position}}}{{{editable_region_after_cursor}}}
 {{{editable_region_end}}}
@@ -74,6 +74,15 @@ local default_chat_input = {
             return ''
         end
         return recent_edits .. '\n\n'
+    end,
+    -- The value absorbs the separator so a normal prediction leaves no blank
+    -- leading lines in the rendered prompt.
+    diagnostics = function(context)
+        local diagnostics = context.diagnostics or ''
+        if diagnostics == '' then
+            return ''
+        end
+        return diagnostics .. '\n\n'
     end,
     non_editable_region_before = get_context_value 'non_editable_region_before',
     editable_region_before_cursor = get_context_value 'editable_region_before_cursor',
@@ -211,6 +220,7 @@ end
 ---@class minuet.DuetChatInput
 ---@field template string|fun(): string Template string with placeholders for context parts
 ---@field recent_edits string|minuet.DuetChatInputFunction
+---@field diagnostics string|minuet.DuetChatInputFunction
 ---@field non_editable_region_before string|minuet.DuetChatInputFunction
 ---@field editable_region_before_cursor string|minuet.DuetChatInputFunction
 ---@field editable_region_after_cursor string|minuet.DuetChatInputFunction
@@ -225,6 +235,11 @@ end
 ---@class minuet.DuetNonEditableRegion
 ---@field context_window integer
 ---@field context_ratio number
+
+---@class minuet.DuetRepair
+---@field enable boolean
+---@field context_lines integer lines above and below the diagnostic included in the editable region
+---@field max_diagnostics integer maximum number of problems named in the repair prompt
 
 ---@class minuet.DuetAutoTrigger
 ---@field debounce integer milliseconds of idle after a text change before an automatic prediction fires
@@ -262,6 +277,7 @@ end
 ---@field editable_region minuet.DuetEditableRegion
 ---@field non_editable_region minuet.DuetNonEditableRegion
 ---@field recent_edits minuet.DuetRecentEdits
+---@field repair minuet.DuetRepair
 ---@field markers { editable_region_start: string, editable_region_end: string, cursor_position: string }
 ---@field preview { cursor: string }
 ---@field provider_options table<string, table>
@@ -320,6 +336,13 @@ local M = {
                 return tail ~= '.env' and not vim.startswith(tail, '.env.')
             end,
         },
+    },
+    repair = {
+        enable = true,
+        -- Lines above and below the diagnostic included in the editable region.
+        context_lines = 10,
+        -- Maximum number of problems named in the repair prompt.
+        max_diagnostics = 5,
     },
     markers = vim.deepcopy(default_markers),
     preview = {

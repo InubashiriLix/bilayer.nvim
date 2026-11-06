@@ -1,5 +1,7 @@
 local M = {}
 
+local MAX_DIAGNOSTIC_CHARS = 160
+
 ---@class minuet.DuetContextRange
 ---@field start_row integer
 ---@field end_row integer
@@ -12,8 +14,50 @@ local M = {}
 ---@field editable_region_after_cursor string
 ---@field non_editable_region_after string
 ---@field recent_edits string
+---@field diagnostics string
 ---@field original_lines string[]
 ---@field range minuet.DuetContextRange
+
+--- Render the block of problems a repair prompt asks the model to fix.
+---@param bufnr integer
+---@param diagnostic vim.Diagnostic
+---@param config minuet.DuetConfig
+---@return string
+local function render_diagnostics(bufnr, diagnostic, config)
+    local max_diagnostics = math.max(config.repair.max_diagnostics or 0, 0)
+    if max_diagnostics == 0 then
+        return ''
+    end
+
+    ---@type vim.Diagnostic[]
+    local diagnostics = { diagnostic }
+    for _, item in
+        ipairs(vim.diagnostic.get(bufnr, {
+            severity = { vim.diagnostic.severity.ERROR, vim.diagnostic.severity.WARN },
+        }))
+    do
+        if item.lnum ~= diagnostic.lnum or item.col ~= diagnostic.col or item.message ~= diagnostic.message then
+            table.insert(diagnostics, item)
+        end
+    end
+
+    table.sort(diagnostics, function(a, b)
+        if a.lnum == b.lnum then
+            return a.col < b.col
+        end
+        return a.lnum < b.lnum
+    end)
+
+    local lines = { 'The language server reports these problems in the code below:' }
+    for index = 1, math.min(#diagnostics, max_diagnostics) do
+        local message = vim.trim((diagnostics[index].message or ''):match '^[^\n]*' or '')
+        message = vim.fn.strcharpart(message, 0, MAX_DIAGNOSTIC_CHARS)
+        table.insert(lines, ('- line %d: %s'):format(diagnostics[index].lnum + 1, message))
+    end
+    table.insert(lines, 'Fix them. Keep everything else unchanged.')
+
+    return table.concat(lines, '\n')
+end
 
 ---@param context_before string
 ---@param context_after string
@@ -63,24 +107,38 @@ local function truncate_non_editable_regions(context_before, context_after, conf
 end
 
 ---@param bufnr integer
+---@param opts? { context_lines?: integer, diagnostic?: vim.Diagnostic } context_lines sets how many lines around the diagnostic become editable; the diagnostic anchors the region when it is given
 ---@return minuet.DuetContext
-function M.build(bufnr)
+function M.build(bufnr, opts)
+    opts = opts or {}
+
     local config = require('minuet').config.duet
     local cursor = vim.api.nvim_win_get_cursor(0)
     local all_lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
     local line_count = math.max(#all_lines, 1)
     local cursor_line = cursor[1] - 1
     local cursor_col = cursor[2]
+    local diagnostics = ''
 
     if #all_lines == 0 then
         all_lines = { '' }
     end
 
-    local region_before = math.max(config.editable_region.lines_before or 0, 0)
-    local region_after = math.max(config.editable_region.lines_after or 0, 0)
-
-    local start_row = math.max(0, cursor_line - region_before)
-    local end_row_inclusive = math.min(line_count - 1, cursor_line + region_after)
+    local start_row
+    local end_row_inclusive
+    if opts.diagnostic then
+        local context_lines = math.max(opts.context_lines or config.repair.context_lines or 0, 0)
+        start_row = math.max(0, opts.diagnostic.lnum - context_lines)
+        end_row_inclusive = math.min(line_count - 1, opts.diagnostic.end_lnum + context_lines)
+        cursor_line = opts.diagnostic.lnum
+        cursor_col = 0
+        diagnostics = render_diagnostics(bufnr, opts.diagnostic, config)
+    else
+        local region_before = math.max(config.editable_region.lines_before or 0, 0)
+        local region_after = math.max(config.editable_region.lines_after or 0, 0)
+        start_row = math.max(0, cursor_line - region_before)
+        end_row_inclusive = math.min(line_count - 1, cursor_line + region_after)
+    end
 
     local non_editable_region_before = vim.list_slice(all_lines, 1, start_row)
     local editable_region_lines = vim.list_slice(all_lines, start_row + 1, end_row_inclusive + 1)
@@ -110,6 +168,7 @@ function M.build(bufnr)
         editable_region_after_cursor = table.concat(editable_region_after_cursor, '\n'),
         non_editable_region_after = non_editable_region_after_text,
         recent_edits = require('minuet.duet.edits').render(),
+        diagnostics = diagnostics,
         original_lines = editable_region_lines,
         range = {
             start_row = start_row,
