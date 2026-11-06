@@ -33,11 +33,20 @@ arms. The endpoint is SiliconFlow's standard FIM endpoint with
   suffix, and ask the model to write the arguments. Exact match is the output up
   to the `)` that closes the call (balanced, so nested calls survive) against
   the removed text.
+- `block` — remove a run of consecutive indented lines (`BENCH_BLOCK_LINES`,
+  default 3) that starts a statement and ends on a statement boundary, and ask
+  the model to write the run back. Exact match is every line of the run,
+  compared with the indentation and the blank edges removed, so a completion
+  that re-indents the code still counts. The run also reports how many single
+  lines matched, which separates "wrote the code with one wrong identifier" from
+  "wrote something unrelated".
 
 Cases are sampled deterministically (evenly across the candidate list, files
 sorted) so both arms and both re-runs use the same cases. The `args` experiment
 skips lines containing quotes, because a `)` inside a string literal would
-otherwise end the argument span.
+otherwise end the argument span. The `block` experiment needs the line above the
+run to end a statement, skips runs with comments, attributes or several lines
+that are only closing punctuation, and keeps runs of 40 to 400 characters.
 
 ## Running
 
@@ -64,6 +73,15 @@ nvim --headless --clean -u NONE -c "luafile bench/run.lua" -c "qa!"
 BENCH_EXPERIMENT=args BENCH_PROJECT=/home/inubashiri/proj/codex-auth-switcher \
 BENCH_CASES=50 BENCH_CONTEXT=off \
 nvim --headless --clean -u NONE -c "luafile bench/run.lua" -c "qa!"
+
+# experiment 3, 60 cases
+BENCH_EXPERIMENT=block BENCH_PROJECT=/home/inubashiri/proj/codex-auth-switcher \
+BENCH_CASES=60 BENCH_CONTEXT=on \
+nvim --headless --clean -u NONE -c "luafile bench/run.lua" -c "qa!"
+
+BENCH_EXPERIMENT=block BENCH_PROJECT=/home/inubashiri/proj/codex-auth-switcher \
+BENCH_CASES=60 BENCH_CONTEXT=off \
+nvim --headless --clean -u NONE -c "luafile bench/run.lua" -c "qa!"
 ```
 
 The headless instance exits by itself and prints the table. When the other
@@ -72,12 +90,13 @@ file in `bench/results/`, the delta is printed too.
 
 | variable | default | meaning |
 | --- | --- | --- |
-| `BENCH_EXPERIMENT` | required | `line` or `args` |
+| `BENCH_EXPERIMENT` | required | `line`, `args` or `block` |
 | `BENCH_PROJECT` | required | project root with `Cargo.toml` |
 | `BENCH_CONTEXT` | `on` | `on` or `off` |
-| `BENCH_CASES` | 200 / 50 | number of cases |
-| `BENCH_CONCURRENCY` | 6 | parallel requests |
-| `BENCH_MAX_TOKENS` | 24 / 40 | completion budget |
+| `BENCH_CASES` | 200 / 50 / 60 | number of cases |
+| `BENCH_CONCURRENCY` | 2 | parallel requests |
+| `BENCH_MAX_TOKENS` | 24 / 40 / 128 | completion budget |
+| `BENCH_BLOCK_LINES` | 3 | lines removed by one `block` case |
 | `BENCH_TPM` | 200000 | starting tokens-per-minute budget |
 | `BENCH_LSP_SETTLE_MS` | 120 | wait for fresh diagnostics per case |
 | `BENCH_RESULTS` | `bench/results` | where JSON files go |
@@ -97,7 +116,9 @@ rate wrong.
 ## Output
 
 The printed table has one row per run: experiment, context arm, cases, exact
-matches, rate, mean request time and wall-clock seconds. Each run also writes
+matches, rate, mean request time and wall-clock seconds. A `block` run prints a
+second line with the number of block lines that matched, and both numbers are in
+the JSON. Each run also writes
 `bench/results/<experiment>_ctx-<on|off>_n<count>_<timestamp>.json` with the
 per-case expected and generated text.
 
