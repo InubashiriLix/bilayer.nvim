@@ -240,6 +240,8 @@ end
 ---@field enable boolean
 ---@field context_lines integer lines above and below the diagnostic included in the editable region
 ---@field max_diagnostics integer maximum number of problems named in the repair prompt
+---@field hint boolean
+---@field keymap false|string key bound in normal mode to `:Minuet duet repair<cr>`
 
 ---@class minuet.DuetAutoTrigger
 ---@field debounce integer milliseconds of idle after a text change before an automatic prediction fires
@@ -343,6 +345,8 @@ local M = {
         context_lines = 10,
         -- Maximum number of problems named in the repair prompt.
         max_diagnostics = 5,
+        hint = true,
+        keymap = false,
     },
     markers = vim.deepcopy(default_markers),
     preview = {

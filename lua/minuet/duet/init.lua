@@ -163,7 +163,7 @@ local function repair()
     local bufnr = api.nvim_get_current_buf()
     local cursor_line = api.nvim_win_get_cursor(0)[1] - 1
     local diagnostics = vim.diagnostic.get(bufnr, {
-        severity = { min = vim.diagnostic.severity.ERROR, max = vim.diagnostic.severity.WARN },
+        severity = { vim.diagnostic.severity.ERROR, vim.diagnostic.severity.WARN },
     })
 
     local target
@@ -268,10 +268,32 @@ local action = {
 
 M.action = action
 
+--- Return a short statusline hint for the current buffer, or an empty string.
+---@return string
+function M.hint()
+    local repair = require('minuet').config.duet.repair
+    if not repair.enable or not repair.hint then
+        return ''
+    end
+
+    local diagnostics = vim.diagnostic.get(api.nvim_get_current_buf(), {
+        severity = { vim.diagnostic.severity.ERROR, vim.diagnostic.severity.WARN },
+    })
+    if #diagnostics == 0 then
+        return ''
+    end
+    return ('%d error%s'):format(#diagnostics, #diagnostics == 1 and '' or 's')
+end
+
 function M.setup()
     api.nvim_clear_autocmds { group = M.augroup }
 
     local config = require('minuet').config
+    if type(config.duet.repair.keymap) == 'string' then
+        vim.keymap.set('n', config.duet.repair.keymap, ':Minuet duet repair<cr>', {
+            desc = 'Minuet duet repair',
+        })
+    end
     if #config.duet.auto_trigger.auto_trigger_ft > 0 then
         api.nvim_create_autocmd('FileType', {
             pattern = config.duet.auto_trigger.auto_trigger_ft,
