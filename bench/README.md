@@ -220,3 +220,54 @@ wall-clock time. Each run writes
 `bench/results/repair_n<count>_<timestamp>.json` with both arms, every case and
 the skipped candidates.
 
+## Recorded results
+
+These are the runs on this machine. The completion runs use
+`Qwen/Qwen3-Coder-30B-A3B-Instruct` with `temperature = 0`. Each number is exact
+matches out of the cases of one arm, and the JSON file is in `bench/results/`
+with the model it used.
+
+### Completion
+
+| experiment | project | cases | context off | context on | delta |
+| --- | --- | --- | --- | --- | --- |
+| `line` | codex-auth-switcher | 200 | 118 (59.0%) | 117 (58.5%) | −0.5 pp |
+| `line` | babel | 200 | 133 (66.5%) | 130 (65.0%) | −1.5 pp |
+| `args` | codex-auth-switcher | 50 | 25 (50.0%) | 24 (48.0%) | −2.0 pp |
+| `block` | codex-auth-switcher | 60 | 9 (15.0%) | 8 (13.3%) | −1.7 pp |
+
+The context arm is not idle in these runs. The collected block averages 730
+characters per case in the `line` run, 286 in the `args` run and 222 in the
+`block` run, and the call signature of the called name reaches the prompt in 34
+of the 50 argument cases.
+
+None of the four comparisons shows a gain, and the four deltas are all inside
+the sampling noise: a 95% interval for the difference is about 7 points for the
+200-case runs, 14 points for the 50-case argument run and 9 points for the
+60-case block run. The conclusion these runs support is that the editor context
+does not change completion quality on this model, not that it makes completions
+worse. The `block` line accuracy moved from 61/180 to 67/180, which is +3.3
+points on 180 lines and also inside the noise.
+
+The likely reason is that the completion prompt is a fill-in-the-middle request
+over the file itself, so the model already sees the code around the cursor; a
+short summary of the same file adds little. The context costs latency and tokens
+without paying for itself on this task.
+
+### Repair
+
+| run | cases | repair | control | delta | gate 60% |
+| --- | --- | --- | --- | --- | --- |
+| `repair_n24` | 24 | 11 (45.8%) | 1 (4.2%) | +41.7 pp | fail |
+| `repair_n30` | 30 | 13 (43.3%) | 2 (6.7%) | +36.7 pp | fail |
+
+The control arm sends the same prompt with the diagnostics block removed, so the
+delta is the effect of the diagnostics alone. With the block removed the model
+almost never fixes the file, and with it the model fixes about two in five. The
+repair rate is stable across the two runs, but both are short of the 60% gate.
+
+The control arm is what makes this result worth reporting: the diagnostics are
+the part that makes repair work at all, and the repair prompt would be useless
+without them.
+
+
