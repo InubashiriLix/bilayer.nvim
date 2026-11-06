@@ -1,0 +1,101 @@
+-- Posts one FIM request to SiliconFlow and returns the generated text.
+local M = {}
+
+local END_POINT = 'https://api.siliconflow.cn/v1/completions'
+local KEY_PATH = '~/.config/sm-ds/siliconflow.key'
+
+---@type string?
+local api_key
+---@type string?
+local body_dir
+local request_id = 0
+
+---@return string
+local function get_api_key()
+    if not api_key then
+        local key = vim.fn.readfile(vim.fn.expand(KEY_PATH))[1]
+        if type(key) ~= 'string' or key == '' then
+            error('cannot read the SiliconFlow key from ' .. KEY_PATH)
+        end
+        api_key = (key:gsub('%s+$', ''))
+    end
+    return api_key
+end
+
+---@return string
+local function get_body_dir()
+    if not body_dir then
+        body_dir = vim.fn.tempname()
+        vim.fn.mkdir(body_dir, 'p')
+        pcall(vim.uv.fs_chmod, body_dir, 448) -- 0700
+    end
+    return body_dir
+end
+
+--- Write the request body to a temporary file and a curl config to stdin.
+--- The key stays out of argv and out of any file.
+---@param body table
+---@param timeout_s number
+---@return string[] cmd
+---@return string config
+---@return string body_path
+local function make_request(body, timeout_s)
+    request_id = request_id + 1
+    local body_path = ('%s/body-%d.json'):format(get_body_dir(), request_id)
+    vim.fn.writefile({ vim.json.encode(body) }, body_path)
+    local config = table.concat({
+        'url = "' .. END_POINT .. '"',
+        'header = "Content-Type: application/json"',
+        'header = "Authorization: Bearer ' .. get_api_key() .. '"',
+        'data = "@' .. body_path .. '"',
+        'silent',
+        'show-error',
+        'max-time = "' .. tostring(timeout_s) .. '"',
+        'write-out = "\\n%{http_code}"',
+    }, '\n')
+    return { 'curl', '--config', '-' }, config, body_path
+end
+
+--- Send one completion request.
+---@param body table Request body.
+---@param timeout_s number
+---@param callback fun(text: string?, err: string?, ms: number)
+function M.complete(body, timeout_s, callback)
+    local cmd, config, body_path = make_request(body, timeout_s)
+    local started = vim.uv.hrtime()
+
+    vim.system(cmd, { stdin = config, text = true, timeout = (timeout_s + 5) * 1000 }, function(result)
+        vim.schedule(function()
+            pcall(vim.fn.delete, body_path)
+            local ms = (vim.uv.hrtime() - started) / 1e6
+            if result.code ~= 0 then
+                callback(nil, ('curl exit %d: %s'):format(result.code, (result.stderr or ''):gsub('%s+$', '')), ms)
+                return
+            end
+            local out = result.stdout or ''
+            local payload, status = out:match '^(.*)\n(%d%d%d)$'
+            payload = payload or out
+            if status and status ~= '200' then
+                callback(nil, ('http %s: %s'):format(status, (payload:gsub('%s+', ' ')):sub(1, 200)), ms)
+                return
+            end
+            local ok, json = pcall(vim.json.decode, payload)
+            if not ok or type(json) ~= 'table' then
+                callback(nil, 'invalid JSON response', ms)
+                return
+            end
+            if json.error then
+                callback(nil, 'api error: ' .. vim.inspect(json.error), ms)
+                return
+            end
+            local choice = json.choices and json.choices[1]
+            if not choice or type(choice.text) ~= 'string' then
+                callback(nil, 'response has no choices[1].text', ms)
+                return
+            end
+            callback(choice.text, nil, ms)
+        end)
+    end)
+end
+
+return M
