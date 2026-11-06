@@ -1,12 +1,13 @@
 -- Headless entry point for the editor-context benchmark.
 --
 -- Environment variables:
---   BENCH_EXPERIMENT       line | args                    (required)
+--   BENCH_EXPERIMENT       line | args | block          (required)
 --   BENCH_PROJECT          path of the Rust project      (required)
---   BENCH_CASES            number of cases                (default: 200 line, 50 args)
+--   BENCH_CASES            number of cases                (default: 200 line, 50 args, 60 block)
 --   BENCH_CONTEXT          on | off                       (default: on)
 --   BENCH_CONCURRENCY      parallel requests              (default: 2)
---   BENCH_MAX_TOKENS       completion budget              (default: 24 line, 40 args)
+--   BENCH_MAX_TOKENS       completion budget              (default: 24 line, 40 args, 128 block)
+--   BENCH_BLOCK_LINES      lines per block case           (default: 3)
 --   BENCH_LSP_SETTLE_MS    diagnostics settle time        (default: 120)
 --   BENCH_RESULTS          results directory              (default: bench/results)
 --   BENCH_DEBUG            print the first N case bodies  (default: 0)
@@ -62,8 +63,8 @@ end
 --------------------------------------------------------------------- configuration
 
 local experiment = vim.env.BENCH_EXPERIMENT
-if experiment ~= 'line' and experiment ~= 'args' then
-    fail('config', 'BENCH_EXPERIMENT must be "line" or "args"')
+if experiment ~= 'line' and experiment ~= 'args' and experiment ~= 'block' then
+    fail('config', 'BENCH_EXPERIMENT must be "line", "args" or "block"')
 end
 local project = vim.env.BENCH_PROJECT
 if not project or project == '' then
@@ -74,9 +75,10 @@ if vim.fn.isdirectory(project) == 0 then
 end
 
 local context_on = (vim.env.BENCH_CONTEXT or 'on') ~= 'off'
-local n_cases = env_number('BENCH_CASES', experiment == 'line' and 200 or 50)
+local block_rows = env_number('BENCH_BLOCK_LINES', 3)
+local n_cases = env_number('BENCH_CASES', experiment == 'line' and 200 or experiment == 'block' and 60 or 50)
 local concurrency = math.max(env_number('BENCH_CONCURRENCY', 2), 1)
-local max_tokens = env_number('BENCH_MAX_TOKENS', experiment == 'line' and 24 or 40)
+local max_tokens = env_number('BENCH_MAX_TOKENS', experiment == 'line' and 24 or experiment == 'block' and 128 or 40)
 local settle_ms = env_number('BENCH_LSP_SETTLE_MS', 120)
 local debug_cases = env_number('BENCH_DEBUG', 0)
 local init_timeout_s = env_number('BENCH_INIT_TIMEOUT_S', 60)
@@ -127,7 +129,7 @@ log('plugin and bench modules loaded')
 local template = config.provider_options.openai_fim_compatible.template
 log('building %s cases from %s', experiment, project)
 local build_start = vim.uv.hrtime()
-local cases = cases_mod[experiment](project, n_cases)
+local cases = cases_mod[experiment](project, n_cases, block_rows)
 if #cases == 0 then
     fail('case building', 'no cases found in ' .. project)
 end
@@ -239,6 +241,14 @@ local function cut_lines(case)
     if experiment == 'line' then
         for i, line in ipairs(lines) do
             if i ~= case.row + 1 then
+                out[#out + 1] = line
+            end
+        end
+    elseif experiment == 'block' then
+        local first = case.row + 1
+        local last = case.row + (case.nrows or 1)
+        for i, line in ipairs(lines) do
+            if i < first or i > last then
                 out[#out + 1] = line
             end
         end
@@ -363,26 +373,59 @@ local function argument_text(output)
     return vim.trim(output)
 end
 
+--- Lines of a block with the indentation and the blank edges removed, so a
+--- completion that re-indents the code still matches.
+---@param text string
+---@return string[]
+local function block_lines(text)
+    local out = {}
+    for line in (text .. '\n'):gmatch '([^\n]*)\n' do
+        out[#out + 1] = vim.trim(line)
+    end
+    while out[1] == '' do
+        table.remove(out, 1)
+    end
+    while #out > 0 and out[#out] == '' do
+        out[#out] = nil
+    end
+    return out
+end
+
 ---@param case bench.Case
 ---@param output string?
 ---@return boolean match
 ---@return string? got
+---@return integer? lines_ok Lines of the block that matched, for block cases.
+---@return integer? lines_total Lines the block has, for block cases.
 local function score(case, output)
     if not output then
         return false
     end
-    local got
+    local text = output:gsub('\r', '')
     if experiment == 'line' then
-        got = vim.trim(first_line((output:gsub('\r', ''))) or '')
-    else
-        got = argument_text(output)
+        local line = vim.trim(first_line(text) or '')
+        return line == vim.trim(case.expected), line
     end
+    if experiment == 'block' then
+        local want = block_lines(case.expected)
+        local got = block_lines(text)
+        local lines_ok = 0
+        for i = 1, math.min(#want, #got) do
+            if want[i] == got[i] then
+                lines_ok = lines_ok + 1
+            end
+        end
+        return #got == #want and lines_ok == #want, table.concat(got, '\n'), lines_ok, #want
+    end
+    local got = argument_text(text)
     return got == vim.trim(case.expected), got
 end
 
 --- A result plus the text the model wrote, for the debug output.
 ---@class bench.ScoredResult : bench.Result
 ---@field got string?
+---@field lines_ok? integer
+---@field lines_total? integer
 
 ---@param case bench.Case
 ---@param text string?
@@ -391,9 +434,9 @@ end
 ---@param context_chars integer
 ---@return bench.ScoredResult
 local function make_result(case, text, err, ms, context_chars)
-    local match, got = false, nil
+    local match, got, lines_ok, lines_total = false, nil, nil, nil
     if not err then
-        match, got = score(case, text)
+        match, got, lines_ok, lines_total = score(case, text)
     end
     return {
         file = case.file,
@@ -402,6 +445,8 @@ local function make_result(case, text, err, ms, context_chars)
         output = text,
         got = got,
         match = match,
+        lines_ok = lines_ok,
+        lines_total = lines_total,
         error = err,
         context_chars = context_chars,
         ms = ms,

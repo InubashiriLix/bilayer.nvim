@@ -12,6 +12,8 @@ local RESULTS_DIR = vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2)) .. '/res
 ---@field ms number
 ---@field file string
 ---@field row integer
+---@field lines_ok? integer Lines of a block completion that matched.
+---@field lines_total? integer Lines the block has.
 
 ---@param n integer
 ---@param d integer
@@ -44,6 +46,20 @@ local function matched(results)
         end
     end
     return n
+end
+
+--- Lines of the block completions that matched and were expected, summed over
+--- the cases, which is zero for single-line experiments.
+---@param results bench.Result[]
+---@return integer ok
+---@return integer total
+local function block_lines(results)
+    local ok, total = 0, 0
+    for _, r in ipairs(results) do
+        ok = ok + (r.lines_ok or 0)
+        total = total + (r.lines_total or 0)
+    end
+    return ok, total
 end
 
 --- Summary of a previous run of the other context arm, if one is recorded.
@@ -85,6 +101,7 @@ function M.write(meta, context_on, results, wall_s)
         stamp
     )
     local n_matched = matched(results)
+    local lines_ok, lines_total = block_lines(results)
     local payload = {
         experiment = meta.experiment,
         context_on = context_on,
@@ -92,6 +109,8 @@ function M.write(meta, context_on, results, wall_s)
         n_cases = meta.n_cases,
         matched = n_matched,
         rate = #results > 0 and n_matched / #results or 0,
+        lines_ok = lines_ok,
+        lines_total = lines_total,
         wall_s = wall_s,
         model = meta.model,
         max_tokens = meta.max_tokens,
@@ -124,6 +143,10 @@ function M.print_table(meta, context_on, results, wall_s, path)
         wall_s
     ))
     local peer = M.find_peer(meta, context_on)
+    local lines_ok, lines_total = block_lines(results)
+    if lines_total > 0 then
+        print(('lines: %d/%d matched (%s)'):format(lines_ok, lines_total, pct(lines_ok, lines_total)))
+    end
     if peer then
         print(('delta vs ctx-%s: %+.1f pp (%s -> %s)'):format(
             peer.context_on and 'on' or 'off',

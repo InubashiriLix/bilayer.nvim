@@ -7,6 +7,7 @@ local M = {}
 ---@field col integer Zero-based byte column of the cut point.
 ---@field expected string Text the model is expected to produce.
 ---@field close_col? integer One-based byte index of the matching `)` for argument cases.
+---@field nrows? integer Lines the cut point removes, starting at `row`. Defaults to 1.
 
 local KEYWORDS = {
     ['if'] = true,
@@ -188,6 +189,78 @@ function M.args(root, n)
             local case = call_case(path, i, line)
             if case then
                 cases[#cases + 1] = case
+            end
+        end
+    end
+    return sample(cases, n)
+end
+
+--- Characters a line starts with when it continues the expression above it.
+local CONTINUATIONS = {
+    ['.'] = true,
+    [')'] = true,
+    [']'] = true,
+    ['}'] = true,
+    [','] = true,
+    ['?'] = true,
+}
+
+--- Cut points for block completion: a run of consecutive indented lines that
+--- starts a statement and ends on a statement boundary, so the model has to
+--- produce several lines at once.
+---@param root string
+---@param n integer
+---@param nrows integer? Lines per block, default 3.
+---@return bench.Case[]
+function M.block(root, n, nrows)
+    local rows = nrows or 3
+    local cases = {}
+    for _, path in ipairs(rust_files(root)) do
+        local lines = vim.fn.readfile(path)
+        for i = 21, #lines - rows do
+            local previous_last = vim.trim(lines[i - 1]):sub(-1)
+            local starts_statement = previous_last == ';' or previous_last == '{' or previous_last == '}'
+            local block = {} ---@type string[]
+            local ok = starts_statement
+            local closers = 0
+            for r = 0, rows - 1 do
+                if not ok then
+                    break
+                end
+                local line = lines[i + r]
+                local text = vim.trim(line)
+                local first = line:find '%S' or 0
+                if
+                    text == ''
+                    or is_comment(text)
+                    or text:sub(1, 2) == '#['
+                    or text:sub(1, 2) == '#!'
+                    or first - 1 < 4
+                then
+                    ok = false
+                    break
+                end
+                if is_pure_closer(text) then
+                    closers = closers + 1
+                end
+                block[#block + 1] = text
+            end
+            if closers > 1 then
+                ok = false
+            end
+            if ok and not CONTINUATIONS[block[1]:sub(1, 1)] then
+                local last_char = block[#block]:sub(-1)
+                local expected = table.concat(block, '\n')
+                local ends_statement = last_char == ';' or last_char == '{' or last_char == '}'
+                if ends_statement and #expected >= 40 and #expected <= 400 then
+                    cases[#cases + 1] = {
+                        file = path,
+                        row = i - 1,
+                        col = 0,
+                        nrows = rows,
+                        expected = expected,
+                    }
+                end
             end
         end
     end
