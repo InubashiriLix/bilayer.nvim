@@ -321,4 +321,89 @@ return {
             helpers.expect_equal(hover_position.character, 10)
         end,
     },
+    {
+        name = 'minuet.context.lsp.collect quotes the definition site of the called function',
+        run = function()
+            helpers.setup_root_config {
+                context_providers = {
+                    lsp = {
+                        enable = true,
+                        hover = false,
+                    },
+                },
+            }
+
+            local bufnr = helpers.create_buffer({ 'local x = fake_symbol(1)' }, { 1, 0 })
+            local lsp = helpers.reload 'minuet.context.lsp'
+
+            local target_bufnr = vim.api.nvim_create_buf(true, true)
+            vim.api.nvim_buf_set_name(target_bufnr, vim.fn.tempname())
+            vim.api.nvim_buf_set_lines(target_bufnr, 0, -1, false, {
+                '/// Adds one to the value.',
+                '///',
+                '/// The value must fit in the result.',
+                'pub fn fake_symbol(',
+                '    x: integer,',
+                ') -> integer {',
+                '    x + 1',
+                '}',
+            })
+            local target_uri = vim.uri_from_bufnr(target_bufnr)
+
+            local original_parser = vim.treesitter.get_parser
+            local original_request = vim.lsp.buf_request_sync
+            local original_diagnostic = vim.diagnostic.get
+            local hover_requests = 0
+
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.treesitter.get_parser = function()
+                return nil
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.diagnostic.get = function()
+                return {}
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.lsp.buf_request_sync = function(_, method)
+                if method == 'textDocument/definition' then
+                    return {
+                        [1] = {
+                            result = {
+                                {
+                                    targetUri = target_uri,
+                                    targetSelectionRange = {
+                                        start = { line = 3, character = 7 },
+                                        ['end'] = { line = 3, character = 18 },
+                                    },
+                                },
+                            },
+                        },
+                    }
+                end
+                if method == 'textDocument/hover' then
+                    hover_requests = hover_requests + 1
+                end
+                return nil
+            end
+
+            local ok, text = pcall(lsp.collect, bufnr)
+
+            vim.treesitter.get_parser = original_parser
+            vim.lsp.buf_request_sync = original_request
+            vim.diagnostic.get = original_diagnostic
+            helpers.delete_buffer(bufnr)
+            helpers.delete_buffer(target_bufnr)
+
+            if not ok then
+                error(text, 0)
+            end
+
+            helpers.expect_equal(hover_requests, 0)
+            helpers.expect_match(
+                text,
+                'call_signature: /// Adds one to the value%.\n///\n/// The value must fit in the result%.\n'
+                    .. 'pub fn fake_symbol%(x: integer, %) %-> integer {'
+            )
+        end,
+    },
 }

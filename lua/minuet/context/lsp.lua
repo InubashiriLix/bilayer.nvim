@@ -5,6 +5,7 @@ local MAX_SYMBOLS = 20
 local MAX_MEMBERS = 8
 local MAX_HOVER_CHARS = 200
 local MAX_DIAGNOSTIC_CHARS = 160
+local MAX_SIGNATURE_LINES = 10
 
 ---@type table<string, string>
 local cache = {}
@@ -101,6 +102,72 @@ end
 ---@return string
 local function clean_detail(detail)
     return (detail:gsub('%s+', ' '):gsub('%(%s', '('):gsub('^ ', ''):gsub(' $', ''))
+end
+
+--- Return the definition-site text of a definition result: the `///` comment
+--- lines above the definition and its signature, one line each. The signature
+--- follows the parameter list across lines when it is split.
+---@param result any
+---@return string?
+local function definition_text(result)
+    local location = type(result) == 'table' and result or nil
+    if location and not location.targetUri and not location.uri then
+        location = location[1]
+    end
+    if type(location) ~= 'table' then
+        return nil
+    end
+
+    local target_uri = location.targetUri or location.uri
+    local range = location.targetSelectionRange or location.targetRange or location.range
+    if type(target_uri) ~= 'string' or target_uri:sub(1, 8) ~= 'file:///' then
+        return nil
+    end
+    if type(range) ~= 'table' or type(range.start) ~= 'table' or type(range.start.line) ~= 'number' then
+        return nil
+    end
+
+    local ok, lines = pcall(function()
+        local target_bufnr = vim.uri_to_bufnr(target_uri)
+        vim.fn.bufload(target_bufnr)
+        return vim.api.nvim_buf_get_lines(target_bufnr, 0, -1, false)
+    end)
+    if not ok then
+        return nil
+    end
+
+    local row = range.start.line + 1
+    if type(lines[row]) ~= 'string' then
+        return nil
+    end
+
+    local quoted = {}
+    local doc_row = row - 1
+    while doc_row >= 1 do
+        local line = vim.trim(lines[doc_row] or '')
+        if line:sub(1, 3) ~= '///' then
+            break
+        end
+        table.insert(quoted, 1, clean_detail(line))
+        doc_row = doc_row - 1
+    end
+
+    local signature = vim.trim(lines[row])
+    local open_parens = 0
+    for char in signature:gmatch '[()]' do
+        open_parens = open_parens + (char == '(' and 1 or -1)
+    end
+    local next_row = row + 1
+    while open_parens > 0 and next_row <= #lines and next_row < row + MAX_SIGNATURE_LINES do
+        local line = vim.trim(lines[next_row])
+        signature = signature .. ' ' .. line
+        next_row = next_row + 1
+        for char in line:gmatch '[()]' do
+            open_parens = open_parens + (char == '(' and 1 or -1)
+        end
+    end
+    table.insert(quoted, clean_detail(signature))
+    return table.concat(quoted, '\n')
 end
 
 --- Append document symbols as lines of the form `kind name(signature)`. A symbol
@@ -204,15 +271,26 @@ local function collect_context(bufnr, row, col, config)
         local cursor_line = vim.api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ''
         local name_start, called_name = cursor_line:match '()([%a_][%w_]*)%s*%('
         if called_name then
+            ---@type string|false|nil
             local signature = workspace_cache[called_name]
             if signature == nil then
                 signature = false
-                -- The cursor sits in the argument list, so hover the called
-                -- name itself.
-                signature = hover_text(first_result(vim.lsp.buf_request_sync(bufnr, 'textDocument/hover', {
+                -- The cursor sits in the argument list, so ask about the called
+                -- name itself. The definition site carries the doc comment and
+                -- the full parameter list; the hover text is the fallback when
+                -- it cannot be read.
+                local position = { line = row, character = name_start - 1 }
+                signature = definition_text(first_result(vim.lsp.buf_request_sync(bufnr, 'textDocument/definition', {
                     textDocument = { uri = uri },
-                    position = { line = row, character = name_start - 1 },
-                }, config.timeout_ms))) or false
+                    position = position,
+                }, config.timeout_ms)))
+                if not signature then
+                    signature = hover_text(first_result(vim.lsp.buf_request_sync(bufnr, 'textDocument/hover', {
+                        textDocument = { uri = uri },
+                        position = position,
+                    }, config.timeout_ms)))
+                end
+                signature = signature or false
 
                 if not signature and config.async_workspace and not symbol_names[called_name] then
                     local symbols = first_result(vim.lsp.buf_request_sync(bufnr, 'workspace/symbol', {
