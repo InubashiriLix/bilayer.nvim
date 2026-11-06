@@ -1,15 +1,23 @@
 -- Headless entry point for the editor-context benchmark.
 --
 -- Environment variables:
---   BENCH_EXPERIMENT  line | args                  (required)
---   BENCH_PROJECT     path of the Rust project    (required)
---   BENCH_CASES       number of cases              (default: 200 line, 50 args)
---   BENCH_CONTEXT     on | off                     (default: on)
---   BENCH_CONCURRENCY parallel requests            (default: 6)
---   BENCH_MAX_TOKENS  completion budget            (default: 40)
---   BENCH_LSP_SETTLE_MS diagnostics settle time    (default: 120)
---   BENCH_RESULTS     results directory            (default: bench/results)
---   BENCH_DEBUG       print the first N case bodies (default: 0)
+--   BENCH_EXPERIMENT       line | args                    (required)
+--   BENCH_PROJECT          path of the Rust project      (required)
+--   BENCH_CASES            number of cases                (default: 200 line, 50 args)
+--   BENCH_CONTEXT          on | off                       (default: on)
+--   BENCH_CONCURRENCY      parallel requests              (default: 2)
+--   BENCH_MAX_TOKENS       completion budget              (default: 24 line, 40 args)
+--   BENCH_LSP_SETTLE_MS    diagnostics settle time        (default: 120)
+--   BENCH_RESULTS          results directory              (default: bench/results)
+--   BENCH_DEBUG            print the first N case bodies  (default: 0)
+--   BENCH_INIT_TIMEOUT_S   language server start budget   (default: 60)
+--   BENCH_INDEX_TIMEOUT_S  workspace index budget         (default: 300)
+--   BENCH_REQUEST_BUDGET_S budget for one case, retries included (default: 180)
+--   BENCH_DEADLINE_S       whole run budget               (default: 1800)
+--
+-- Progress lines go to stderr and are flushed right away, so a run whose output
+-- is piped still shows which stage it reached. A run that exceeds a budget
+-- exits with status 2 and names the stage that ran out of time.
 
 local script_path = debug.getinfo(1, 'S').source:sub(2)
 local bench_dir = vim.fs.dirname(script_path)
@@ -18,46 +26,92 @@ package.path = bench_dir .. '/?.lua;' .. package.path
 
 local MODEL = 'Qwen/Qwen3-Coder-30B-A3B-Instruct'
 local MAX_TIMEOUT_S = 90
-local HARD_DEADLINE_S = 900
-
-local function fail(message)
-    io.stderr:write('bench: ' .. message .. '\n')
-    os.exit(2)
-end
-
-local experiment = vim.env.BENCH_EXPERIMENT
-if experiment ~= 'line' and experiment ~= 'args' then
-    fail 'BENCH_EXPERIMENT must be "line" or "args"'
-end
-local project = vim.env.BENCH_PROJECT
-if not project or project == '' then
-    fail 'BENCH_PROJECT is required'
-end
-if vim.fn.isdirectory(project) == 0 then
-    fail('project directory does not exist: ' .. project)
-end
-
-local context_on = (vim.env.BENCH_CONTEXT or 'on') ~= 'off'
-local n_cases = tonumber(vim.env.BENCH_CASES or '') or (experiment == 'line' and 200 or 50)
-local concurrency = tonumber(vim.env.BENCH_CONCURRENCY or '') or 2
-local max_tokens = tonumber(vim.env.BENCH_MAX_TOKENS or '') or (experiment == 'line' and 24 or 40)
-local settle_ms = tonumber(vim.env.BENCH_LSP_SETTLE_MS or '') or 120
-local debug_cases = tonumber(vim.env.BENCH_DEBUG or '') or 0
 -- The API rate limits bursts; retry 429s and transport errors instead of
 -- counting them as wrong completions.
 local RETRY_DELAYS_MS = { 2000, 6000, 15000 }
+
+local run_start = vim.uv.hrtime()
+
+---@param name string
+---@param default number
+---@return number
+local function env_number(name, default)
+    return tonumber(vim.env[name] or '') or default
+end
+
+--- Write one progress line to stderr and flush it.
+---@param fmt string
+local function log(fmt, ...)
+    local message = fmt
+    if select('#', ...) > 0 then
+        message = fmt:format(...)
+    end
+    io.stderr:write(('[bench %8.1fs] %s\n'):format((vim.uv.hrtime() - run_start) / 1e9, message))
+    io.stderr:flush()
+end
+
+--- Stop the run and name the stage that failed.
+---@param stage string
+---@param message string
+local function fail(stage, message)
+    io.stderr:write(('bench: %s failed: %s\n'):format(stage, message))
+    io.stderr:flush()
+    os.exit(2)
+end
+
+--------------------------------------------------------------------- configuration
+
+local experiment = vim.env.BENCH_EXPERIMENT
+if experiment ~= 'line' and experiment ~= 'args' then
+    fail('config', 'BENCH_EXPERIMENT must be "line" or "args"')
+end
+local project = vim.env.BENCH_PROJECT
+if not project or project == '' then
+    fail('config', 'BENCH_PROJECT is required')
+end
+if vim.fn.isdirectory(project) == 0 then
+    fail('config', 'project directory does not exist: ' .. project)
+end
+
+local context_on = (vim.env.BENCH_CONTEXT or 'on') ~= 'off'
+local n_cases = env_number('BENCH_CASES', experiment == 'line' and 200 or 50)
+local concurrency = math.max(env_number('BENCH_CONCURRENCY', 2), 1)
+local max_tokens = env_number('BENCH_MAX_TOKENS', experiment == 'line' and 24 or 40)
+local settle_ms = env_number('BENCH_LSP_SETTLE_MS', 120)
+local debug_cases = env_number('BENCH_DEBUG', 0)
+local init_timeout_s = env_number('BENCH_INIT_TIMEOUT_S', 60)
+local index_timeout_s = env_number('BENCH_INDEX_TIMEOUT_S', 300)
+local request_budget_ms = env_number('BENCH_REQUEST_BUDGET_S', 180) * 1000
+local deadline_s = env_number('BENCH_DEADLINE_S', 1800)
+local deadline = run_start + deadline_s * 1e9
 -- SiliconFlow rejects requests over a tokens-per-minute limit, so keep a
 -- one-minute token budget and lower it whenever a 429 still comes back.
-local tpm_limit = tonumber(vim.env.BENCH_TPM or '') or 200000
+local tpm_limit = env_number('BENCH_TPM', 200000)
 local window_start = vim.uv.hrtime()
 local window_tokens = 0
 
-local run_start = vim.uv.hrtime()
+---@param stage string
+local function check_deadline(stage)
+    if vim.uv.hrtime() > deadline then
+        fail(stage, ('run deadline of %d s reached'):format(deadline_s))
+    end
+end
+
+log(
+    'start: nvim %s, experiment=%s, project=%s, cases=%d, context=%s, concurrency=%d',
+    tostring(vim.version().major) .. '.' .. tostring(vim.version().minor) .. '.' .. tostring(vim.version().patch),
+    experiment,
+    project,
+    n_cases,
+    context_on and 'on' or 'off',
+    concurrency
+)
 
 vim.opt.runtimepath:append(vim.fn.expand '~/.local/share/nvim/site')
 vim.opt.runtimepath:append(repo_dir)
 vim.opt.swapfile = false
 vim.cmd 'filetype plugin indent on'
+log('runtime path set, loading the plugin')
 
 local minuet = require 'minuet'
 local config = require 'minuet.config'
@@ -68,21 +122,25 @@ local utils = require 'minuet.utils'
 local cases_mod = require 'cases'
 local provider = require 'provider'
 local report = require 'report'
+log('plugin and bench modules loaded')
 
 local template = config.provider_options.openai_fim_compatible.template
+log('building %s cases from %s', experiment, project)
 local build_start = vim.uv.hrtime()
 local cases = cases_mod[experiment](project, n_cases)
 if #cases == 0 then
-    fail 'no cases found in the project'
+    fail('case building', 'no cases found in ' .. project)
 end
-if debug_cases > 0 then
-    print(('cases=%d build_ms=%d'):format(#cases, (vim.uv.hrtime() - build_start) / 1e6))
-end
+log('built %d cases in %.0f ms', #cases, (vim.uv.hrtime() - build_start) / 1e6)
 
 --------------------------------------------------------------------- language server
 
 local client_id ---@type integer?
+local diag_namespace ---@type integer?
 local diag_version = {} ---@type table<integer, integer>
+-- rust-analyzer primes its caches after the initialize handshake. Requests that
+-- need the index are queued behind it, so this flag reports the real readiness.
+local index_state = { started = false, done = false }
 
 if context_on then
     local base_handler = vim.lsp.handlers['textDocument/publishDiagnostics']
@@ -93,21 +151,49 @@ if context_on then
         return base_handler(err, result, ctx, conf)
     end
 
+    local base_progress = vim.lsp.handlers['$/progress']
+    vim.lsp.handlers['$/progress'] = function(err, result, ctx, conf)
+        local value = result and result.value
+        if result and result.token == 'rustAnalyzer/cachePriming' and type(value) == 'table' then
+            if value.kind == 'begin' then
+                index_state.started = true
+                log('rust-analyzer started priming its caches')
+            elseif value.kind == 'end' then
+                index_state.done = true
+                log('rust-analyzer finished priming its caches')
+            end
+        end
+        if base_progress then
+            return base_progress(err, result, ctx, conf)
+        end
+    end
+
+    log('starting rust-analyzer in %s', project)
     client_id = vim.lsp.start {
         name = 'rust_analyzer',
         cmd = { 'rust-analyzer' },
         root_dir = project,
         flags = { debounce_text_changes = 0 },
+        on_exit = function(code, signal)
+            log('rust-analyzer exited: code=%s signal=%s', tostring(code), tostring(signal))
+        end,
     }
     if not client_id then
-        fail 'failed to start rust-analyzer'
+        fail('language server start', 'vim.lsp.start returned no client id')
     end
     local client = vim.lsp.get_client_by_id(client_id)
-    if not vim.wait(60000, function()
+    if not vim.wait(init_timeout_s * 1000, function()
         return client ~= nil and client.initialized == true
-    end, 50) then
-        fail 'rust-analyzer did not initialize'
+    end, 20) then
+        fail('language server initialize', ('client %d not initialized after %d s'):format(client_id, init_timeout_s))
     end
+    diag_namespace = vim.lsp.diagnostic.get_namespace(client_id)
+    log(
+        'rust-analyzer client %d initialized (%s), diagnostics namespace %d',
+        client_id,
+        client.server_info and (client.server_info.name or 'unknown') or 'unknown',
+        diag_namespace
+    )
 end
 
 --------------------------------------------------------------------- buffers
@@ -127,8 +213,8 @@ local function buffer_for(case)
     vim.fn.bufload(bufnr)
     vim.bo[bufnr].filetype = 'rust'
     buffers[case.file] = bufnr
-    if client_id then
-        vim.lsp.buf_attach_client(bufnr, client_id)
+    if client_id and not vim.lsp.buf_attach_client(bufnr, client_id) then
+        fail('buffer attach', ('could not attach buffer %d (%s) to rust-analyzer'):format(bufnr, case.file))
     end
     return bufnr
 end
@@ -179,23 +265,39 @@ local function settle(bufnr)
     end, 10)
 end
 
---- Wait until rust-analyzer answers workspace/symbol, which needs the crate
---- graph loaded.
+--- Wait until rust-analyzer has primed its caches and answers workspace/symbol.
+--- Cache priming starts after the initialize handshake, and until it is done the
+--- server answers workspace/symbol right away with an empty list, so wait for
+--- the priming progress token and only then probe the query.
 ---@param bufnr integer
+---@return boolean ready
 local function wait_for_index(bufnr)
-    local deadline = vim.uv.hrtime() + 120 * 1e9
-    local queries = { 'main', 'new', 'a' }
-    local q = 1
-    while vim.uv.hrtime() < deadline do
-        local response = vim.lsp.buf_request_sync(bufnr, 'workspace/symbol', { query = queries[q] }, 3000)
-        for _, item in pairs(response or {}) do
-            if type(item.result) == 'table' and #item.result > 0 then
-                return true
-            end
-        end
-        q = q % #queries + 1
-        vim.wait(300)
+    local started = vim.uv.hrtime()
+    log('waiting for the workspace index (budget %d s)', index_timeout_s)
+    local ok = vim.wait(index_timeout_s * 1000, function()
+        return index_state.done or vim.lsp.get_client_by_id(client_id) == nil
+    end, 50)
+    if not ok or not index_state.done then
+        log(
+            'cache priming did not finish within %d s (client %s)',
+            index_timeout_s,
+            vim.lsp.get_client_by_id(client_id) and 'alive' or 'gone'
+        )
+        return false
     end
+    local primed_s = (vim.uv.hrtime() - started) / 1e9
+    local response = vim.lsp.buf_request_sync(bufnr, 'workspace/symbol', { query = 'a' }, 5000)
+    local n_symbols = 0
+    for _, item in pairs(response or {}) do
+        if type(item.result) == 'table' then
+            n_symbols = n_symbols + #item.result
+        end
+    end
+    if n_symbols > 0 then
+        log('workspace index ready after %.1f s (%d symbols)', primed_s, n_symbols)
+        return true
+    end
+    log('workspace symbols are still empty after priming (%.1f s)', primed_s)
     return false
 end
 
@@ -303,15 +405,7 @@ end
 
 local results = {} ---@type bench.Result[]
 local pending = 0
-local deadline = vim.uv.hrtime() + HARD_DEADLINE_S * 1e9
 local win = vim.api.nvim_get_current_win()
-
-if context_on then
-    vim.api.nvim_set_current_buf(buffer_for(cases[1]))
-    if not wait_for_index(vim.api.nvim_get_current_buf()) then
-        io.stderr:write 'bench: workspace symbols still empty after 120 s, continuing\n'
-    end
-end
 
 ---@param err string
 ---@return boolean
@@ -334,17 +428,23 @@ local function reserve_tokens(tokens)
         window_start = now
         window_tokens = 0
     end
+    local announced = false
     while window_tokens + tokens > tpm_limit do
-        if vim.uv.hrtime() > deadline then
-            fail 'the token budget waits longer than the run deadline'
-        end
+        check_deadline 'token budget'
         local wait_ms = (window_start + 60e9 - vim.uv.hrtime()) / 1e6
+        if not announced and wait_ms > 500 then
+            log('token budget is full, pausing up to %.0f s (limit %d per minute)', wait_ms / 1000, tpm_limit)
+            announced = true
+        end
         vim.wait(math.max(math.min(wait_ms, 1000), 50))
         now = vim.uv.hrtime()
         if now - window_start >= 60e9 then
             window_start = now
             window_tokens = 0
         end
+    end
+    if announced then
+        log('token budget has room again')
     end
     window_tokens = window_tokens + tokens
 end
@@ -358,22 +458,65 @@ local function request(index, case, body, context_chars)
     local attempts = 0
     local total_ms = 0
     -- Rust code is roughly four characters per token; overestimating is safe.
-    local estimate = math.ceil(#body.prompt / 3.5) + max_tokens
+    local estimate = math.ceil((#body.prompt + #(body.suffix or '')) / 3.5) + max_tokens
 
     local function send()
         attempts = attempts + 1
+        if index == 1 and attempts == 1 then
+            log(
+                'first request sent: prompt=%d chars, suffix=%d chars, about %d tokens',
+                #body.prompt,
+                body.suffix and #body.suffix or 0,
+                estimate
+            )
+        end
         provider.complete(body, MAX_TIMEOUT_S, function(text, err, ms)
             total_ms = total_ms + ms
-            if err and retryable(err) and attempts <= #RETRY_DELAYS_MS then
-                if err:match '^http 429' and tpm_limit > 20000 then
-                    tpm_limit = math.floor(tpm_limit * 0.6)
-                    io.stderr:write(('bench: rate limited, token budget lowered to %d per minute\n'):format(tpm_limit))
+            if err and retryable(err) and attempts <= #RETRY_DELAYS_MS and total_ms < request_budget_ms then
+                local delay_ms = RETRY_DELAYS_MS[attempts]
+                if err:match '^http 429' then
+                    -- The server's token window is ahead of ours, so retrying
+                    -- quickly hits the same limit. Wait for the window to clear
+                    -- and lower our budget only if it still refuses afterwards.
+                    delay_ms = math.max(delay_ms, attempts * 15000)
+                    if attempts > 1 then
+                        tpm_limit = math.max(math.floor(tpm_limit * 0.7), 40000)
+                        window_start = vim.uv.hrtime()
+                        window_tokens = 0
+                        log('still rate limited, token budget lowered to %d per minute', tpm_limit)
+                    end
                 end
-                vim.defer_fn(send, RETRY_DELAYS_MS[attempts])
+                log(
+                    'request %d/%d failed in %.0f ms, retry %d in %d ms: %s',
+                    index,
+                    #cases,
+                    ms,
+                    attempts,
+                    delay_ms,
+                    err
+                )
+                vim.defer_fn(send, delay_ms)
                 return
             end
-            results[index] = make_result(case, text, err, total_ms, context_chars)
+            if err and total_ms >= request_budget_ms then
+                err = ('%s (request budget of %.0f s exceeded)'):format(err, request_budget_ms / 1000)
+            end
+            local result = make_result(case, text, err, total_ms, context_chars)
+            results[index] = result
             pending = pending - 1
+            if result.error then
+                log('request %d/%d FAILED after %.0f ms: %s', index, #cases, total_ms, result.error)
+            else
+                log(
+                    'request %d/%d done in %.0f ms: %s (context %d chars, pending %d)',
+                    index,
+                    #cases,
+                    total_ms,
+                    result.match and 'match' or 'miss',
+                    context_chars,
+                    pending
+                )
+            end
         end)
     end
 
@@ -381,7 +524,26 @@ local function request(index, case, body, context_chars)
     send()
 end
 
+if context_on then
+    local first_bufnr = buffer_for(cases[1])
+    vim.api.nvim_set_current_buf(first_bufnr)
+    local first_client = vim.lsp.get_client_by_id(client_id)
+    if first_client == nil then
+        fail('language server', ('client %d exited before the run started'):format(client_id))
+    end
+    if not wait_for_index(vim.api.nvim_get_current_buf()) then
+        fail('workspace index', ('workspace symbols still empty after %d s'):format(index_timeout_s))
+    end
+    log(
+        'case buffers ready: attached to client %d, %d workspace clients',
+        client_id,
+        #vim.lsp.get_clients { bufnr = first_bufnr }
+    )
+end
+
+log('running %d cases with concurrency %d', #cases, concurrency)
 for index, case in ipairs(cases) do
+    check_deadline 'cases'
     local prep_start = vim.uv.hrtime()
     local bufnr = buffer_for(case)
     vim.api.nvim_set_current_buf(bufnr)
@@ -389,7 +551,10 @@ for index, case in ipairs(cases) do
     vim.api.nvim_win_set_cursor(win, { case.row + 1, case.col })
 
     if context_on then
-        vim.diagnostic.reset(vim.lsp.get_client_by_id(client_id).namespace, bufnr)
+        if diag_namespace == nil then
+            fail('diagnostics', ('no diagnostics namespace for client %d'):format(client_id))
+        end
+        vim.diagnostic.reset(diag_namespace, bufnr)
         settle(bufnr)
     end
 
@@ -414,9 +579,7 @@ for index, case in ipairs(cases) do
     request(index, case, body, context_chars)
 
     while pending >= concurrency do
-        if vim.uv.hrtime() > deadline then
-            fail(('run exceeded %d s with %d requests pending'):format(HARD_DEADLINE_S, pending))
-        end
+        check_deadline 'requests'
         vim.wait(100, function()
             return pending < concurrency
         end, 10)
@@ -424,15 +587,17 @@ for index, case in ipairs(cases) do
 end
 
 while pending > 0 do
-    if vim.uv.hrtime() > deadline then
-        fail(('run exceeded %d s with %d requests pending'):format(HARD_DEADLINE_S, pending))
-    end
+    check_deadline 'requests'
     vim.wait(100, function()
         return pending == 0
     end, 10)
 end
 
 local wall_s = (vim.uv.hrtime() - run_start) / 1e9
+
+if #results ~= #cases then
+    fail('results', ('only %d of %d cases returned a result'):format(#results, #cases))
+end
 
 local n_errors = 0
 local first_error
@@ -443,8 +608,12 @@ for _, result in ipairs(results) do
     end
 end
 if n_errors > 0 then
-    io.stderr:write(('bench: %d of %d requests failed, first: %s\n'):format(n_errors, #results, first_error))
+    -- A failed request scored as a miss would make the rate wrong, so a run with
+    -- failures writes no result file and exits with an error.
+    fail('requests', ('%d of %d requests failed, first error: %s'):format(n_errors, #results, first_error))
 end
+
+log('all %d requests finished in %.1f s, writing the result', #cases, wall_s)
 
 local meta = {
     experiment = experiment,
@@ -475,4 +644,6 @@ if debug_cases > 0 then
     end
 end
 
+io.stdout:flush()
+log('results written to %s', path)
 os.exit(0)

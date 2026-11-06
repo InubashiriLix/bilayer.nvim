@@ -82,6 +82,17 @@ file in `bench/results/`, the delta is printed too.
 | `BENCH_LSP_SETTLE_MS` | 120 | wait for fresh diagnostics per case |
 | `BENCH_RESULTS` | `bench/results` | where JSON files go |
 | `BENCH_DEBUG` | 0 | print the first N case bodies and five misses |
+| `BENCH_INIT_TIMEOUT_S` | 60 | budget for the language server to start |
+| `BENCH_INDEX_TIMEOUT_S` | 300 | budget for rust-analyzer to prime its caches |
+| `BENCH_REQUEST_BUDGET_S` | 180 | budget for one case, retries included |
+| `BENCH_DEADLINE_S` | 1800 | budget for the whole run |
+
+Progress goes to stderr and is flushed after every line, so a run whose output is
+piped still shows the stage it reached and how each request finished. When a
+stage exceeds its budget the run exits with status 2 and names that stage. When
+any request still fails after its retries the run writes no result file and
+exits with status 2, because a failed request scored as a miss would make the
+rate wrong.
 
 ## Output
 
@@ -92,9 +103,10 @@ per-case expected and generated text.
 
 ## Notes
 
-- With the context on, the harness starts `rust-analyzer` for the project and
-  waits for `workspace/symbol` to answer before running the cases. With the
-  context off it does not start a language server at all.
+- With the context on, the harness starts `rust-analyzer` for the project, waits
+  for it to finish priming its caches, and then checks that `workspace/symbol`
+  answers before running the cases. With the context off it does not start a
+  language server at all.
 - The plugin's default `context_providers.lsp` settings are used unchanged,
   including `timeout_ms = 50`.
 - Buffer changes are sent to the server without debounce, and the client's
