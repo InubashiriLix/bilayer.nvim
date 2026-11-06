@@ -142,6 +142,11 @@ function M.complete_openai_fim_base(options, get_text_fn, context, callback)
     data = vim.tbl_deep_extend('force', data, options.optional or {})
 
     data.prompt = options.template.prompt(context_before_cursor, context_after_cursor, opts)
+    ---@type string?
+    local lsp_context = opts and opts.lsp_context
+    if lsp_context and lsp_context ~= '' then
+        data.prompt = lsp_context .. '\n\n' .. data.prompt
+    end
     data.suffix = options.template.suffix and options.template.suffix(context_before_cursor, context_after_cursor, opts)
         or nil
 
