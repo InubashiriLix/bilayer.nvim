@@ -20,6 +20,8 @@
 --   BENCH_DEBUG            1 writes the first case prompts to the results
 --                          directory and logs their sizes     (default 0)
 --   BENCH_DEADLINE_S       budget for the whole run           (default 3600)
+--   BENCH_REQUEST_BUDGET_S time allowed for one request       (default 240)
+--   BENCH_COMFORT_BUDGET_S per-case wait that still feels fine (default 6)
 --   BENCH_COLD_TARGET      1 skips copying the project target dir
 --
 -- Progress goes to stderr. A run that cannot finish a request stops with
@@ -30,15 +32,6 @@ local bench_dir = vim.fs.dirname(script_path)
 local repo_dir = vim.fs.dirname(bench_dir)
 package.path = bench_dir .. '/?.lua;' .. package.path
 
-local MODEL = vim.env.BENCH_MODEL or 'Qwen/Qwen3-Coder-30B-A3B-Instruct'
-local END_POINT = vim.env.BENCH_END_POINT or 'https://api.siliconflow.cn/v1/chat/completions'
-local KEY_PATH = vim.env.BENCH_KEY_PATH or '~/.config/sm-ds/siliconflow.key'
-local REQUEST_TIMEOUT_S = 240
-local REQUEST_BUDGET_MS = 600 * 1000
-local VERIFY_TIMEOUT_S = 300
-local RETRY_DELAYS_MS = { 2000, 6000, 15000 }
-local GATE = 0.60
-
 local run_start = vim.uv.hrtime()
 
 ---@param name string
@@ -47,6 +40,16 @@ local run_start = vim.uv.hrtime()
 local function env_number(name, default)
     return tonumber(vim.env[name] or '') or default
 end
+
+local MODEL = vim.env.BENCH_MODEL or 'Qwen/Qwen3-Coder-30B-A3B-Instruct'
+local END_POINT = vim.env.BENCH_END_POINT or 'https://api.siliconflow.cn/v1/chat/completions'
+local KEY_PATH = vim.env.BENCH_KEY_PATH or '~/.config/sm-ds/siliconflow.key'
+local REQUEST_TIMEOUT_S = env_number('BENCH_REQUEST_BUDGET_S', 240)
+local REQUEST_BUDGET_MS = 600 * 1000
+local VERIFY_TIMEOUT_S = 300
+local RETRY_DELAYS_MS = { 2000, 6000, 15000 }
+local GATE = 0.60
+local COMFORT_MS = env_number('BENCH_COMFORT_BUDGET_S', 6) * 1000
 
 ---@param fmt string
 local function log(fmt, ...)
@@ -124,6 +127,7 @@ package.loaded['minuet'] = { config = config }
 
 local duet_context = require 'minuet.duet.context'
 local duet_utils = require 'minuet.duet.utils'
+local budget = require 'budget'
 local repair_cases = require 'repair_cases'
 local chat_options = config.duet.provider_options.openai_compatible
 
@@ -794,6 +798,39 @@ local repair_rate = arms.repair.passed / n
 local control_rate = arms.control.passed / n
 local delta = 100 * (repair_rate - control_rate)
 
+--- Milliseconds one case took, request and verification together.
+---@param summary table
+---@return number[]
+local function case_timings(summary)
+    local out = {}
+    for _, case in ipairs(summary.cases) do
+        out[#out + 1] = (case.request_ms or 0) + (case.verify_ms or 0)
+    end
+    return out
+end
+
+--- Cases that passed without exceeding the comfortable wait.
+---@param summary table
+---@return integer
+local function passed_in_budget(summary)
+    local n_ok = 0
+    for _, case in ipairs(summary.cases) do
+        if case.pass and (case.request_ms or 0) + (case.verify_ms or 0) <= COMFORT_MS then
+            n_ok = n_ok + 1
+        end
+    end
+    return n_ok
+end
+
+local latencies = {
+    repair = budget.summarize(case_timings(arms.repair), COMFORT_MS),
+    control = budget.summarize(case_timings(arms.control), COMFORT_MS),
+}
+local fast_passes = {
+    repair = passed_in_budget(arms.repair),
+    control = passed_in_budget(arms.control),
+}
+
 local payload = {
     experiment = 'repair',
     project = project,
@@ -807,6 +844,7 @@ local payload = {
     temperature = temperature,
     max_tokens = max_tokens,
     gate = GATE,
+    comfort_budget_ms = COMFORT_MS,
     repair_rate = repair_rate,
     control_rate = control_rate,
     delta_pp = delta,
@@ -816,22 +854,30 @@ local payload = {
     arms = {
         repair = {
             passed = arms.repair.passed,
+            passed_in_budget = fast_passes.repair,
             rate = repair_rate,
             prompt_tokens = arms.repair.prompt_tokens,
             completion_tokens = arms.repair.completion_tokens,
             mean_request_ms = arms.repair.request_ms / n,
             mean_verify_ms = arms.repair.verify_ms / n,
             mean_prompt_chars = arms.repair.prompt_chars / n,
+            median_case_ms = latencies.repair.median_ms,
+            p90_case_ms = latencies.repair.p90_ms,
+            over_budget = latencies.repair.over,
             cases = arms.repair.cases,
         },
         control = {
             passed = arms.control.passed,
+            passed_in_budget = fast_passes.control,
             rate = control_rate,
             prompt_tokens = arms.control.prompt_tokens,
             completion_tokens = arms.control.completion_tokens,
             mean_request_ms = arms.control.request_ms / n,
             mean_verify_ms = arms.control.verify_ms / n,
             mean_prompt_chars = arms.control.prompt_chars / n,
+            median_case_ms = latencies.control.median_ms,
+            p90_case_ms = latencies.control.p90_ms,
+            over_budget = latencies.control.over,
             cases = arms.control.cases,
         },
     },
@@ -847,22 +893,36 @@ local function pct(value)
     return ('%.1f%%'):format(100 * value)
 end
 
-print(('%-8s %6s %8s %9s %10s %10s'):format('arm', 'cases', 'passed', 'rate', 'prompt_tok', 'compl_tok'))
+print(
+    ('%-8s %6s %8s %9s %10s %6s %6s %9s'):format(
+        'arm',
+        'cases',
+        'passed',
+        'rate',
+        'ok_fast',
+        'over',
+        'median',
+        'p90_ms'
+    )
+)
 for _, arm in ipairs { 'repair', 'control' } do
     local summary = arms[arm]
     print(
-        ('%-8s %6d %8d %9s %10d %10d'):format(
+        ('%-8s %6d %8d %9s %10s %6d %6.0f %9.0f'):format(
             arm,
             n,
             summary.passed,
             pct(summary.passed / n),
-            summary.prompt_tokens,
-            summary.completion_tokens
+            ('%d (%s)'):format(fast_passes[arm], pct(fast_passes[arm] / n)),
+            latencies[arm].over,
+            latencies[arm].median_ms,
+            latencies[arm].p90_ms
         )
     )
 end
 print(('delta (repair - control): %+.1f pp'):format(delta))
 print(('gate %.0f%%: %s'):format(100 * GATE, repair_rate >= GATE and 'PASS' or 'FAIL'))
+print(('ok_fast: passed and done within the %.0f ms comfort budget'):format(COMFORT_MS))
 print(
     ('per-case: %.0f prompt tokens, %.0f completion tokens, %.0f ms request, %.0f ms verify'):format(
         (arms.repair.prompt_tokens + arms.control.prompt_tokens) / (2 * n),
