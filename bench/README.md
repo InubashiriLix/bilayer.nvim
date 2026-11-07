@@ -274,18 +274,24 @@ without paying for itself on this task.
 
 ### Repair
 
-| run | cases | repair | control | delta | gate 60% |
-| --- | --- | --- | --- | --- | --- |
-| `repair_n24` | 24 | 11 (45.8%) | 1 (4.2%) | +41.7 pp | fail |
-| `repair_n30` | 30 | 13 (43.3%) | 2 (6.7%) | +36.7 pp | fail |
+| run | model | cases | repair | control | delta | gate 60% |
+| --- | --- | --- | --- | --- | --- | --- |
+| `repair_n24` | Qwen3-Coder-30B | 24 | 11 (45.8%) | 1 (4.2%) | +41.7 pp | fail |
+| `repair_n30` | Qwen3-Coder-30B | 30 | 13 (43.3%) | 2 (6.7%) | +36.7 pp | fail |
+| `repair_n30` | DeepSeek-V3.2 | 30 | 26 (86.7%) | 17 (56.7%) | +30.0 pp | pass |
+
+The file name only carries the case count, so the last row shares its name with
+the second one, and the model column is what tells them apart.
 
 The control arm sends the same prompt with the diagnostics block removed, so the
-delta is the effect of the diagnostics alone. With the block removed the model
-almost never fixes the file, and with it the model fixes about two in five. The
-repair rate is stable across the two runs, but both are short of the 60% gate.
+delta is the effect of the diagnostics alone. On the small model, removing the
+block means the file is almost never fixed (4.2% and 6.7%), and keeping it fixes
+about two in five, which is short of the 60% gate. DeepSeek-V3.2 clears the gate
+at 86.7%, but its control arm rises to 56.7% at the same time, so the
+diagnostics are worth +30.0 points to it instead of +37 to +42.
 
 The control arm is what makes this result worth reporting: the diagnostics are
 the part that makes repair work at all, and the repair prompt would be useless
-without them.
+without them. A stronger model buys less from the block than a weak one does.
 
 
