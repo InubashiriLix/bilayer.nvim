@@ -25,6 +25,7 @@ local internal = {
     is_on_throttle = false,
     current_completion_timestamp = 0,
     last_request_key = nil,
+    hold_until_key = nil,
     hint_shown = false,
 }
 
@@ -479,8 +480,16 @@ local function schedule()
             end
         end
 
-        -- Nothing the request depends on has changed since the last one.
         local request_key = position_key(bufnr)
+
+        -- Part of a suggestion was just accepted; its remainder is still on
+        -- screen and should not be replaced by a new answer.
+        if request_key == internal.hold_until_key then
+            internal.hold_until_key = nil
+            return
+        end
+
+        -- Nothing the request depends on has changed since the last one.
         if request_key == internal.last_request_key then
             return
         end
@@ -522,7 +531,9 @@ action.prev = function()
 end
 
 ---@param text string
-local function insert_text(text)
+---@param opts? { keep_suggestion: boolean } Keep the rest of the suggestion on
+---screen instead of asking for a new one at the position it leaves behind.
+local function insert_text(text, opts)
     local lines = vim.split(text, '\n', { plain = true })
     local cursor = api.nvim_win_get_cursor(0)
     local line, col = cursor[1] - 1, cursor[2]
@@ -544,6 +555,15 @@ local function insert_text(text)
             new_col = new_col + col
         end
         api.nvim_win_set_cursor(0, { line + #lines, new_col })
+
+        if opts and opts.keep_suggestion then
+            -- Accepting part of a suggestion leaves the rest of it on screen.
+            -- Asking the model again here would replace that remainder with a
+            -- different answer, so the next request is skipped at this exact
+            -- position.
+            internal.hold_until_key = position_key(api.nvim_get_current_buf())
+            update_preview(get_ctx())
+        end
     end)
 end
 
@@ -612,11 +632,7 @@ function action.accept_word()
 
     clear_preview()
 
-    insert_text(text)
-
-    if rest ~= '' then
-        update_preview(ctx)
-    end
+    insert_text(text, { keep_suggestion = rest ~= '' })
 end
 
 function action.accept_n_lines()
