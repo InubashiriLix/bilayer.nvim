@@ -6,15 +6,16 @@
 
 ## 一句话现状
 
-在 `feat/lsp-context` 分支上做了 38 个本地提交，实现「LSP 上下文感知的补全」和
+在 `feat/lsp-context` 分支上做了 40 个本地提交，实现「LSP 上下文感知的补全」和
 「诊断感知的修复模式」，并搭了对照评测台量它们到底有没有用。补全那边没量出收益
-（功能默认关闭、不作质量承诺），修复那边诊断块确实有用，强模型上过了 60% 门禁。
+（功能默认关闭、不作质量承诺）。修复那边诊断块确实有用，但模型越强增量越小：
+小模型多修 37 到 42 点，DeepSeek-V3.2 多修 30 点，到 gpt-5.6-sol 两臂全过、增量归零。
 所有提交都在本地，没有推送。
 
 ## 代码在哪
 
 - 仓库根：`/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim`
-- 分支：`feat/lsp-context`，比 `origin/main`（`50bf63b`）多 38 个提交
+- 分支：`feat/lsp-context`，比 `origin/main`（`50bf63b`）多 40 个提交
 - 工作区干净，远端未推送
 
 ## 做了什么
@@ -91,6 +92,7 @@
 | Qwen3-Coder-30B | 24 | 11 (45.8%) | 1 (4.2%) | +41.7 点 | 未过 |
 | Qwen3-Coder-30B | 30 | 13 (43.3%) | 2 (6.7%) | +36.7 点 | 未过 |
 | DeepSeek-V3.2 | 30 | 26 (86.7%) | 17 (56.7%) | +30.0 点 | 过了 |
+| gpt-5.6-sol | 30 | 30 (100%) | 30 (100%) | +0.0 点 | 过了 |
 
 对照臂就是把诊断块删掉、其他完全一样的请求。小模型上删掉诊断块之后文件基本修不好
 （4.2% 和 6.7%），说明修复能力几乎全部来自诊断信息，而不是提示词本身。
@@ -99,27 +101,60 @@
 强模型不给诊断也能自己修好大部分，诊断块多带来的反而只有 30 点，比小模型的
 37 到 42 点少。
 
-## 现在卡在哪
+再换到 gpt-5.6-sol，**两臂都是 30 个用例全过**，差值 0。这时候门禁已经失去意义了：
+任务对这个模型太简单，有没有诊断块都能修好，诊断块的价值被压到零。
 
-两把 key 都没钱了，新实验跑不了：
+所以规律很清楚：模型越强，诊断块带来的增量越小，强到一定程度就没用了。
+这些数据没有任何一行说明诊断块会让强模型变差，它只是变得多余。
 
-- SiliconFlow（`/home/inubashiri/.config/sm-ds/siliconflow.key`）：任何真实请求都返回
-  `http 402 code:30001 账户余额不足`，只有极小的探针请求能过
-- aihubmix（`/home/inubashiri/.config/sm-ds/aihubmix.key`）：30 个用例跑到第 10 个就
-  开始 `http 403 insufficient_user_quota`，一次运行大约要 48 万 prompt token，
-  现在撑不住
+## 用哪条通道跑
 
-关于「换更强的模型，比如 codex」这个问题，探针已经问清楚了：
+两把 key 都充值过了，现在 SiliconFlow 和 aihubmix 的正常请求都能过：
+
+- SiliconFlow（`/home/inubashiri/.config/sm-ds/siliconflow.key`）：`deepseek-ai/DeepSeek-V4-Pro`
+  和 `DeepSeek-V3.2` 都能用，评测台默认端点就是它
+- aihubmix（`/home/inubashiri/.config/sm-ds/aihubmix.key`）：
+  `gpt-5.6-sol` 的 30 例修复评测就是从这里跑的
+
+中途余额归零过一次：SiliconFlow 返回 `http 402 code:30001 账户余额不足`，
+aihubmix 返回 `http 403 insufficient_user_quota`。一次 30 例修复评测大约要
+23 万 prompt token，余额见底时会跑到一半断掉，而且不会写结果文件。
+跑之前最好先发一条 `max_tokens=4096` 的探针确认余额，别用很小的探针——
+`max_tokens` 只有几十的请求在余额快空时仍然能过，会骗人。
+
+关于 codex 系列：
 
 - `gpt-5.3-codex` 在 aihubmix 上**只能走 `/v1/responses`**，走
   `/v1/chat/completions` 无论怎么改组请求体都是
-  `http 400 The requested operation is unsupported`，所以评测台（按 chat 接口写的）
-  用不了它
+  `http 400 The requested operation is unsupported`，所以按 chat 接口写的评测台用不了它
 - `gpt-5.6-sol` 用评测台现成的请求体就能通（`stream:false`、`temperature:0`、
-  `max_tokens:4096` 都不用改），2 个用例的冒烟两臂都过，格式解析 4/4 正确
-- 所以真要拿强模型出数，只差给 key 充值，然后按下面的命令重跑
+  `max_tokens:4096` 都不用改），已经跑出完整 30 例结果
 
-## 充值后怎么跑修复评测
+## 本机 codex 账户能不能用
+
+能，但接法要改。本机装了 `codex-cli 0.165.0`（`/usr/sbin/codex`），
+`/home/inubashiri/.codex/auth.json` 已登录（`codex login status` 显示
+`Logged in using ChatGPT`），用量算在 ChatGPT 订阅里，不吃 API 余额。
+
+两条路都不通「直接把评测台指过去」：
+
+- `/home/inubashiri/proj/codex-auth-switcher` 确实是个真中继，但它说的是 Codex
+  **Responses** API，路径是 `127.0.0.1:8765/backend-api/codex/responses`，
+  不提供 `/v1/chat/completions`；而且配置里 `[proxy] enabled = false`，
+  启动还得先在 TUI 里手动把账号加进代理池，没法无人值守
+- `codex exec` 可以非交互一次性运行，`-m` 能指定模型，`-o FILE` 能把最终消息写文件，
+  `--ephemeral -s read-only --skip-git-repo-check` 适合评测场景。但它是个 agent，
+  带工具和系统提示，输出是 agent 口吻而不是裸代码片段
+
+想把本机订阅接进评测台，需要写一个小的回环 shim：实现
+`POST /v1/chat/completions`，把 messages 拼成 prompt 交给 `codex exec`，
+再把 `-o` 文件里的内容包成 `{"choices":[{"message":{"content":"..."}}]}` 返回。
+绑 `127.0.0.1:8766`（避开 8765），然后
+`BENCH_END_POINT=http://127.0.0.1:8766/v1/chat/completions`，
+`BENCH_KEY_PATH` 指向一个装着任意非空字符串的文件（评测台只检查文件非空）。
+这件事还没做。
+
+## 怎么跑修复评测
 
 需要 Neovim 0.12、`cargo`、`curl`，以及一个已经编译过一次的 Rust 项目。
 
@@ -156,7 +191,9 @@ stylua --check lua/ tests/
 ## 还没做的
 
 - `bench/report.lua` 的结果结构里少一个 `got` 字段，现在是在 `bench/run.lua` 里绕过去的
-- 想用 Codex 系列模型的话，评测台得改成走 `/v1/responses`，那是另一件事
+- 想用本机 ChatGPT 订阅跑评测的话，得写上面说的那个回环 shim，还没写
+- 想用 Codex 系列模型（`gpt-5.3-codex`）的话，要么 shim 走 `/v1/responses`，
+  要么换 aihubmix 上别的模型名，评测台现在的 chat 接口用不了它
 - 分支还没推送，等这些都定下来再说
 
 ## 文件地图

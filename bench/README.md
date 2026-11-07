@@ -281,19 +281,30 @@ without paying for itself on this task.
 | `repair_n24` | Qwen3-Coder-30B | 24 | 11 (45.8%) | 1 (4.2%) | +41.7 pp | fail |
 | `repair_n30` | Qwen3-Coder-30B | 30 | 13 (43.3%) | 2 (6.7%) | +36.7 pp | fail |
 | `repair_n30` | DeepSeek-V3.2 | 30 | 26 (86.7%) | 17 (56.7%) | +30.0 pp | pass |
+| `repair_n30` | gpt-5.6-sol | 30 | 30 (100%) | 30 (100%) | +0.0 pp | pass |
 
-The file name only carries the case count, so the last row shares its name with
-the second one, and the model column is what tells them apart.
+The file name only carries the case count, so the last two rows share their name
+with the second one, and the model column is what tells them apart.
 
 The control arm sends the same prompt with the diagnostics block removed, so the
 delta is the effect of the diagnostics alone. On the small model, removing the
 block means the file is almost never fixed (4.2% and 6.7%), and keeping it fixes
 about two in five, which is short of the 60% gate. DeepSeek-V3.2 clears the gate
 at 86.7%, but its control arm rises to 56.7% at the same time, so the
-diagnostics are worth +30.0 points to it instead of +37 to +42.
+diagnostics are worth +30.0 points to it instead of +37 to +42. With
+`gpt-5.6-sol` both arms fix all thirty cases, so the block is worth nothing on
+this model and the gate stops meaning anything: the task is too easy for it.
 
 The control arm is what makes this result worth reporting: the diagnostics are
 the part that makes repair work at all, and the repair prompt would be useless
-without them. A stronger model buys less from the block than a weak one does.
+without them. The stronger the model, the less the block adds, and a strong
+enough model makes it redundant. None of the rows says the block makes a strong
+model worse.
+
+The `gpt-5.6-sol` run used `BENCH_END_POINT=https://aihubmix.com/v1/chat/completions`
+with the key at `~/.config/sm-ds/aihubmix.key`. The model accepts the body the
+harness sends, so no request shape change was needed. `gpt-5.3-codex` cannot be
+used here: the same endpoint serves it only on `/v1/responses` and answers
+`http 400 The requested operation is unsupported` on `/v1/chat/completions`.
 
 
