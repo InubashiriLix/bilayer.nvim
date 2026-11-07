@@ -115,6 +115,8 @@ file in `bench/results/`, the delta is printed too.
 | `BENCH_INDEX_TIMEOUT_S` | 300 | budget for rust-analyzer to prime its caches |
 | `BENCH_REQUEST_BUDGET_S` | 180 | budget for one case, retries included |
 | `BENCH_DEADLINE_S` | 1800 | budget for the whole run |
+| `BENCH_NO_SUFFIX` | 0 | 1 leaves the suffix out of the FIM body |
+| `BENCH_COMFORT_BUDGET_S` | unset | adds the count of cases over that wait |
 
 Progress goes to stderr and is flushed after every line, so a run whose output is
 piped still shows the stage it reached and how each request finished. When a
@@ -218,6 +220,8 @@ nvim --headless --clean -u NONE -c "luafile bench/repair.lua" -c "qa!"
 | `BENCH_RESULTS` | `bench/results` | where JSON files go |
 | `BENCH_DEBUG` | 0 | write the first case prompts to the results directory |
 | `BENCH_DEADLINE_S` | 3600 | budget for the whole run |
+| `BENCH_REQUEST_BUDGET_S` | 240 | time allowed for one request |
+| `BENCH_COMFORT_BUDGET_S` | 6 | per-case wait that still feels fine, for the summary |
 | `BENCH_COLD_TARGET` | 0 | 1 skips copying the project `target` directory |
 
 Requests are sent one at a time. A request that keeps failing after its retries
@@ -274,6 +278,46 @@ over the file itself, so the model already sees the code around the cursor; a
 short summary of the same file adds little. The context costs latency and tokens
 without paying for itself on this task.
 
+The text after the cursor is a different matter. On forty `line` cases of
+codex-auth-switcher, a request that carried the suffix matched 29 and then 30
+cases (72.5% and 75.0%); the same request with `BENCH_NO_SUFFIX=1` matched 20
+three times (50.0%). The suffix is 15450 characters and about 4400 of the 4687
+tokens the request is estimated at, so it is most of the request body, and the
+endpoint does read it. Two hand-written probes that changed only the suffix came
+back with byte-identical text, but both prompts ended where one continuation is
+overwhelmingly likely, so they could not tell the two apart. Forty cases is
+still a 14-point interval at 95%, so treat the size of the gain loosely and the
+direction as settled.
+
+The recorded `line` runs take a median of 1046 and 1253 ms per request and a p90
+of 1533 and 2011 ms. Those are whole completions, because the benchmark does not
+stream; with streaming on, what the editor waits for is the first token.
+
+### Where fill-in-the-middle is available
+
+A completion model needs an endpoint that accepts `prompt` and `suffix`. Both
+keys on this machine were asked which of their models do that, by posting one
+small request per model and reading the answer.
+
+SiliconFlow serves it for one model only. Every other model tried answered
+`{"code":20031,"message":"FIM is not supported for this model."}`:
+Kimi-K2.7-Code, GLM-4.5-Air, GLM-5.3-Flash, Step-3.5-Flash, Ling-flash-2.0,
+Ling-mini-2.0, Seed-OSS-36B-Instruct, Hunyuan-A13B-Instruct, Qwen3.5-35B-A3B,
+Qwen3.6-35B-A3B and DeepSeek-V4-Flash. `Qwen/Qwen3-Coder-30B-A3B-Instruct`
+answers, so the model these benchmarks use is the only one of the ninety-nine
+listed that can.
+
+aihubmix serves none. `/v1/fim/completions` answers 404, and `/v1/completions`
+refused every code model its model list advertises: `codestral-latest` and
+`aihubmix-Codestral-2501` answer `no_available_channel`, the Qwen2.5 coder
+entries answer `Model not exist` or 403, `qwen3-coder-flash` rejects the request
+shape, and `gpt-5.1-codex-mini` answers "The requested operation is unsupported".
+The model list is a catalogue, not stock.
+
+So another completion model needs a new key or a local server, not a different
+name on the same key. Codestral and the DeepSeek beta endpoint both take
+`prompt` and `suffix` directly, and a local llama.cpp or Ollama server does too.
+
 ### Repair
 
 | run | model | cases | repair | control | delta | gate 60% |
@@ -324,5 +368,24 @@ with the key at `~/.config/sm-ds/aihubmix.key`. The model accepts the body the
 harness sends, so no request shape change was needed. `gpt-5.3-codex` cannot be
 used here: the same endpoint serves it only on `/v1/responses` and answers
 `http 400 The requested operation is unsupported` on `/v1/chat/completions`.
+
+### How long a repair takes
+
+A pass rate says nothing about whether the repair arrives while you are still
+looking at the error, so the runs were also read against a six second wait. The
+time of one case is the request plus the `cargo check` that follows it, about
+0.6 s of the total.
+
+| model | cases | repaired | repaired within 6 s | median case |
+| --- | --- | --- | --- | --- |
+| Qwen3-Coder-30B | 30 | 13 (43.3%) | 2 of 13 | 7.5 s |
+| DeepSeek-V3.2 | 30 | 26 (86.7%) | 0 of 26 | 13.5 s |
+| gpt-5.6-sol | 30 | 30 (100%) | 30 of 30 | 3.4 s |
+| gpt-6.1-sol (local login) | 30 | 30 (100%) | 0 of 30 | 11.5 s |
+
+The table above ranks models by pass rate, and that ranking rewards slow models.
+`gpt-5.6-sol` is the only one that both passes and arrives in time. The local
+login reaches the same 100% but takes three times as long, which makes it the
+same model in name only for this purpose.
 
 
