@@ -90,6 +90,51 @@ local function get_text_after_cursor(n_lines)
     return table.concat(api.nvim_buf_get_text(0, row, cursor[2], end_row, -1, {}), '\n')
 end
 
+---Filter a suggestion against the buffer text around the cursor as it is now.
+---
+---The backend filters completions against the text it read when it sent the
+---request. The buffer can change while the request is in flight, so the same
+---filter runs again here, and its result is what gets shown and inserted.
+---@param text string?
+---@return string?
+function M.filter_at_cursor(text)
+    if not text then
+        return nil
+    end
+
+    local cursor = api.nvim_win_get_cursor(0)
+    local row, col = cursor[1] - 1, cursor[2]
+    local line = api.nvim_get_current_line()
+
+    local n_lines = #vim.split(text, '\n', { plain = true }) + 1
+    local before = api.nvim_buf_get_lines(0, math.max(row - n_lines, 0), row, false)
+    local after = api.nvim_buf_get_lines(0, row + 1, row + 1 + n_lines, false)
+
+    local lines_before = table.concat(before, '\n') .. '\n' .. string.sub(line, 1, col)
+    local lines_after = string.sub(line, col + 1) .. '\n' .. table.concat(after, '\n')
+
+    local filtered = utils.filter_text(text, { lines_before = lines_before, lines_after = lines_after })
+
+    if filtered ~= text then
+        utils.notify(
+            string.format(
+                'Minuet: suggestion %q trimmed to %q, text after the cursor starts with %q',
+                text,
+                tostring(filtered),
+                string.sub(lines_after, 1, 20)
+            ),
+            'debug',
+            vim.log.levels.DEBUG
+        )
+    end
+
+    if filtered == nil or vim.trim(filtered) == '' then
+        return nil
+    end
+
+    return filtered
+end
+
 ---Whether a suggestion says anything the buffer does not already have.
 ---
 ---A suggestion is hidden when it is blank, when it repeats the text that
@@ -161,29 +206,33 @@ end
 local function get_current_suggestion(ctx)
     ctx = ctx or get_ctx()
 
-    local ok, choice = pcall(function()
-        if not vim.fn.mode():match '^[iR]' or not ctx.suggestions or #ctx.suggestions == 0 then
-            return nil
+    ---@type string?
+    local suggestion = nil
+
+    pcall(function()
+        if vim.fn.mode():match '^[iR]' and ctx.suggestions and #ctx.suggestions > 0 then
+            suggestion = ctx.suggestions[ctx.choice]
         end
-
-        local choice = ctx.suggestions[ctx.choice]
-
-        return choice
     end)
 
-    if not ok or not choice then
+    if not suggestion then
+        return nil
+    end
+
+    suggestion = M.filter_at_cursor(suggestion)
+    if not suggestion then
         return nil
     end
 
     local max_lines = require('minuet').config.virtualtext.trigger.max_lines
     if max_lines and max_lines > 0 then
-        local lines = vim.split(choice, '\n', { plain = true })
+        local lines = vim.split(suggestion, '\n', { plain = true })
         if #lines > max_lines then
-            choice = table.concat(vim.list_slice(lines, 1, max_lines), '\n')
+            suggestion = table.concat(vim.list_slice(lines, 1, max_lines), '\n')
         end
     end
 
-    return choice
+    return suggestion
 end
 
 ---@param ctx? minuet.VirtualtextSuggestionContext

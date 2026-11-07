@@ -329,6 +329,25 @@ prompt 868 字符、suffix 15450 字符，估算 4687 token 里有约 4400 是 s
 
 **最后按机制定成 1，不按准确率定。** 理由很直接：这个数字是「最少重复多少字符才裁」，而用户报的 bug 是**一个右引号**——1 个字符。取 3 或 15 都够不着这种短重复，等于没修。1 是能覆盖单字符重复的最小值。另外 `lua/minuet/config.lua` 里 codestral / openai_fim_compatible 的内建默认是 `0/0`（完全不过滤），用户配置里显式设成 1 是有意为止。
 
+## 引号被顶走的真正修法：在显示和插入时再过滤一次
+
+`after_cursor_filter_length = 1` 配上过滤器，按代码本该裁掉那个重复的引号，但用户实测还是多一个。我把这条链路逐段验了一遍：
+
+- `filter_text` 本身没问题。直接拿 `'0"'` + 光标后 `'"'` 喂进去，出来就是 `'0'`；`'"Hello World!"'` 配 `'"'` 出来是 `'"Hello World!'`（只裁尾巴那一个）。
+- 配置值确实是 `1`，而且在顶层（不是 `provider_options` 里面），`get_or_eval_value` 也确实读到了。
+- 过滤器确实在 FIM 路径上：`openai_fim_compatible.complete` → `base.complete_openai_fim_base` → 回调里的 `prepare_fim_items` → `common.filter_context_sequences_in_items`。我一度误判成 FIM 不经过滤，看完 `prepare_fim_items` 才确认经过。
+
+那就只剩一个解释：**请求发出去的那一刻，光标右边还没有那个引号。** 补全是异步的，`lines_after` 是发请求时拍的快照；用户在两秒后才敲右半边引号，快照里就没有它，过滤器自然裁不掉。Virtual text 把这条旧建议原样贴到今天的位置上，于是多出一个引号。
+
+所以改成**在显示和插入时按缓冲区当前的真实文本再过滤一次**，落在 `virtualtext.lua` 的 `M.filter_at_cursor`，被 `get_current_suggestion` 调用：
+
+- 它只取光标所在行和前后各若干行（取多少行跟着建议的行数走），不走 LSP、不读全文件，所以每次输入刷新 virtual text 都能承担。
+- 用的是同一个 `utils.filter_text`，读同一对 `before_cursor_filter_length` / `after_cursor_filter_length`。两个都是 `0` 时直接原样返回，对禁用过滤的用户行为不变。
+- 过滤后剩空白就整条丢掉；这样「建议和缓冲区里已有的东西完全一样」也不需要另一条判断。
+- 显示和接受走的是同一个 `get_current_suggestion`，所以看到的就是按下的。
+
+这个修法与成因无关：不管引号是请求时就有的、还是请求后才敲的，插入那一刻它都在缓冲区里。如果用户之后再撞到「模型把整行改写掉」这类问题（截图里 `print "Hello World!"` 是 Python 2 语法，模型可能在往 Python 3 改写），这条也拦不住，那时候再上语法闸。
+
 ## 还没做的
 
 - `bench/report.lua` 的结果结构里少一个 `got` 字段，现在是在 `bench/run.lua` 里绕过去的

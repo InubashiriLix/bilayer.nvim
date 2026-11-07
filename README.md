@@ -1888,6 +1888,12 @@ typing while it is on the way and the typed text is exactly what the completion 
 with, only the rest is shown. If the cursor moved anywhere else, the completion is
 dropped instead of being shown at the wrong place.
 
+The completion is also compared against the buffer at the moment it is shown. Text it
+repeats from around the cursor is removed then, so a completion that would close a
+quote that is already there arrives as the text in between. This uses the same
+`before_cursor_filter_length` and `after_cursor_filter_length` settings, and costs
+nothing when both are `0`.
+
 Rejecting a suggestion with `action.dismiss` keeps that same suggestion hidden at that
 spot until the buffer or the cursor changes.
 

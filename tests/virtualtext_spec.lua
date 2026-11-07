@@ -77,4 +77,65 @@ return {
             helpers.expect_equal(module.skip_typed_prefix({ 'foo' }, 'foo'), { '' })
         end,
     },
+    {
+        name = 'a completion is trimmed against the buffer as it is when it is shown',
+        run = function()
+            helpers.setup_root_config { after_cursor_filter_length = 1 }
+            local module = helpers.reload 'minuet.virtualtext'
+
+            -- The closing quote is in the buffer now, even though it may not
+            -- have been there when the request was sent.
+            local bufnr = helpers.create_buffer({ 'celsius = ""' }, { 1, 11 })
+            helpers.expect_equal(module.filter_at_cursor '0"', '0')
+            helpers.expect_equal(module.filter_at_cursor '0', '0')
+
+            -- What the user typed comes first.
+            helpers.delete_buffer(bufnr)
+            bufnr = helpers.create_buffer({ 'celsius = ' }, { 1, 10 })
+            helpers.expect_equal(module.filter_at_cursor '0', '0')
+            helpers.delete_buffer(bufnr)
+
+            helpers.setup_root_config {}
+        end,
+    },
+    {
+        name = 'a completion that the buffer already holds entirely is dropped',
+        run = function()
+            helpers.setup_root_config { after_cursor_filter_length = 1 }
+            local module = helpers.reload 'minuet.virtualtext'
+
+            local bufnr = helpers.create_buffer({ 'celsius = ""' }, { 1, 11 })
+            helpers.expect_falsy(module.filter_at_cursor '"')
+            helpers.expect_falsy(module.filter_at_cursor '   ')
+            helpers.delete_buffer(bufnr)
+
+            helpers.setup_root_config {}
+        end,
+    },
+    {
+        name = 'nothing is trimmed when the filter is switched off',
+        run = function()
+            helpers.setup_root_config { before_cursor_filter_length = 0, after_cursor_filter_length = 0 }
+            local module = helpers.reload 'minuet.virtualtext'
+
+            local bufnr = helpers.create_buffer({ 'celsius = ""' }, { 1, 11 })
+            helpers.expect_equal(module.filter_at_cursor '0"', '0"')
+            helpers.delete_buffer(bufnr)
+
+            helpers.setup_root_config {}
+        end,
+    },
+    {
+        name = 'a completion is trimmed against the lines below the cursor too',
+        run = function()
+            helpers.setup_root_config { after_cursor_filter_length = 1 }
+            local module = helpers.reload 'minuet.virtualtext'
+
+            local bufnr = helpers.create_buffer({ 'foo', 'bar' }, { 1, 2 })
+            helpers.expect_equal(module.filter_at_cursor 'xo\nbar', 'x')
+            helpers.delete_buffer(bufnr)
+
+            helpers.setup_root_config {}
+        end,
+    },
 }
