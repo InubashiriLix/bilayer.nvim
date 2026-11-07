@@ -18,6 +18,12 @@ made the way `complete_openai_fim_base` does it:
 3. `suffix = template.suffix(lines_before, lines_after, opts)`
 4. body: `{ model, prompt, suffix, max_tokens, temperature = 0, stream = false }`
 
+Every answer is scored after the plugin's `utils.filter_text` has run on it with
+`after_cursor_filter_length = BENCH_AFTER_FILTER` and the case's own
+`lines_before` / `lines_after`, so the bench scores what the editor would insert.
+The default is 0, which leaves the answer unfiltered; the harness did not filter
+at all before this knob existed, so the recorded results below are unfiltered.
+
 The `<editor_context>` block is therefore the only difference between the two
 arms. The endpoint is SiliconFlow's standard FIM endpoint with
 `Qwen/Qwen3-Coder-30B-A3B-Instruct`; `BENCH_MODEL` overrides the model name.
@@ -103,6 +109,7 @@ file in `bench/results/`, the delta is printed too.
 | `BENCH_PROVIDER` | `fim` | `fim` sends the fill-in-the-middle request, `chat` sends the plugin's chat request |
 | `BENCH_MODEL` | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | model name |
 | `BENCH_CONTEXT` | `on` | `on` or `off` |
+| `BENCH_AFTER_FILTER` | 0 | the plugin's `after_cursor_filter_length` applied to the answer before scoring; 0 leaves it unfiltered (the harness did not filter at all before this knob existed) |
 | `BENCH_CASES` | 200 / 50 / 60 | number of cases |
 | `BENCH_CONCURRENCY` | 2 | parallel requests |
 | `BENCH_MAX_TOKENS` | 24 / 40 / 128 | completion budget |

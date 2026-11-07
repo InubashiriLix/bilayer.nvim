@@ -7,6 +7,7 @@
 --   BENCH_MODEL            model name                    (default: Qwen/Qwen3-Coder-30B-A3B-Instruct)
 --   BENCH_CASES            number of cases               (default: 200 line, 50 args, 60 block)
 --   BENCH_CONTEXT          on | off                      (default: on)
+--   BENCH_AFTER_FILTER     after_cursor_filter_length    (default: 0)
 --   BENCH_CONCURRENCY      parallel requests              (default: 2)
 --   BENCH_MAX_TOKENS       completion budget              (default: 24 line, 40 args, 128 block)
 --   BENCH_BLOCK_LINES      lines per block case           (default: 3)
@@ -19,6 +20,12 @@
 --   BENCH_DEADLINE_S       whole run budget               (default: 1800)
 --   BENCH_NO_SUFFIX        1 leaves the suffix out of the FIM body (default: 0)
 --   BENCH_COMFORT_BUDGET_S latency that still feels fine, for the report (default: unset)
+--
+-- The answer is scored after the plugin's own `utils.filter_text` has been
+-- applied with `after_cursor_filter_length = BENCH_AFTER_FILTER`, so the bench
+-- measures what the editor would insert. The default of 0 leaves the answer
+-- unfiltered, which is how every recorded run was scored before this knob
+-- existed.
 --
 -- Progress lines go to stderr and are flushed right away, so a run whose output
 -- is piped still shows which stage it reached. A run that exceeds a budget
@@ -87,6 +94,7 @@ if vim.fn.isdirectory(project) == 0 then
 end
 
 local context_on = (vim.env.BENCH_CONTEXT or 'on') ~= 'off'
+local after_filter = env_number('BENCH_AFTER_FILTER', 0)
 local block_rows = env_number('BENCH_BLOCK_LINES', 3)
 local n_cases = env_number('BENCH_CASES', experiment == 'line' and 200 or experiment == 'block' and 60 or 50)
 local concurrency = math.max(env_number('BENCH_CONCURRENCY', 2), 1)
@@ -122,6 +130,7 @@ log(
     context_on and 'on' or 'off',
     concurrency
 )
+log('after_cursor_filter_length = %d', after_filter)
 
 vim.opt.runtimepath:append(vim.fn.expand '~/.local/share/nvim/site')
 vim.opt.runtimepath:append(repo_dir)
@@ -132,6 +141,7 @@ log('runtime path set, loading the plugin')
 local minuet = require 'minuet'
 local config = require 'minuet.config'
 config.context_providers.lsp.enable = context_on
+config.after_cursor_filter_length = after_filter
 -- The bench asks for and scores one completion per case.
 config.n_completions = 1
 minuet.config = config
@@ -341,6 +351,7 @@ local no_suffix = vim.env.BENCH_NO_SUFFIX == '1'
 ---@return table body
 ---@return integer context_chars
 ---@return string? lsp_context
+---@return { lines_before: string, lines_after: string } filter_context
 local function build_fim_body()
     local ctx = utils.get_context(utils.make_cmp_context())
     local opts = ctx.opts
@@ -360,7 +371,10 @@ local function build_fim_body()
         max_tokens = max_tokens,
         temperature = 0,
         stream = false,
-    }, lsp_context and #lsp_context or 0, lsp_context
+    }, lsp_context and #lsp_context or 0, lsp_context, {
+        lines_before = ctx.lines_before,
+        lines_after = ctx.lines_after,
+    }
 end
 
 --- Build the request body the same way `complete_openai_base` does. The chat
@@ -369,6 +383,7 @@ end
 ---@return table body
 ---@return integer context_chars
 ---@return string? lsp_context
+---@return { lines_before: string, lines_after: string } filter_context
 local function build_chat_body()
     local ctx = utils.get_context(utils.make_cmp_context())
     local lsp_context = ctx.opts.lsp_context
@@ -383,7 +398,10 @@ local function build_chat_body()
     body = vim.tbl_deep_extend('force', body, options.optional or {})
     body.max_tokens = max_tokens
     body.temperature = 0
-    return body, lsp_context and #lsp_context or 0, lsp_context
+    return body, lsp_context and #lsp_context or 0, lsp_context, {
+        lines_before = ctx.lines_before,
+        lines_after = ctx.lines_after,
+    }
 end
 
 local build_body = build_fim_body
@@ -475,6 +493,8 @@ end
 ---@field got string?
 ---@field lines_ok? integer
 ---@field lines_total? integer
+---@field raw_output? string? The model answer before filtering.
+---@field trimmed_chars? integer Characters the filter removed.
 
 ---@param case bench.Case
 ---@param text string?
@@ -554,7 +574,8 @@ end
 ---@param case bench.Case
 ---@param body table
 ---@param context_chars integer
-local function request(index, case, body, context_chars)
+---@param filter_context { lines_before: string, lines_after: string }
+local function request(index, case, body, context_chars, filter_context)
     pending = pending + 1
     local attempts = 0
     local total_ms = 0
@@ -618,7 +639,14 @@ local function request(index, case, body, context_chars)
             if err and total_ms >= request_budget_ms then
                 err = ('%s (request budget of %.0f s exceeded)'):format(err, request_budget_ms / 1000)
             end
-            local result = make_result(case, text, err, total_ms, context_chars)
+            -- Score the text the editor would insert, not the raw answer.
+            local scored_text = text
+            if text and after_filter > 0 then
+                scored_text = common.filter_context_sequences_in_items({ text }, filter_context)[1]
+            end
+            local result = make_result(case, scored_text, err, total_ms, context_chars)
+            result.raw_output = text
+            result.trimmed_chars = text and (vim.fn.strchars(text) - vim.fn.strchars(scored_text or '')) or 0
             results[index] = result
             pending = pending - 1
             if result.error then
@@ -676,7 +704,7 @@ for index, case in ipairs(cases) do
         settle(bufnr)
     end
 
-    local body, context_chars, lsp_context = build_body()
+    local body, context_chars, lsp_context, filter_context = build_body()
     if index <= debug_cases then
         if body.messages then
             print(('case %d: %s:%d ctx=%d messages=%d prep=%.0fms'):format(
@@ -711,7 +739,7 @@ for index, case in ipairs(cases) do
         end
     end
 
-    request(index, case, body, context_chars)
+    request(index, case, body, context_chars, filter_context)
 
     while pending >= concurrency do
         check_deadline 'requests'
@@ -749,6 +777,16 @@ if n_errors > 0 then
 end
 
 log('all %d requests finished in %.1f s, writing the result', #cases, wall_s)
+
+local trimmed_cases = 0
+local trimmed_chars = 0
+for _, result in ipairs(results) do
+    if result.trimmed_chars > 0 then
+        trimmed_cases = trimmed_cases + 1
+        trimmed_chars = trimmed_chars + result.trimmed_chars
+    end
+end
+log('after-cursor filter changed %d of %d completions, %d characters trimmed', trimmed_cases, #results, trimmed_chars)
 
 local meta = {
     experiment = experiment,
