@@ -17,6 +17,8 @@
 --   BENCH_INDEX_TIMEOUT_S  workspace index budget         (default: 300)
 --   BENCH_REQUEST_BUDGET_S budget for one case, retries included (default: 180)
 --   BENCH_DEADLINE_S       whole run budget               (default: 1800)
+--   BENCH_NO_SUFFIX        1 leaves the suffix out of the FIM body (default: 0)
+--   BENCH_COMFORT_BUDGET_S latency that still feels fine, for the report (default: unset)
 --
 -- Progress lines go to stderr and are flushed right away, so a run whose output
 -- is piped still shows which stage it reached. A run that exceeds a budget
@@ -331,6 +333,8 @@ end
 
 --------------------------------------------------------------------- request
 
+local no_suffix = vim.env.BENCH_NO_SUFFIX == '1'
+
 --- Build the request body the same way `complete_openai_fim_base` does: the
 --- template function makes the prompt, then the collected context is put in
 --- front of it with two newlines between.
@@ -345,7 +349,10 @@ local function build_fim_body()
     if lsp_context and lsp_context ~= '' then
         prompt = lsp_context .. '\n\n' .. prompt
     end
-    local suffix = template.suffix and template.suffix(ctx.lines_before, ctx.lines_after, opts) or nil
+    local suffix = not no_suffix
+        and template.suffix
+        and template.suffix(ctx.lines_before, ctx.lines_after, opts)
+        or nil
     return {
         model = model,
         prompt = prompt,
