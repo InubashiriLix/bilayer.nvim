@@ -22,7 +22,7 @@ local internal = {
 
     timer = nil,
     context = {},
-    is_on_throttle = false,
+    throttle_until = 0,
     current_completion_timestamp = 0,
     last_request_key = nil,
     hold_until_key = nil,
@@ -471,21 +471,24 @@ local function advance(count, ctx)
 end
 
 local function schedule()
-    if internal.is_on_throttle then
-        return
-    end
-
     stop_timer()
 
     local config = require('minuet').config
     local bufnr = api.nvim_get_current_buf()
 
+    -- A request may not start before the throttle has passed, but it should
+    -- still start on its own instead of waiting for the next keystroke.
+    local delay = config.virtualtext.trigger.debounce_ms
+    local remaining = internal.throttle_until - vim.uv.now()
+    if remaining > delay then
+        delay = remaining
+    end
+
     internal.timer = vim.defer_fn(function()
         local show_on_completion_menu = require('minuet').config.virtualtext.show_on_completion_menu
 
         if
-            internal.is_on_throttle
-            or (not show_on_completion_menu and utils.completion_menu_visible())
+            (not show_on_completion_menu and utils.completion_menu_visible())
             or (not utils.run_hooks_until_failure(config.enable_predicates))
         then
             return
@@ -516,10 +519,7 @@ local function schedule()
         end
         internal.last_request_key = request_key
 
-        internal.is_on_throttle = true
-        vim.defer_fn(function()
-            internal.is_on_throttle = false
-        end, config.throttle)
+        internal.throttle_until = vim.uv.now() + config.throttle
 
         trigger(bufnr)
     end, config.virtualtext.trigger.debounce_ms)
