@@ -1,6 +1,8 @@
 -- Prints the run summary and writes it next to the run as JSON.
 local M = {}
 
+local budget = require 'budget'
+
 local RESULTS_DIR = vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2)) .. '/results'
 
 ---@class bench.Result
@@ -62,6 +64,19 @@ local function block_lines(results)
     return ok, total
 end
 
+--- Latency summary of the run. The comfortable budget is only used when
+--- BENCH_COMFORT_BUDGET_S is set.
+---@param results bench.Result[]
+---@return bench.Budget
+local function latency(results)
+    local timings = {}
+    for _, r in ipairs(results) do
+        timings[#timings + 1] = r.ms or 0
+    end
+    local comfort_s = tonumber(vim.env.BENCH_COMFORT_BUDGET_S or '')
+    return budget.summarize(timings, comfort_s and comfort_s * 1000 or nil)
+end
+
 --- Summary of a previous run of the other context arm, if one is recorded.
 ---@param meta table
 ---@param context_on boolean
@@ -103,6 +118,7 @@ function M.write(meta, context_on, results, wall_s)
     )
     local n_matched = matched(results)
     local lines_ok, lines_total = block_lines(results)
+    local run_latency = latency(results)
     local payload = {
         experiment = meta.experiment,
         provider = meta.provider,
@@ -120,6 +136,10 @@ function M.write(meta, context_on, results, wall_s)
         concurrency = meta.concurrency,
         lsp_settle_ms = meta.lsp_settle_ms,
         mean_request_ms = mean(results, 'ms'),
+        median_request_ms = run_latency.median_ms,
+        p90_request_ms = run_latency.p90_ms,
+        over_budget = run_latency.over,
+        comfort_budget_ms = run_latency.budget_ms,
         mean_context_chars = mean(results, 'context_chars'),
         cases = results,
     }
@@ -134,16 +154,36 @@ end
 ---@param path string
 function M.print_table(meta, context_on, results, wall_s, path)
     local n_matched = matched(results)
-    print(('%-5s %-7s %6s %8s %8s %9s %9s'):format('exp', 'context', 'cases', 'matched', 'rate', 'mean_ms', 'wall_s'))
-    print(('%-5s %-7s %6d %8d %8s %9.0f %9.1f'):format(
-        meta.experiment,
-        context_on and 'on' or 'off',
-        #results,
-        n_matched,
-        pct(n_matched, #results),
-        mean(results, 'ms'),
-        wall_s
-    ))
+    local run_latency = latency(results)
+    print(
+        ('%-5s %-7s %6s %8s %8s %9s %7s %7s %9s'):format(
+            'exp',
+            'context',
+            'cases',
+            'matched',
+            'rate',
+            'mean_ms',
+            'p50_ms',
+            'p90_ms',
+            'wall_s'
+        )
+    )
+    print(
+        ('%-5s %-7s %6d %8d %8s %9.0f %7.0f %7.0f %9.1f'):format(
+            meta.experiment,
+            context_on and 'on' or 'off',
+            #results,
+            n_matched,
+            pct(n_matched, #results),
+            mean(results, 'ms'),
+            run_latency.median_ms,
+            run_latency.p90_ms,
+            wall_s
+        )
+    )
+    if run_latency.over then
+        print(('over the %.0f ms budget: %d of %d'):format(run_latency.budget_ms, run_latency.over, #results))
+    end
     local peer = M.find_peer(meta, context_on)
     local lines_ok, lines_total = block_lines(results)
     if lines_total > 0 then
