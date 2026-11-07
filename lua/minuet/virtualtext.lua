@@ -26,6 +26,7 @@ local internal = {
     current_completion_timestamp = 0,
     last_request_key = nil,
     hold_until_key = nil,
+    accepted_at = nil,
     hint_shown = false,
     streaming = false,
 }
@@ -583,6 +584,11 @@ local function insert_text(text, opts)
             -- different answer, so the next request is skipped at this exact
             -- position.
             internal.hold_until_key = position_key(api.nvim_get_current_buf())
+
+            -- Inserting this text moved the cursor. That is not the user
+            -- typing, and the rest of the answer is still on its way here.
+            internal.accepted_at = { line + #lines, new_col }
+
             update_preview(get_ctx())
         end
     end)
@@ -754,6 +760,18 @@ end
 
 function autocmd.on_cursor_moved_i()
     local ctx = get_ctx()
+
+    -- The cursor also moves when accepted text is inserted, which says nothing
+    -- about what the user is typing.
+    local accepted_at = internal.accepted_at
+    if accepted_at then
+        internal.accepted_at = nil
+
+        local cursor = api.nvim_win_get_cursor(0)
+        if cursor[1] == accepted_at[1] and cursor[2] == accepted_at[2] then
+            return
+        end
+    end
 
     -- Typing makes the rest of an answer that is still arriving wrong: it was
     -- written for the text the buffer held when the request was sent.
