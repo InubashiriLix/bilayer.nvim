@@ -643,11 +643,12 @@ function action.accept_word()
         return
     end
 
-    abort_stream()
-
     local head, word = suggestion:match '^(%s*[^%w%s]-)([%w_]+)'
     local text = head and (head .. word) or (suggestion:match '[^\n]*' or '')
 
+    -- An answer that is still arriving is left running: the part accepted here
+    -- is dropped from the start of what comes next, because the cursor has
+    -- moved past it, so the rest keeps growing where it now sits.
     local rest = suggestion:sub(#text + 1)
 
     if rest == '' then
