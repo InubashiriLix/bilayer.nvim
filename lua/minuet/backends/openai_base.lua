@@ -126,6 +126,7 @@ function M.complete_openai_base(options, context, callback)
     })
 end
 
+---@param callback fun(items: string[]?, opts: { partial: boolean }?)
 function M.complete_openai_fim_base(options, get_text_fn, context, callback)
     local config = require('minuet').config
 
@@ -182,7 +183,48 @@ function M.complete_openai_fim_base(options, get_text_fn, context, callback)
     })
 
     for idx = 1, n_completions do
+        ---@type minuet.SseReader?
+        local reader = nil
+        if options.stream and n_completions == 1 then
+            reader = utils.new_sse_reader(get_text_fn)
+        end
+
+        local r = reader
+        ---@type integer?
+        local shown_at = nil
+
+        -- Show the text that has arrived so far.
+        local function show_partial()
+            if not r then
+                return
+            end
+
+            local text = r.text()
+            if not text:find '%S' then
+                return
+            end
+
+            callback({ text }, { partial = true })
+        end
+
+        ---@type fun(chunk: string)?
+        local on_stdout = nil
+        if r then
+            on_stdout = function(chunk)
+                r.push(chunk)
+
+                local now = vim.uv.now()
+                if shown_at and now - shown_at < 70 then
+                    return
+                end
+                shown_at = now
+
+                vim.schedule(show_partial)
+            end
+        end
+
         local new_job = common.start_job(config.curl_cmd, args, {
+            on_stdout = on_stdout,
             on_exit = function(_, out)
                 utils.run_event('MinuetRequestFinished', {
                     provider = provider_name,
@@ -195,7 +237,24 @@ function M.complete_openai_fim_base(options, get_text_fn, context, callback)
 
                 local result
 
-                if options.stream then
+                if reader then
+                    -- A job with a chunk handler does not collect its output,
+                    -- so the text comes from the reader instead.
+                    vim.uv.fs_unlink(data_file)
+
+                    if out.code ~= 0 and out.code ~= 28 then
+                        utils.notify(
+                            string.format('Request failed with exit code %d', out.code),
+                            'error',
+                            vim.log.levels.ERROR
+                        )
+                    end
+
+                    local text = reader.text()
+                    if text ~= '' then
+                        result = text
+                    end
+                elseif options.stream then
                     result = utils.stream_decode(out, data_file, options.name, get_text_fn)
                 else
                     result = utils.no_stream_decode(out, data_file, options.name, get_text_fn)

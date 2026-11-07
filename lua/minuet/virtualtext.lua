@@ -27,6 +27,7 @@ local internal = {
     last_request_key = nil,
     hold_until_key = nil,
     hint_shown = false,
+    streaming = false,
 }
 
 local function should_auto_trigger()
@@ -203,6 +204,17 @@ local function clear_preview()
     api.nvim_buf_del_extmark(0, internal.ns_id, internal.extmark_id)
 end
 
+-- Stop reading an answer that is still arriving. Whatever comes next was
+-- written for a buffer that no longer looks the way it did.
+local function abort_stream()
+    if not internal.streaming then
+        return
+    end
+
+    internal.streaming = false
+    internal.current_completion_timestamp = 0
+end
+
 ---@param ctx? minuet.VirtualtextSuggestionContext
 local function get_current_suggestion(ctx)
     ctx = ctx or get_ctx()
@@ -220,9 +232,13 @@ local function get_current_suggestion(ctx)
         return nil
     end
 
-    suggestion = M.filter_at_cursor(suggestion)
-    if not suggestion then
-        return nil
+    -- Text still arriving is shown as it is: the filter compares it against
+    -- the buffer, and half a line would be cut differently at every step.
+    if not internal.streaming then
+        suggestion = M.filter_at_cursor(suggestion)
+        if not suggestion then
+            return nil
+        end
     end
 
     local max_lines = require('minuet').config.virtualtext.trigger.max_lines
@@ -395,8 +411,10 @@ local function trigger(bufnr)
     local start_row, start_col = unpack(api.nvim_win_get_cursor(0))
     start_row = start_row - 1
 
-    provider.complete(context, function(data)
+    provider.complete(context, function(data, request_opts)
         if timestamp ~= internal.current_completion_timestamp then
+            internal.streaming = false
+
             if data and next(data) then
                 -- Notify if outdated (and non-empty) completion items arrive
                 utils.notify('Completion items arrived, but too late, aborted', 'debug', 'info')
@@ -404,10 +422,13 @@ local function trigger(bufnr)
             return
         end
 
+        internal.streaming = (request_opts and request_opts.partial) == true
+
         data = utils.list_dedup(data or {})
 
         -- The buffer the request was made for is no longer the current one.
         if api.nvim_get_current_buf() ~= bufnr then
+            internal.streaming = false
             return
         end
 
@@ -579,6 +600,9 @@ function action.accept(n_lines)
         return
     end
 
+    -- Accept what is on screen, so the stream stops after it has been read.
+    abort_stream()
+
     local suggestions = vim.split(suggestion, '\n')
     local remaining_suggestions = {}
 
@@ -618,6 +642,8 @@ function action.accept_word()
     if not suggestion then
         return
     end
+
+    abort_stream()
 
     local head, word = suggestion:match '^(%s*[^%w%s]-)([%w_]+)'
     local text = head and (head .. word) or (suggestion:match '[^\n]*' or '')
@@ -670,6 +696,7 @@ function action.dismiss()
         ctx.dismissed = { text = suggestion, key = position_key(api.nvim_get_current_buf()) }
     end
 
+    abort_stream()
     cleanup(ctx)
 end
 
@@ -726,6 +753,13 @@ end
 
 function autocmd.on_cursor_moved_i()
     local ctx = get_ctx()
+
+    -- Typing makes the rest of an answer that is still arriving wrong: it was
+    -- written for the text the buffer held when the request was sent.
+    if internal.streaming then
+        abort_stream()
+        cleanup(ctx)
+    end
 
     if update_suggestion_on_typing(ctx) then
         return

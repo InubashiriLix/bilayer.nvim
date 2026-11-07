@@ -45,6 +45,8 @@ end
 ---@class minuet.JobHandlers
 ---@field on_exit fun(job: vim.SystemObj, result: vim.SystemCompleted)
 ---@field on_spawn_error? fun()
+---@field on_stdout? fun(chunk: string) Called with output as it arrives. The
+---output is then no longer collected into the exit result.
 
 ---@param command string
 ---@param args string[]
@@ -56,15 +58,32 @@ function M.start_job(command, args, handlers)
 
     ---@type vim.SystemObj?
     local job
+    local finished = false
+
+    ---@type vim.SystemOpts
+    local opts = { text = true }
+
+    local on_stdout = handlers.on_stdout
+    if on_stdout then
+        opts.stdout = function(_, data)
+            if finished or not data then
+                return
+            end
+
+            on_stdout(data)
+        end
+    end
+
     local ok, result = pcall(
         vim.system,
         cmd,
-        { text = true },
+        opts,
         vim.schedule_wrap(function(out)
             if not job then
                 return
             end
 
+            finished = true
             M.remove_job(job)
             handlers.on_exit(job, out)
         end)

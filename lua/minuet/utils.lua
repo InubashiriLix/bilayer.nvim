@@ -637,6 +637,60 @@ function M.stream_decode(response, data_file, provider, get_text_fn)
     return result_str
 end
 
+---@class minuet.SseReader
+---@field push fun(chunk: string)
+---@field text fun(): string
+
+---Read the text out of a response that arrives in pieces.
+---
+---A chunk can end anywhere, including in the middle of a line, so an
+---incomplete line is held back until its rest arrives.
+---@param get_text_fn fun(json: table): string?
+---@return minuet.SseReader
+function M.new_sse_reader(get_text_fn)
+    local parts = {}
+    local pending = ''
+
+    local function push(chunk)
+        pending = pending .. chunk
+
+        while true do
+            local newline = string.find(pending, '\n', 1, true)
+            if not newline then
+                return
+            end
+
+            local line = string.sub(pending, 1, newline - 1)
+            pending = string.sub(pending, newline + 1)
+
+            line = line:gsub('^data:%s*', '')
+            if line == '' or line == '[DONE]' then
+                goto continue
+            end
+
+            local ok, json = pcall(vim.json.decode, line)
+            if not ok then
+                goto continue
+            end
+
+            local text_ok, text = pcall(get_text_fn, json)
+            if not text_ok or type(text) ~= 'string' or text == '' then
+                goto continue
+            end
+
+            table.insert(parts, text)
+            ::continue::
+        end
+    end
+
+    return {
+        push = push,
+        text = function()
+            return table.concat(parts)
+        end,
+    }
+end
+
 M.add_single_line_entry = function(list)
     local newlist = {}
 
