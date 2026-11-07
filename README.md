@@ -700,6 +700,12 @@ default_config = {
         -- Whether show virtual text suggestion when the completion menu
         -- (nvim-cmp or blink-cmp) is visible.
         show_on_completion_menu = false,
+        trigger = {
+            -- Longest completion shown as virtual text, in lines. Longer
+            -- completions are cut to this many lines so that the text shown is
+            -- the text that gets inserted.
+            max_lines = 10,
+        },
     },
     provider = 'codestral',
     -- the maximum total characters of the context before and after the cursor
@@ -1853,6 +1859,11 @@ require('minuet').setup {
     require('minuet.virtualtext').action.is_visible,
 }
 ```
+
+A suggestion that says nothing new is not shown: a blank one, one that repeats the
+text already after the cursor, and one that repeats what you just typed. Completions
+longer than `virtualtext.trigger.max_lines` are cut to that many lines, so the text
+shown is the text `action.accept` inserts.
 
 ## Duet
 

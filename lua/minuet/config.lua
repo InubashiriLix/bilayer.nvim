@@ -266,6 +266,12 @@ local M = {
         -- Whether show virtual text suggestion when the completion menu
         -- (nvim-cmp or blink-cmp) is visible.
         show_on_completion_menu = false,
+        trigger = {
+            -- Longest completion shown as virtual text, in lines. Longer
+            -- completions are cut to this many lines so that what is shown is
+            -- what gets inserted.
+            max_lines = 10,
+        },
     },
     provider = 'codestral',
     -- the maximum total characters of the context before and after the cursor

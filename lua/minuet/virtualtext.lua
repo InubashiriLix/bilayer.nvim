@@ -65,6 +65,57 @@ local function get_last_typed_text(ctx)
     return last_typed
 end
 
+---Read the buffer text that starts at the cursor and spans at most n_lines lines.
+---@param n_lines integer
+---@return string
+local function get_text_after_cursor(n_lines)
+    local cursor = api.nvim_win_get_cursor(0)
+    local row = cursor[1] - 1
+    local end_row = math.min(row + n_lines - 1, api.nvim_buf_line_count(0) - 1)
+
+    return table.concat(api.nvim_buf_get_text(0, row, cursor[2], end_row, -1, {}), '\n')
+end
+
+---Whether a suggestion says anything the buffer does not already have.
+---
+---A suggestion is hidden when it is blank, when it repeats the text that
+---already follows the cursor, or when it repeats what the user typed since the
+---suggestion was shown.
+---@param suggestion string Text the model proposes to insert at the cursor.
+---@param text_after string Text that already follows the cursor.
+---@param typed_text string Text typed since the suggestion was shown.
+---@return boolean
+function M.should_display(suggestion, text_after, typed_text)
+    if vim.trim(suggestion) == '' then
+        return false
+    end
+
+    -- Compare the suggestion against the text after the cursor line by line,
+    -- ignoring trailing whitespace so that invisible differences do not count.
+    local suggestion_lines = vim.split(suggestion, '\n', { plain = true })
+    local after_lines = vim.split(text_after, '\n', { plain = true })
+
+    local already_there = #after_lines >= #suggestion_lines
+    if already_there then
+        for i, line in ipairs(suggestion_lines) do
+            if line:gsub('%s+$', '') ~= after_lines[i]:gsub('%s+$', '') then
+                already_there = false
+                break
+            end
+        end
+    end
+
+    if already_there then
+        return false
+    end
+
+    if typed_text ~= '' and vim.trim(typed_text) == vim.trim(suggestion) then
+        return false
+    end
+
+    return true
+end
+
 ---@class minuet.VirtualtextSuggestionContext
 ---@field suggestions? string[]
 ---@field choice? integer
@@ -105,11 +156,19 @@ local function get_current_suggestion(ctx)
         return choice
     end)
 
-    if ok then
-        return choice
+    if not ok or not choice then
+        return nil
     end
 
-    return nil
+    local max_lines = require('minuet').config.virtualtext.trigger.max_lines
+    if max_lines and max_lines > 0 then
+        local lines = vim.split(choice, '\n', { plain = true })
+        if #lines > max_lines then
+            choice = table.concat(vim.list_slice(lines, 1, max_lines), '\n')
+        end
+    end
+
+    return choice
 end
 
 ---@param ctx? minuet.VirtualtextSuggestionContext
@@ -124,6 +183,13 @@ local function update_preview(ctx)
     local show_on_completion_menu = require('minuet').config.virtualtext.show_on_completion_menu
 
     if not suggestion or #display_lines == 0 or (not show_on_completion_menu and utils.completion_menu_visible()) then
+        return
+    end
+
+    local typed = get_last_typed_text(ctx)
+    local typed_text = typed and table.concat(typed, '\n') or ''
+
+    if not M.should_display(suggestion, get_text_after_cursor(#display_lines), typed_text) then
         return
     end
 
