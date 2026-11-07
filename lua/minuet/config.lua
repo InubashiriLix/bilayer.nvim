@@ -255,6 +255,8 @@ local M = {
         keymap = {
             accept = nil,
             accept_line = nil,
+            -- accept the next word
+            accept_word = nil,
             -- accept n lines (prompts for number)
             accept_n_lines = nil,
             -- Cycle to next completion item, or manually invoke completion
@@ -274,6 +276,16 @@ local M = {
             -- completions are cut to this many lines so that what is shown is
             -- what gets inserted.
             max_lines = 10,
+            -- Skip the request while the cursor sits inside a word.
+            skip_in_identifier = true,
+        },
+        hint = {
+            -- Append the accept key to the first suggestion so that it is
+            -- clear how to take it.
+            enable = true,
+            -- Show the hint only once per session instead of on every
+            -- suggestion.
+            once_per_session = true,
         },
     },
     provider = 'codestral',

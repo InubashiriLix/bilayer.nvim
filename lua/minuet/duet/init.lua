@@ -13,6 +13,7 @@ local internal = {
     states = {},
     request_seq = 0,
     timer = nil,
+    repair_in_flight = false,
 }
 
 local function stop_timer()
@@ -48,7 +49,7 @@ local function current_provider()
     return require('minuet').config.duet.provider
 end
 
----@param opts? { flush_timeout?: integer, context_lines?: integer, diagnostic?: vim.Diagnostic } flush_timeout bounds the recent-edits wait in milliseconds; defaults to recent_edits.flush_timeout. The other fields are passed to the context builder.
+---@param opts? { flush_timeout?: integer, context_lines?: integer, diagnostic?: vim.Diagnostic, on_done?: fun() } flush_timeout bounds the recent-edits wait in milliseconds; defaults to recent_edits.flush_timeout. The other fields are passed to the context builder. on_done runs once the request settles, whether or not it produced a preview.
 local function predict(opts)
     stop_timer()
 
@@ -84,38 +85,46 @@ local function predict(opts)
 
     backend.complete(current_context, function(text)
         vim.schedule(function()
-            if not api.nvim_buf_is_loaded(bufnr) or state.pending_seq ~= request_seq then
-                return
+            local function apply_result()
+                if not api.nvim_buf_is_loaded(bufnr) or state.pending_seq ~= request_seq then
+                    return
+                end
+
+                state.pending_seq = nil
+
+                if not text then
+                    return
+                end
+
+                if utils.get_changedtick(bufnr) ~= current_context.changedtick then
+                    utils.notify(
+                        'Minuet duet result arrived after the buffer changed; discarded stale preview.',
+                        'verbose',
+                        vim.log.levels.INFO
+                    )
+                    return
+                end
+
+                local parsed, err = utils.parse_duet_response(text, current_context)
+                if not parsed then
+                    utils.notify('Minuet duet returned invalid output: ' .. err, 'warn', vim.log.levels.WARN)
+                    return
+                end
+
+                state.changedtick = current_context.changedtick
+                state.range = current_context.range
+                state.original_lines = current_context.original_lines
+                state.proposed_lines = parsed.lines
+                state.proposed_cursor = parsed.cursor
+
+                preview.render(bufnr, state)
             end
 
-            state.pending_seq = nil
+            apply_result()
 
-            if not text then
-                return
+            if opts and opts.on_done then
+                opts.on_done()
             end
-
-            if utils.get_changedtick(bufnr) ~= current_context.changedtick then
-                utils.notify(
-                    'Minuet duet result arrived after the buffer changed; discarded stale preview.',
-                    'verbose',
-                    vim.log.levels.INFO
-                )
-                return
-            end
-
-            local parsed, err = utils.parse_duet_response(text, current_context)
-            if not parsed then
-                utils.notify('Minuet duet returned invalid output: ' .. err, 'warn', vim.log.levels.WARN)
-                return
-            end
-
-            state.changedtick = current_context.changedtick
-            state.range = current_context.range
-            state.original_lines = current_context.original_lines
-            state.proposed_lines = parsed.lines
-            state.proposed_cursor = parsed.cursor
-
-            preview.render(bufnr, state)
         end)
     end)
 end
@@ -160,6 +169,11 @@ local function repair()
         return
     end
 
+    if internal.repair_in_flight then
+        utils.notify('Minuet duet is already repairing a diagnostic.', 'warn', vim.log.levels.WARN)
+        return
+    end
+
     local bufnr = api.nvim_get_current_buf()
     local cursor_line = api.nvim_win_get_cursor(0)[1] - 1
     local diagnostics = vim.diagnostic.get(bufnr, {
@@ -198,7 +212,16 @@ local function repair()
         return
     end
 
-    predict { diagnostic = target }
+    internal.repair_in_flight = true
+    api.nvim_echo({ { 'Minuet: repairing diagnostics…', 'WarningMsg' } }, false, {})
+
+    predict {
+        diagnostic = target,
+        on_done = function()
+            internal.repair_in_flight = false
+            api.nvim_echo({ { '' } }, false, {})
+        end,
+    }
 end
 
 ---Debounced automatic prediction: each text change restarts the timer, so a

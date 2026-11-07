@@ -11,6 +11,10 @@ if vim.tbl_isempty(api.nvim_get_hl(0, { name = 'MinuetVirtualText' })) then
     api.nvim_set_hl(0, 'MinuetVirtualText', { link = 'Comment' })
 end
 
+if vim.tbl_isempty(api.nvim_get_hl(0, { name = 'MinuetVirtualTextHint' })) then
+    api.nvim_set_hl(0, 'MinuetVirtualTextHint', { link = 'NonText' })
+end
+
 local internal = {
     augroup = M.augroup,
     ns_id = M.ns_id,
@@ -21,6 +25,7 @@ local internal = {
     is_on_throttle = false,
     current_completion_timestamp = 0,
     last_request_key = nil,
+    hint_shown = false,
 }
 
 local function should_auto_trigger()
@@ -40,6 +45,14 @@ local function get_ctx(bufnr)
         internal.context[bufnr] = ctx
     end
     return ctx
+end
+
+---Identify the buffer state a suggestion belongs to.
+---@param bufnr integer
+---@return string
+local function position_key(bufnr)
+    local row, col = unpack(api.nvim_win_get_cursor(0))
+    return ('%d:%d:%d:%d'):format(bufnr, row, col, api.nvim_buf_get_changedtick(bufnr))
 end
 
 ---@return string[]?
@@ -122,6 +135,7 @@ end
 ---@field choice? integer
 ---@field shown_choices? table<string, true>
 ---@field last_pos integer[]
+---@field dismissed? { text: string, key: string }
 
 ---@param ctx minuet.VirtualtextSuggestionContext
 local function reset_ctx(ctx)
@@ -194,6 +208,12 @@ local function update_preview(ctx)
         return
     end
 
+    -- This exact suggestion was dismissed here, and nothing has changed since.
+    local dismissed = ctx.dismissed
+    if dismissed and dismissed.text == suggestion and dismissed.key == position_key(api.nvim_get_current_buf()) then
+        return
+    end
+
     local annot = ''
 
     if ctx.suggestions and #ctx.suggestions > 1 then
@@ -202,6 +222,20 @@ local function update_preview(ctx)
 
     local cursor_col = vim.fn.col '.'
     local cursor_line = vim.fn.line '.'
+
+    local suffix = {}
+    if #annot > 0 then
+        table.insert(suffix, { ' ' .. annot, 'MinuetVirtualText' })
+    end
+
+    local hint_config = require('minuet').config.virtualtext.hint
+    local accept_key = require('minuet').config.virtualtext.keymap.accept
+    if hint_config.enable and accept_key and not internal.hint_shown then
+        table.insert(suffix, { ('  %s to accept'):format(accept_key), 'MinuetVirtualTextHint' })
+        if hint_config.once_per_session then
+            internal.hint_shown = true
+        end
+    end
 
     local extmark = {
         id = internal.extmark_id,
@@ -215,10 +249,9 @@ local function update_preview(ctx)
             extmark.virt_lines[i - 1] = { { display_lines[i], 'MinuetVirtualText' } }
         end
 
-        local last_line = #display_lines - 1
-        extmark.virt_lines[last_line][1][1] = extmark.virt_lines[last_line][1][1] .. ' ' .. annot
-    elseif #annot > 0 then
-        extmark.virt_text[1][1] = extmark.virt_text[1][1] .. ' ' .. annot
+        vim.list_extend(extmark.virt_lines[#display_lines - 1], suffix)
+    else
+        vim.list_extend(extmark.virt_text, suffix)
     end
 
     extmark.hl_mode = 'replace'
@@ -387,9 +420,18 @@ local function schedule()
             return
         end
 
+        -- Inside a word the next characters are the rest of that word, which
+        -- the model can only guess.
+        if config.virtualtext.trigger.skip_in_identifier then
+            local col = api.nvim_win_get_cursor(0)[2]
+            local line = api.nvim_get_current_line()
+            if line:sub(col, col):match '[%w_]' and line:sub(col + 1, col + 1):match '[%w_]' then
+                return
+            end
+        end
+
         -- Nothing the request depends on has changed since the last one.
-        local row, col = unpack(api.nvim_win_get_cursor(0))
-        local request_key = ('%d:%d:%d:%d'):format(bufnr, row, col, api.nvim_buf_get_changedtick(bufnr))
+        local request_key = position_key(bufnr)
         if request_key == internal.last_request_key then
             return
         end
@@ -430,6 +472,32 @@ action.prev = function()
     advance(-1, ctx)
 end
 
+---@param text string
+local function insert_text(text)
+    local lines = vim.split(text, '\n', { plain = true })
+    local cursor = api.nvim_win_get_cursor(0)
+    local line, col = cursor[1] - 1, cursor[2]
+
+    if vim.fn.pumvisible() == 1 then
+        -- Accepting Minuet completion while the pum is open is temporary; when
+        -- the user closes the pum, Vim restores the buffer state and removes
+        -- Minuet's completion text. Therefore we need to close the pum before
+        -- accepting.
+        api.nvim_feedkeys(api.nvim_replace_termcodes('<C-e>', true, true, true), 'n', true)
+    end
+
+    vim.schedule(function()
+        api.nvim_buf_set_text(0, line, col, line, col, lines)
+        local new_col = #lines[#lines]
+        -- For single-line suggestions, adjust the column position by adding the
+        -- current column offset
+        if #lines == 1 then
+            new_col = new_col + col
+        end
+        api.nvim_win_set_cursor(0, { line + #lines, new_col })
+    end)
+end
+
 ---@param n_lines? integer Number of lines to accept from the suggestion. If nil, accepts all lines.
 ---Accepts the current suggestion by inserting it at the cursor position.
 ---If n_lines is provided, only the first n_lines of the suggestion are inserted.
@@ -467,27 +535,39 @@ function action.accept(n_lines)
 
     clear_preview()
 
-    local cursor = api.nvim_win_get_cursor(0)
-    local line, col = cursor[1] - 1, cursor[2]
+    insert_text(table.concat(suggestions, '\n'))
+end
 
-    if vim.fn.pumvisible() == 1 then
-        -- Accepting Minuet completion while the pum is open is temporary; when
-        -- the user closes the pum, Vim restores the buffer state and removes
-        -- Minuet's completion text. Therefore we need to close the pum before
-        -- accepting.
-        api.nvim_feedkeys(api.nvim_replace_termcodes('<C-e>', true, true, true), 'n', true)
+---Accept the current suggestion up to the end of its first word.
+---
+---Leading whitespace and punctuation stay with the word, so accepting one word
+---of `"hello world"` inserts `"hello`.
+function action.accept_word()
+    local ctx = get_ctx()
+
+    local suggestion = get_current_suggestion(ctx)
+    if not suggestion then
+        return
     end
 
-    vim.schedule(function()
-        api.nvim_buf_set_text(0, line, col, line, col, suggestions)
-        local new_col = #suggestions[#suggestions]
-        -- For single-line suggestions, adjust the column position by adding the
-        -- current column offset
-        if #suggestions == 1 then
-            new_col = new_col + col
-        end
-        api.nvim_win_set_cursor(0, { line + #suggestions, new_col })
-    end)
+    local head, word = suggestion:match '^(%s*[^%w%s]-)([%w_]+)'
+    local text = head and (head .. word) or (suggestion:match '[^\n]*' or '')
+
+    local rest = suggestion:sub(#text + 1)
+
+    if rest == '' then
+        reset_ctx(ctx)
+    else
+        ctx.suggestions[ctx.choice] = rest
+    end
+
+    clear_preview()
+
+    insert_text(text)
+
+    if rest ~= '' then
+        update_preview(ctx)
+    end
 end
 
 function action.accept_n_lines()
@@ -517,6 +597,14 @@ end
 
 function action.dismiss()
     local ctx = get_ctx()
+
+    -- Remember what was rejected here so that the same suggestion does not
+    -- come back at the same spot.
+    local suggestion = get_current_suggestion(ctx)
+    if suggestion then
+        ctx.dismissed = { text = suggestion, key = position_key(api.nvim_get_current_buf()) }
+    end
+
     cleanup(ctx)
 end
 
@@ -660,6 +748,13 @@ local function set_keymaps(keymap)
         })
     end
 
+    if keymap.accept_word then
+        vim.keymap.set('i', keymap.accept_word, action.accept_word, {
+            desc = '[minuet.virtualtext] accept suggestion (word)',
+            silent = true,
+        })
+    end
+
     if keymap.accept_n_lines then
         vim.keymap.set('i', keymap.accept_n_lines, action.accept_n_lines, {
             desc = '[minuet.virtualtext] accept suggestion (n lines)',
@@ -697,6 +792,12 @@ function M.setup()
         api.nvim_create_autocmd('FileType', {
             pattern = config.virtualtext.auto_trigger_ft,
             callback = function()
+                -- Buffers without a file behind them, and commit messages,
+                -- have no code to complete.
+                if vim.bo.buftype ~= '' or vim.bo.ft == 'gitcommit' or vim.bo.ft == 'gitrebase' then
+                    return
+                end
+
                 if not vim.tbl_contains(config.virtualtext.auto_trigger_ignore_ft, vim.bo.ft) then
                     vim.b.minuet_virtual_text_auto_trigger = true
                 end

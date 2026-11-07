@@ -690,6 +690,9 @@ default_config = {
         keymap = {
             accept = nil,
             accept_line = nil,
+            -- accept the next word
+            accept_word = nil,
+            -- accept n lines (prompts for number)
             accept_n_lines = nil,
             -- Cycle to next completion item, or manually invoke completion
             next = nil,
@@ -708,6 +711,16 @@ default_config = {
             -- completions are cut to this many lines so that the text shown is
             -- the text that gets inserted.
             max_lines = 10,
+            -- Skip the request while the cursor sits inside a word.
+            skip_in_identifier = true,
+        },
+        hint = {
+            -- Append the accept key to the first suggestion so that it is
+            -- clear how to take it.
+            enable = true,
+            -- Show the hint only once per session instead of on every
+            -- suggestion.
+            once_per_session = true,
         },
     },
     provider = 'codestral',
@@ -1853,6 +1866,8 @@ require('minuet').setup {
     require('minuet.virtualtext').action.accept,
     -- accept by line
     require('minuet.virtualtext').action.accept_line,
+    -- accept the next word
+    require('minuet.virtualtext').action.accept_word,
     -- accept n lines (prompts for number)
     require('minuet.virtualtext').action.accept_n_lines,
     require('minuet.virtualtext').action.next,
@@ -1872,6 +1887,13 @@ A completion is written for the cursor position the request started from. If you
 typing while it is on the way and the typed text is exactly what the completion starts
 with, only the rest is shown. If the cursor moved anywhere else, the completion is
 dropped instead of being shown at the wrong place.
+
+Rejecting a suggestion with `action.dismiss` keeps that same suggestion hidden at that
+spot until the buffer or the cursor changes.
+
+`action.accept_word` inserts the suggestion up to the end of its first word. Leading
+whitespace and punctuation stay with the word, so accepting one word of `"hello world"`
+inserts `"hello`.
 
 ## Duet
 
