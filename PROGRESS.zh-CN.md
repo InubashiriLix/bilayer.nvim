@@ -215,6 +215,58 @@ stylua --check lua/ tests/
 
 两个都要绿。
 
+## 补全模型还能换成谁
+
+结论是：**手上这两把密钥换不了**。
+
+补全必须走一个能吃 `prompt` 和 `suffix` 的接口。逐个探过之后：
+
+- SiliconFlow 只有 `Qwen/Qwen3-Coder-30B-A3B-Instruct` 支持。其余 10 个模型
+  （Kimi-K2.7-Code、GLM-4.5-Air、GLM-5.3-Flash、Step-3.5-Flash、Ling-flash-2.0、
+  Ling-mini-2.0、Seed-OSS-36B-Instruct、Hunyuan-A13B-Instruct、Qwen3.5-35B-A3B、
+  Qwen3.6-35B-A3B、DeepSeek-V4-Flash）一律回
+  `{"code":20031,"message":"FIM is not supported for this model."}`。它列了 99 个模型，
+  能用 FIM 的就这一个。
+- aihubmix 完全没有：`/v1/fim/completions` 是 404，`/v1/completions` 把它自己列表里的
+  代码模型全拒了。`codestral-latest` 和 `aihubmix-Codestral-2501` 回
+  `no_available_channel`，Qwen2.5 那几个回 `Model not exist` 或 403，
+  `qwen3-coder-flash` 说请求格式不对，`gpt-5.1-codex-mini` 回
+  "The requested operation is unsupported"。**它的模型列表是目录，不是库存。**
+
+想换模型只有三条路：拿 Mistral（Codestral）或 DeepSeek 的 key，或者在本机起
+llama.cpp / Ollama。这三条都还没有做。
+
+## suffix 到底值多少
+
+补全请求里光标之后的文本（suffix）一直占请求体的大头：`line` 实验里
+prompt 868 字符、suffix 15450 字符，估算 4687 token 里有约 4400 是 suffix。
+四十个 `line` 用例各跑一遍：
+
+| suffix | 命中 |
+| --- | --- |
+| 带上 | 29/40（72.5%）、30/40（75.0%） |
+| 去掉（`BENCH_NO_SUFFIX=1`）| 20/40（50.0%）、20/40、20/40 |
+
+所以服务端是读 suffix 的，去掉要掉约 23 个百分点。四十例的 95% 区间还有 ±14 点，
+量级别太当真，方向是清楚的。
+
+早先我用两条手写探针测过「改 suffix 输出一字不差」，据此以为 suffix 被忽略 ——
+那是探针写坏了：两处提示都停在只有一个显然续写的位置，模型根本不需要看后面。
+这个教训记在 `bench/README.md` 里。
+
+## 修复要多快才算快
+
+成功率那张表会奖励慢模型，所以另外按「六秒内修好」重算了一遍：
+
+| 模型 | 用例 | 修好 | 六秒内修好 | 中位耗时 |
+| --- | --- | --- | --- | --- |
+| Qwen3-Coder-30B | 30 | 13（43.3%）| 2 | 7.5 s |
+| DeepSeek-V3.2 | 30 | 26（86.7%）| 0 | 13.5 s |
+| `gpt-5.6-sol` | 30 | 30（100%）| 30 | 3.4 s |
+| `gpt-6.1-sol`（本机登录）| 30 | 30（100%）| 0 | 11.5 s |
+
+只有 `gpt-5.6-sol` 既修得对又修得快。本机 codex 那个虽然也是 100%，但要三倍时间。
+
 ## 还没做的
 
 - `bench/report.lua` 的结果结构里少一个 `got` 字段，现在是在 `bench/run.lua` 里绕过去的
