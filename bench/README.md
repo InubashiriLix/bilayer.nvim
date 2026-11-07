@@ -191,9 +191,9 @@ answer.
 
 ### Running
 
-Needs Neovim 0.12, `cargo`, `curl`, the key at
-`~/.config/sm-ds/siliconflow.key`, and a project whose `target` directory is
-already built.
+Needs Neovim 0.12, `cargo`, `curl`, an API key, and a project whose `target`
+directory is already built. The key is read from
+`~/.config/sm-ds/siliconflow.key` unless `BENCH_KEY_PATH` names another file.
 
 ```sh
 cd /home/inubashiri/proj/neovim-plugin/minuet-ai.nvim
@@ -213,6 +213,8 @@ nvim --headless --clean -u NONE -c "luafile bench/repair.lua" -c "qa!"
 | `BENCH_MAX_TOKENS` | 4096 | completion budget |
 | `BENCH_TEMPERATURE` | 0 | sampling temperature |
 | `BENCH_TPM` | 200000 | starting tokens-per-minute budget |
+| `BENCH_END_POINT` | `https://api.siliconflow.cn/v1/chat/completions` | chat completions endpoint |
+| `BENCH_KEY_PATH` | `~/.config/sm-ds/siliconflow.key` | file with the bearer token |
 | `BENCH_RESULTS` | `bench/results` | where JSON files go |
 | `BENCH_DEBUG` | 0 | write the first case prompts to the results directory |
 | `BENCH_DEADLINE_S` | 3600 | budget for the whole run |
