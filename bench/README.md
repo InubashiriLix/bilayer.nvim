@@ -282,6 +282,7 @@ without paying for itself on this task.
 | `repair_n30` | Qwen3-Coder-30B | 30 | 13 (43.3%) | 2 (6.7%) | +36.7 pp | fail |
 | `repair_n30` | DeepSeek-V3.2 | 30 | 26 (86.7%) | 17 (56.7%) | +30.0 pp | pass |
 | `repair_n30` | gpt-5.6-sol | 30 | 30 (100%) | 30 (100%) | +0.0 pp | pass |
+| `repair_n30` | gpt-6.1-sol (local login) | 30 | 30 (100%) | 30 (100%) | +0.0 pp | pass |
 
 The file name only carries the case count, so the last two rows share their name
 with the second one, and the model column is what tells them apart.
@@ -300,6 +301,17 @@ the part that makes repair work at all, and the repair prompt would be useless
 without them. The stronger the model, the less the block adds, and a strong
 enough model makes it redundant. None of the rows says the block makes a strong
 model worse.
+
+Both 100% rows are saturated: every case passes in both arms, so the block only
+moves where the model puts the cursor placeholder and the repaired code comes out
+the same length either way. A run can only separate the arms while the model
+still struggles with the task.
+
+The `gpt-6.1-sol` row did not use an API key at all. It went through
+`bench/codex_openai_shim.py`, a small local server that answers
+`/v1/chat/completions` by running the machine's own `codex exec`, so the run
+spend came out of the ChatGPT subscription rather than an API balance. See
+`bench/CODEX_SHIM.md` for how to start it and what it costs per case.
 
 The `gpt-5.6-sol` run used `BENCH_END_POINT=https://aihubmix.com/v1/chat/completions`
 with the key at `~/.config/sm-ds/aihubmix.key`. The model accepts the body the

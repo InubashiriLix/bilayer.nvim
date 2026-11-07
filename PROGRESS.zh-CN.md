@@ -93,6 +93,7 @@
 | Qwen3-Coder-30B | 30 | 13 (43.3%) | 2 (6.7%) | +36.7 点 | 未过 |
 | DeepSeek-V3.2 | 30 | 26 (86.7%) | 17 (56.7%) | +30.0 点 | 过了 |
 | gpt-5.6-sol | 30 | 30 (100%) | 30 (100%) | +0.0 点 | 过了 |
+| gpt-6.1-sol（本机订阅，走 shim） | 30 | 30 (100%) | 30 (100%) | +0.0 点 | 过了 |
 
 对照臂就是把诊断块删掉、其他完全一样的请求。小模型上删掉诊断块之后文件基本修不好
 （4.2% 和 6.7%），说明修复能力几乎全部来自诊断信息，而不是提示词本身。
@@ -101,7 +102,8 @@
 强模型不给诊断也能自己修好大部分，诊断块多带来的反而只有 30 点，比小模型的
 37 到 42 点少。
 
-再换到 gpt-5.6-sol，**两臂都是 30 个用例全过**，差值 0。这时候门禁已经失去意义了：
+再换到 gpt-5.6-sol，**两臂都是 30 个用例全过**，差值 0。用本机 ChatGPT 订阅跑的
+gpt-6.1-sol 也一样，两臂 30/30，差值 0。这时候门禁已经失去意义了：
 任务对这个模型太简单，有没有诊断块都能修好，诊断块的价值被压到零。
 
 所以规律很清楚：模型越强，诊断块带来的增量越小，强到一定程度就没用了。
@@ -152,7 +154,32 @@ aihubmix 返回 `http 403 insufficient_user_quota`。一次 30 例修复评测�
 绑 `127.0.0.1:8766`（避开 8765），然后
 `BENCH_END_POINT=http://127.0.0.1:8766/v1/chat/completions`，
 `BENCH_KEY_PATH` 指向一个装着任意非空字符串的文件（评测台只检查文件非空）。
-这件事还没做。
+这件事**已经做了**：`/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim/bench/codex_openai_shim.py`，
+只用 Python 标准库，监听 `127.0.0.1:8766`，把 `/v1/chat/completions` 的请求转成
+`codex exec`，再把 `-o` 文件的内容包成 chat-completions 的响应返回。
+说明在 `/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim/bench/CODEX_SHIM.md`。
+
+启动和用法：
+
+```sh
+cd /home/inubashiri/proj/neovim-plugin/minuet-ai.nvim
+python3 bench/codex_openai_shim.py        # 监听 127.0.0.1:8766
+
+# 另一个终端
+printf 'dummy-token' > /tmp/codex-shim.key
+BENCH_PROJECT=/home/inubashiri/proj/codex-auth-switcher \
+BENCH_SCRATCH=/tmp/repair-codex \
+BENCH_CASES=30 \
+BENCH_MODEL=gpt-6.1-sol \
+BENCH_END_POINT=http://127.0.0.1:8766/v1/chat/completions \
+BENCH_KEY_PATH=/tmp/codex-shim.key \
+nvim --headless --clean -u NONE -c "luafile bench/repair.lua" -c "qa!"
+```
+
+实测每例约 12 秒一个请求、25 秒一个用例（含两次 `cargo check`），30 例跑了 12.8 分钟。
+60 次请求零失败、零解析错误，`codex exec` 完全按 `<editable_region>` 格式作答，
+「agent 口吻会破坏解析」这个担心在实测里没有发生。代价是比 API 慢，而且占的是
+ChatGPT 订阅的额度。
 
 ## 怎么跑修复评测
 
@@ -191,7 +218,7 @@ stylua --check lua/ tests/
 ## 还没做的
 
 - `bench/report.lua` 的结果结构里少一个 `got` 字段，现在是在 `bench/run.lua` 里绕过去的
-- 想用本机 ChatGPT 订阅跑评测的话，得写上面说的那个回环 shim，还没写
+- shim 已经能用，但它把 `codex exec` 当成补全用，每例要起一个 agent 进程，慢；以后可以考虑让 shim 直接说 Responses API 来省掉一层
 - 想用 Codex 系列模型（`gpt-5.3-codex`）的话，要么 shim 走 `/v1/responses`，
   要么换 aihubmix 上别的模型名，评测台现在的 chat 接口用不了它
 - 分支还没推送，等这些都定下来再说
