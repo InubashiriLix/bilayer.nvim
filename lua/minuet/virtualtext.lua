@@ -31,6 +31,13 @@ local internal = {
     streaming = false,
 }
 
+-- Whether the editor is taking insert input right now, which is the only time
+-- a suggestion belongs on screen.
+---@return boolean
+function M.is_active()
+    return vim.fn.mode():match '^[iR]' ~= nil
+end
+
 local function should_auto_trigger()
     return vim.b.minuet_virtual_text_auto_trigger
 end
@@ -224,7 +231,7 @@ local function get_current_suggestion(ctx)
     local suggestion = nil
 
     pcall(function()
-        if vim.fn.mode():match '^[iR]' and ctx.suggestions and #ctx.suggestions > 0 then
+        if M.is_active() and ctx.suggestions and #ctx.suggestions > 0 then
             suggestion = ctx.suggestions[ctx.choice]
         end
     end)
@@ -395,7 +402,7 @@ function M.skip_typed_prefix(completions, typed)
 end
 
 local function trigger(bufnr)
-    if bufnr ~= api.nvim_get_current_buf() or vim.fn.mode() ~= 'i' then
+    if bufnr ~= api.nvim_get_current_buf() or not M.is_active() then
         return
     end
 
@@ -806,6 +813,10 @@ end
 function autocmd.on_buf_unload(info)
     internal.context[info.buf] = nil
 end
+
+-- Driven directly by the tests, which cannot enter insert mode in a headless
+-- editor and move the cursor the way an interactive session does.
+M.autocmd = autocmd
 
 local function create_autocmds()
     api.nvim_create_autocmd('InsertLeave', {
