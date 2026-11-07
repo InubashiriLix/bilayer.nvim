@@ -302,6 +302,12 @@ without them. The stronger the model, the less the block adds, and a strong
 enough model makes it redundant. None of the rows says the block makes a strong
 model worse.
 
+`deepseek-ai/DeepSeek-V4-Pro` on SiliconFlow has no row because the run did not
+finish. Its answers took 30 to 231 seconds each and two requests in a row hit the
+240 second request timeout, so the harness stopped at case 5 of 30 and wrote no
+result file, which is what it does when a request fails. A model that slow cannot
+be measured with these prompt sizes until the request budget is raised.
+
 Both 100% rows are saturated: every case passes in both arms, so the block only
 moves where the model puts the cursor placeholder and the repaired code comes out
 the same length either way. A run can only separate the arms while the model
