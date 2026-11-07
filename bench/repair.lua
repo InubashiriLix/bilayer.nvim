@@ -10,10 +10,12 @@
 --   BENCH_PROJECT          path of the Rust project            (required)
 --   BENCH_SCRATCH          scratch directory outside the repo  (default /tmp/minuet-repair-bench)
 --   BENCH_CASES            number of cases                    (default 24)
---   BENCH_MODEL            SiliconFlow model                  (default Qwen/Qwen3-Coder-30B-A3B-Instruct)
+--   BENCH_MODEL            model name                         (default Qwen/Qwen3-Coder-30B-A3B-Instruct)
 --   BENCH_MAX_TOKENS       completion budget                  (default 4096)
 --   BENCH_TEMPERATURE      sampling temperature               (default 0)
 --   BENCH_TPM              starting tokens-per-minute budget  (default 200000)
+--   BENCH_END_POINT        chat completions endpoint          (default SiliconFlow)
+--   BENCH_KEY_PATH         file with the bearer token         (default SiliconFlow key)
 --   BENCH_RESULTS          results directory                  (default bench/results)
 --   BENCH_DEBUG            1 writes the first case prompts to the results
 --                          directory and logs their sizes     (default 0)
@@ -29,8 +31,8 @@ local repo_dir = vim.fs.dirname(bench_dir)
 package.path = bench_dir .. '/?.lua;' .. package.path
 
 local MODEL = vim.env.BENCH_MODEL or 'Qwen/Qwen3-Coder-30B-A3B-Instruct'
-local END_POINT = 'https://api.siliconflow.cn/v1/chat/completions'
-local KEY_PATH = '~/.config/sm-ds/siliconflow.key'
+local END_POINT = vim.env.BENCH_END_POINT or 'https://api.siliconflow.cn/v1/chat/completions'
+local KEY_PATH = vim.env.BENCH_KEY_PATH or '~/.config/sm-ds/siliconflow.key'
 local REQUEST_TIMEOUT_S = 240
 local REQUEST_BUDGET_MS = 600 * 1000
 local VERIFY_TIMEOUT_S = 300
@@ -278,7 +280,7 @@ local function get_api_key()
         local ok, lines = pcall(vim.fn.readfile, vim.fn.expand(KEY_PATH))
         local key = ok and type(lines) == 'table' and lines[1] or nil
         if type(key) ~= 'string' or key == '' then
-            fail('api key', 'cannot read the SiliconFlow key from ' .. KEY_PATH)
+            fail('api key', 'cannot read the API key from ' .. KEY_PATH)
         end
         ---@cast key string
         api_key = key:gsub('%s+$', '')
