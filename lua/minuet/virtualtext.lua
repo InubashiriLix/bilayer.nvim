@@ -20,6 +20,7 @@ local internal = {
     context = {},
     is_on_throttle = false,
     current_completion_timestamp = 0,
+    last_request_key = nil,
 }
 
 local function should_auto_trigger()
@@ -269,6 +270,30 @@ local function update_suggestion_on_typing(ctx)
     return true
 end
 
+---Drop the part of each completion that the user has already typed.
+---
+---A completion is written for the text that was in the buffer when the request
+---started. If typing moved the cursor forward on the same line, a completion is
+---still valid as long as the typed text is exactly what it expected there; the
+---typed part is removed because the buffer already holds it.
+---@param completions string[]
+---@param typed string Text typed since the request started.
+---@return string[] Completions that still apply, without their typed prefix.
+function M.skip_typed_prefix(completions, typed)
+    if typed == '' then
+        return completions
+    end
+
+    local kept = {}
+    for _, completion in ipairs(completions) do
+        if completion:sub(1, #typed) == typed then
+            table.insert(kept, completion:sub(#typed + 1))
+        end
+    end
+
+    return kept
+end
+
 local function trigger(bufnr)
     if bufnr ~= api.nvim_get_current_buf() or vim.fn.mode() ~= 'i' then
         return
@@ -284,6 +309,9 @@ local function trigger(bufnr)
     local timestamp = uv.now()
     internal.current_completion_timestamp = timestamp
 
+    local start_row, start_col = unpack(api.nvim_win_get_cursor(0))
+    start_row = start_row - 1
+
     provider.complete(context, function(data)
         if timestamp ~= internal.current_completion_timestamp then
             if data and next(data) then
@@ -294,6 +322,23 @@ local function trigger(bufnr)
         end
 
         data = utils.list_dedup(data or {})
+
+        -- The buffer the request was made for is no longer the current one.
+        if api.nvim_get_current_buf() ~= bufnr then
+            return
+        end
+
+        -- The completions were written for the cursor position the request
+        -- started from. Typing may have moved the cursor since then.
+        local row, col = unpack(api.nvim_win_get_cursor(0))
+        row = row - 1
+        if row ~= start_row or col < start_col then
+            data = {}
+        elseif col > start_col then
+            local typed = api.nvim_buf_get_text(0, start_row, start_col, start_row, col, {})[1] or ''
+            data = M.skip_typed_prefix(data, typed)
+        end
+
         local ctx = get_ctx()
 
         if next(data) then
@@ -342,13 +387,21 @@ local function schedule()
             return
         end
 
+        -- Nothing the request depends on has changed since the last one.
+        local row, col = unpack(api.nvim_win_get_cursor(0))
+        local request_key = ('%d:%d:%d:%d'):format(bufnr, row, col, api.nvim_buf_get_changedtick(bufnr))
+        if request_key == internal.last_request_key then
+            return
+        end
+        internal.last_request_key = request_key
+
         internal.is_on_throttle = true
         vim.defer_fn(function()
             internal.is_on_throttle = false
         end, config.throttle)
 
         trigger(bufnr)
-    end, config.debounce)
+    end, config.virtualtext.trigger.debounce_ms)
 end
 
 local action = {}
@@ -504,6 +557,9 @@ function autocmd.on_buf_leave()
 end
 
 function autocmd.on_insert_enter()
+    -- A new insert session may ask again for the position it starts at.
+    internal.last_request_key = nil
+
     if should_auto_trigger() then
         schedule()
     end

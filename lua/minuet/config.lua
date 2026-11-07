@@ -267,6 +267,9 @@ local M = {
         -- (nvim-cmp or blink-cmp) is visible.
         show_on_completion_menu = false,
         trigger = {
+            -- How long typing has to pause, in milliseconds, before a request
+            -- is sent.
+            debounce_ms = 120,
             -- Longest completion shown as virtual text, in lines. Longer
             -- completions are cut to this many lines so that what is shown is
             -- what gets inserted.

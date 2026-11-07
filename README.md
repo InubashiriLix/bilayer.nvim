@@ -701,6 +701,9 @@ default_config = {
         -- (nvim-cmp or blink-cmp) is visible.
         show_on_completion_menu = false,
         trigger = {
+            -- How long typing has to pause, in milliseconds, before a request
+            -- is sent.
+            debounce_ms = 120,
             -- Longest completion shown as virtual text, in lines. Longer
             -- completions are cut to this many lines so that the text shown is
             -- the text that gets inserted.
@@ -1864,6 +1867,11 @@ A suggestion that says nothing new is not shown: a blank one, one that repeats t
 text already after the cursor, and one that repeats what you just typed. Completions
 longer than `virtualtext.trigger.max_lines` are cut to that many lines, so the text
 shown is the text `action.accept` inserts.
+
+A completion is written for the cursor position the request started from. If you keep
+typing while it is on the way and the typed text is exactly what the completion starts
+with, only the rest is shown. If the cursor moved anywhere else, the completion is
+dropped instead of being shown at the wrong place.
 
 ## Duet
 

@@ -62,4 +62,19 @@ return {
             helpers.expect_truthy(module.should_display('print()', '', 'print'))
         end,
     },
+    {
+        name = 'a completion keeps only the part the user has not typed yet',
+        run = function()
+            local module = virtualtext()
+
+            helpers.expect_equal(module.skip_typed_prefix({ 'print("hi")', 'pass' }, 'pri'), { 'nt("hi")' })
+            helpers.expect_equal(module.skip_typed_prefix({ 'foobar', 'fooqux' }, 'foo'), { 'bar', 'qux' })
+            -- Nothing was typed while the request was on the way.
+            helpers.expect_equal(module.skip_typed_prefix({ 'foo' }, ''), { 'foo' })
+            -- The typed text is not what the completion expected.
+            helpers.expect_equal(module.skip_typed_prefix({ 'foo' }, 'bar'), {})
+            -- A completion that the typed text exactly covers leaves nothing.
+            helpers.expect_equal(module.skip_typed_prefix({ 'foo' }, 'foo'), { '' })
+        end,
+    },
 }
