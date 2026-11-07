@@ -352,13 +352,27 @@ function M.filter_text(text, context)
         return text
     end
 
-    text = M.trim_completion_item(text or '', { keep_leading_newline = true })
-    lines_before = M.trim_completion_item(lines_before or '')
-    lines_after = M.trim_completion_item(lines_after or '')
+    -- Whitespace at the end is never part of an answer.
+    text = (text or ''):gsub('%s+$', '')
 
-    if not text then
+    if not text:find '%S' then
         return
     end
+
+    -- Leading whitespace can be the indentation of a line that is still empty,
+    -- so only the part the text before the cursor already ends with is dropped.
+    if lines_before then
+        local leading = text:match '^[ \t]+'
+        if leading then
+            text = text:sub(#M.find_longest_match(leading, lines_before) + 1)
+        end
+    end
+
+    -- The match against the text before the cursor reads its end and the match
+    -- against the text after it reads its start, so each keeps the whitespace
+    -- on the side it is matched from.
+    lines_before = lines_before and lines_before:gsub('^%s+', '') or nil
+    lines_after = lines_after and lines_after:gsub('%s+$', '') or nil
 
     local filtered_text = text
 

@@ -138,4 +138,37 @@ return {
             helpers.setup_root_config {}
         end,
     },
+    {
+        name = 'a completion keeps the indentation it starts with when the line is empty',
+        run = function()
+            helpers.setup_root_config { after_cursor_filter_length = 1 }
+            local module = helpers.reload 'minuet.virtualtext'
+
+            -- The cursor sits at the start of a line that is still empty, so
+            -- the indentation the model wrote is the only indentation there is.
+            local bufnr = helpers.create_buffer({ 'def f():', '', '    pass' }, { 2, 0 })
+            helpers.expect_equal(module.filter_at_cursor '    return 1', '    return 1')
+            helpers.delete_buffer(bufnr)
+
+            helpers.setup_root_config {}
+        end,
+    },
+    {
+        name = 'a completion drops the indentation the line already has',
+        run = function()
+            helpers.setup_root_config { after_cursor_filter_length = 1 }
+            local module = helpers.reload 'minuet.virtualtext'
+
+            -- The cursor is past the indentation, so a completion repeating it
+            -- would indent the line twice. It rests past the end of the line,
+            -- as it does in insert mode.
+            vim.opt.virtualedit = 'all'
+            local bufnr = helpers.create_buffer({ 'def f():', '    ' }, { 2, 4 })
+            helpers.expect_equal(module.filter_at_cursor '    return 1', 'return 1')
+            vim.opt.virtualedit = ''
+            helpers.delete_buffer(bufnr)
+
+            helpers.setup_root_config {}
+        end,
+    },
 }
