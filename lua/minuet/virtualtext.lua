@@ -267,6 +267,13 @@ local function update_preview(ctx)
     local suggestion = get_current_suggestion(ctx)
     local display_lines = suggestion and vim.split(suggestion, '\n', { plain = true }) or {}
 
+    -- A line break at the end says that a line is starting, not that an empty
+    -- one is there. Showing it would put a blank line under the suggestion
+    -- until that line arrives.
+    if #display_lines > 1 and display_lines[#display_lines] == '' then
+        table.remove(display_lines)
+    end
+
     clear_preview()
 
     local show_on_completion_menu = require('minuet').config.virtualtext.show_on_completion_menu

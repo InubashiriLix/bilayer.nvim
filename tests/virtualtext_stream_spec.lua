@@ -55,12 +55,22 @@ local function preview_text(module, bufnr)
         return nil
     end
 
-    local virt_text = mark[3].virt_text
-    if not virt_text then
+    local details = mark[3]
+    if not details then
         return nil
     end
 
-    return virt_text[1][1]
+    local lines = {}
+
+    if details.virt_text then
+        lines[1] = details.virt_text[1][1]
+    end
+
+    for _, chunk in ipairs(details.virt_lines or {}) do
+        lines[#lines + 1] = chunk[1][1]
+    end
+
+    return table.concat(lines, '\n')
 end
 
 ---@param overrides? table
@@ -263,6 +273,31 @@ return {
             push(backend, 'foo)', false)
             helpers.expect_equal(preview_text(module, bufnr), 'foo')
             helpers.expect_equal(filtered, { 'foo)' })
+
+            teardown(module, bufnr)
+        end,
+    },
+    {
+        name = 'a line break that is the last thing received does not add an empty line',
+        run = function()
+            local module, backend = setup_stream()
+            local bufnr = helpers.create_buffer({ '' }, { 1, 0 })
+            vim.b.minuet_virtual_text_auto_trigger = true
+
+            module.autocmd.on_insert_enter()
+            wait_for_request(backend)
+
+            push(backend, 'a\nb', true)
+            helpers.expect_equal(preview_text(module, bufnr), 'a\nb')
+
+            -- The answer is not finished: this line break is the start of a
+            -- line that has not been written yet, so showing it now would put
+            -- an empty line under the suggestion until the rest arrives.
+            push(backend, 'a\nb\n', true)
+            helpers.expect_equal(preview_text(module, bufnr), 'a\nb')
+
+            push(backend, 'a\nb\nc', true)
+            helpers.expect_equal(preview_text(module, bufnr), 'a\nb\nc')
 
             teardown(module, bufnr)
         end,
