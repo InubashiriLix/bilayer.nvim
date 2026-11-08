@@ -325,16 +325,39 @@ function M.hint()
     return ('%d error%s'):format(#diagnostics, #diagnostics == 1 and '' or 's')
 end
 
+---Whether the key starts with a character people type in insert mode.
+---
+---Such a key waits for the rest of the mapping before the character itself
+---reaches the buffer, so it is bound in normal mode only.
+---@param key string
+---@return boolean
+local function starts_with_typed_char(key)
+    local expanded = key:gsub('<[Ll]eader>', function()
+        return vim.g.mapleader or '\\'
+    end)
+    expanded = expanded:gsub('<[Ll]ocal[Ll]eader>', function()
+        return vim.g.maplocalleader or '\\'
+    end)
+
+    return expanded:sub(1, 1) ~= '<'
+end
+
 function M.setup()
     api.nvim_clear_autocmds { group = M.augroup }
 
     local config = require('bilayer').config
+
     if type(config.duet.repair.keymap) == 'string' then
-        -- The key works from insert mode as well, where the error worth
-        -- repairing is usually noticed, so a repair does not need leaving
-        -- insert mode first.
-        for _, mode in ipairs { 'n', 'i' } do
-            vim.keymap.set(mode, config.duet.repair.keymap, repair, {
+        vim.keymap.set('n', config.duet.repair.keymap, repair, {
+            desc = 'Bilayer duet repair',
+        })
+
+        -- The key works from insert mode too, where the error worth repairing
+        -- is usually noticed. A key that starts with a character people type
+        -- stays out of insert mode, where it would hold that character back
+        -- while the editor waits for the rest of the mapping.
+        if not starts_with_typed_char(config.duet.repair.keymap) then
+            vim.keymap.set('i', config.duet.repair.keymap, repair, {
                 desc = 'Bilayer duet repair',
             })
         end
