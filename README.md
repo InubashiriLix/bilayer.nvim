@@ -1,4 +1,4 @@
-- [Minuet](#minuet)
+- [Bilayer](#bilayer)
 - [Features](#features)
 - [Requirements](#requirements)
 - [Installation](#installation)
@@ -33,12 +33,12 @@
     - [Non-OpenAI-FIM-Compatible APIs](#non-openai-fim-compatible-apis)
   - [Other FIM Providers](#other-fim-providers)
 - [Commands](#commands)
-  - [`Minuet change_provider`, `Minuet change_model`](#minuet-change_provider-minuet-change_model)
-  - [`Minuet change_preset`](#minuet-change_preset)
-  - [`Minuet blink`, `Minuet cmp`](#minuet-blink-minuet-cmp)
-  - [`Minuet virtualtext`](#minuet-virtualtext)
-  - [`Minuet duet`](#minuet-duet)
-  - [`Minuet lsp`](#minuet-lsp)
+  - [`Bilayer change_provider`, `Bilayer change_model`](#bilayer-change_provider-bilayer-change_model)
+  - [`Bilayer change_preset`](#bilayer-change_preset)
+  - [`Bilayer blink`, `Bilayer cmp`](#bilayer-blink-bilayer-cmp)
+  - [`Bilayer virtualtext`](#bilayer-virtualtext)
+  - [`Bilayer duet`](#bilayer-duet)
+  - [`Bilayer lsp`](#bilayer-lsp)
 - [Duet (Next Edit Prediction)](#duet-next-edit-prediction)
   - [Auto Trigger](#auto-trigger)
   - [Recent Edits](#recent-edits)
@@ -49,7 +49,7 @@
   - [Virtual Text](#virtual-text)
   - [Duet](#duet)
   - [Lualine](#lualine)
-  - [Minuet Event](#minuet-event)
+  - [Bilayer Event](#bilayer-event)
     - [Standard Completion Events](#standard-completion-events)
     - [Duet Events](#duet-events)
     - [Event Data](#event-data)
@@ -64,12 +64,12 @@
 - [Contributing](#contributing)
 - [Acknowledgement](#acknowledgement)
 
-# Minuet
+# Bilayer
 
-Minuet: Dance with Intelligence in Your Code 💃.
+Bilayer: Dance with Intelligence in Your Code 💃.
 
-`Minuet` brings the grace and harmony of a minuet to your coding process.
-Just as dancers move during a minuet.
+`Bilayer` brings the grace and harmony of a bilayer to your coding process.
+Just as dancers move during a bilayer.
 
 # Features
 
@@ -89,10 +89,10 @@ Just as dancers move during a minuet.
   pulled in incrementally in your own pace.
 - Keep the other answers the model can give and list them at the cursor, so you
   can switch to one that fits better without sending another request.
-- When your typed text matches the start of a suggestion, Minuet keeps the
+- When your typed text matches the start of a suggestion, Bilayer keeps the
   completion in sync of your typed text rather than discarding it, to reduce
   unnecessary LLM requests and conserving resources.
-- Support next-edit prediction (NES) via `Minuet duet` commands. This feature
+- Support next-edit prediction (NES) via `Bilayer duet` commands. This feature
   is highly experimental.
 
 **With nvim-cmp / blink-cmp frontend**:
@@ -122,7 +122,7 @@ https://github.com/user-attachments/assets/b98699d5-b81d-4061-a1b3-d6f581c6b9b0
 - optional: [nvim-cmp](https://github.com/hrsh7th/nvim-cmp)
 - optional: [blink.cmp](https://github.com/Saghen/blink.cmp)
 - An API key for at least one of the supported AI providers
-- ~~[plenary.nvim](https://github.com/nvim-lua/plenary.nvim)~~ Minuet now uses
+- ~~[plenary.nvim](https://github.com/nvim-lua/plenary.nvim)~~ Bilayer now uses
   the builtin `vim.system` and no longer requires plenary.
 
 # Installation
@@ -134,7 +134,7 @@ specs = {
     {
         'milanglacier/minuet-ai.nvim',
         config = function()
-            require('minuet').setup {
+            require('bilayer').setup {
                 -- Your configuration options here
             }
         end,
@@ -149,14 +149,14 @@ specs = {
 
 **Rocks.nvim**:
 
-`Minuet` is available on luarocks.org. Simply run `Rocks install minuet-ai.nvim` to install it like any other luarocks package.
+`Bilayer` is available on luarocks.org. Simply run `Rocks install minuet-ai.nvim` to install it like any other luarocks package.
 
 # Quick Start
 
 ## Virtual Text Setup
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     virtualtext = {
         auto_trigger_ft = {},
         keymap = {
@@ -185,8 +185,8 @@ require('minuet').setup {
 require('cmp').setup {
     sources = {
         {
-             -- Include minuet as a source to enable autocompletion
-            { name = 'minuet' },
+             -- Include bilayer as a source to enable autocompletion
+            { name = 'bilayer' },
             -- and your other sources
         }
     },
@@ -205,7 +205,7 @@ require('cmp').setup {
 -- to invoke the configuration manually.
 require('cmp').setup {
     mapping = {
-        ["<A-y>"] = require('minuet').make_cmp_map()
+        ["<A-y>"] = require('bilayer').make_cmp_map()
         -- and your other keymappings
     },
 }
@@ -220,22 +220,22 @@ require('cmp').setup {
 ```lua
 require('blink-cmp').setup {
     keymap = {
-        -- Manually invoke minuet completion.
-        ['<A-y>'] = require('minuet').make_blink_map(),
+        -- Manually invoke bilayer completion.
+        ['<A-y>'] = require('bilayer').make_blink_map(),
     },
     sources = {
-         -- Enable minuet for autocomplete
-        default = { 'lsp', 'path', 'buffer', 'snippets', 'minuet' },
-        -- For manual completion only, remove 'minuet' from default
+         -- Enable bilayer for autocomplete
+        default = { 'lsp', 'path', 'buffer', 'snippets', 'bilayer' },
+        -- For manual completion only, remove 'bilayer' from default
         providers = {
-            minuet = {
-                name = 'minuet',
-                module = 'minuet.blink',
+            bilayer = {
+                name = 'bilayer',
+                module = 'bilayer.blink',
                 async = true,
-                -- Should match minuet.config.request_timeout * 1000,
-                -- since minuet.config.request_timeout is in seconds
+                -- Should match bilayer.config.request_timeout * 1000,
+                -- since bilayer.config.request_timeout is in seconds
                 timeout_ms = 3000,
-                score_offset = 50, -- Gives minuet higher priority among suggestions
+                score_offset = 50, -- Gives bilayer higher priority among suggestions
             },
         },
     },
@@ -258,9 +258,9 @@ require('blink-cmp').setup {
 **Note:**
 
 `config.lsp.completion.enable` and `config.lsp.inline_completion.enable` are
-setup-time options. Minuet decides which LSP capabilities to expose when
-`require('minuet').setup()` runs, so changing either option later will not
-enable the feature for an already-running Minuet LSP server.
+setup-time options. Bilayer decides which LSP capabilities to expose when
+`require('bilayer').setup()` runs, so changing either option later will not
+enable the feature for an already-running Bilayer LSP server.
 
 If you might want to use one of these features later in the same session,
 enable it during setup first, then control only its per-buffer auto-trigger
@@ -269,7 +269,7 @@ behavior at runtime.
 ### Completion
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     lsp = {
         enabled_ft = { 'toml', 'lua', 'cpp' },
         completion = {
@@ -294,11 +294,11 @@ For users of `blink-cmp` and `nvim-cmp`, it is recommended to use the native
 source rather than through LSP for two main reasons:
 
 1. `blink-cmp` and `nvim-cmp` offer better sorting and async management when
-   Minuet is utilized as a separate source rather than alongside a regular LSP
+   Bilayer is utilized as a separate source rather than alongside a regular LSP
    such as `clangd`.
 2. With `blink-cmp` and `nvim-cmp` native sources, it's possible to configure
-   Minuet for manual completion only, disabling automatic completion. However,
-   when Minuet operates as an LSP server, it is impossible to determine whether
+   Bilayer for manual completion only, disabling automatic completion. However,
+   when Bilayer operates as an LSP server, it is impossible to determine whether
    completion is triggered automatically or manually.
 
    The LSP protocol specification defines three `triggerKind` values:
@@ -312,26 +312,26 @@ source rather than through LSP for two main reasons:
   here](https://github.com/neovim/neovim/issues/32972)) may cause unexpected
   indentation behavior when accepting multi-line completions.
 
-  Currently, Minuet offers the config option `config.lsp.completion.adjust_indentation`
+  Currently, Bilayer offers the config option `config.lsp.completion.adjust_indentation`
   (enabled by default) as a temporary workaround. However, the author
   acknowledges that this solution is incomplete and may introduce additional edge
   cases when enabled.
 
   Therefore, consider the following practices when using built-in completion:
   - Ensure `config.add_single_line_entry = true` and only accept single-line completions.
-  - Avoid using Minuet and built-in completion with languages where indentation
+  - Avoid using Bilayer and built-in completion with languages where indentation
     affects semantics, such as Python.
 
 - Users might call `vim.lsp.completion.enable {autotrigger = true}` during
   the `LspAttach` event when the client supports completion. However, this is
-  not the desired behavior for Minuet. As an LLM completion source, Minuet can
+  not the desired behavior for Bilayer. As an LLM completion source, Bilayer can
   face significant rate limits during automatic triggering.
 
-  Therefore, it's recommended to enable Minuet for automatic triggering using
+  Therefore, it's recommended to enable Bilayer for automatic triggering using
   the `config.lsp.completion.enabled_auto_trigger_ft` setting.
 
   For users who uses `LspAttach` event, it is recommeded to verify that the
-  server is not the Minuet server before enabling autotrigger. An example
+  server is not the Bilayer server before enabling autotrigger. An example
   configuration is shown below:
 
 ```lua
@@ -344,7 +344,7 @@ vim.api.nvim_create_autocmd('LspAttach', {
             return
         end
 
-        if client.server_capabilities.completionProvider and client.name ~= 'minuet' then
+        if client.server_capabilities.completionProvider and client.name ~= 'bilayer' then
             vim.lsp.completion.enable(true, client_id, bufnr, { autotrigger = true })
         end
     end,
@@ -354,11 +354,11 @@ vim.api.nvim_create_autocmd('LspAttach', {
 
 ### Inline completion
 
-Minuet can also expose suggestions through Neovim's built-in
+Bilayer can also expose suggestions through Neovim's built-in
 `vim.lsp.inline_completion` interface:
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     lsp = {
         enabled_ft = { 'toml', 'lua', 'cpp' },
         -- It is recommended to disable completion when use inline_completion
@@ -385,21 +385,21 @@ If you prefer not to use inline completion at startup but still want the option
 to enable it for specific buffers later, set
 `config.lsp.inline_completion.enable = true` during setup and leave
 `config.lsp.inline_completion.enabled_auto_trigger_ft` empty. You can then
-enable it at runtime for the current buffer with: `:Minuet lsp
+enable it at runtime for the current buffer with: `:Bilayer lsp
 inline_completion enable_auto_trigger`.
 
 **Recommendation:**
 
-If you want inline suggestions, Minuet's own `virtualtext` frontend is still
+If you want inline suggestions, Bilayer's own `virtualtext` frontend is still
 the **recommended** choice. Neovim's built-in `inline_completion` support is a
-useful baseline, but in practice it only covers automatic triggering. Minuet's
+useful baseline, but in practice it only covers automatic triggering. Bilayer's
 `virtualtext` frontend supports a much more comprehensive workflow: it supports
 both manual invocation and automatic triggering, keeps suggestions in sync as
 you continue typing, and lets you accept longer suggestions incrementally,
 including accepting only part of a completion instead of the entire
 suggestion at once.
 
-When using LSP inline completion, avoid enabling Minuet `virtualtext` at the
+When using LSP inline completion, avoid enabling Bilayer `virtualtext` at the
 same time.
 
 </details>
@@ -411,7 +411,7 @@ same time.
 <details>
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     provider = 'openai_compatible',
     request_timeout = 2.5,
     throttle = 1500, -- Increase to reduce costs and avoid rate limits
@@ -444,7 +444,7 @@ require('minuet').setup {
 <details>
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     provider = 'openai_compatible',
     request_timeout = 2.5,
     throttle = 1500, -- Increase to reduce costs and avoid rate limits
@@ -473,7 +473,7 @@ require('minuet').setup {
 <details>
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     provider = 'openai_fim_compatible',
     provider_options = {
         openai_fim_compatible = {
@@ -495,7 +495,7 @@ require('minuet').setup {
 <details>
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     provider = 'openai_fim_compatible',
     n_completions = 1, -- recommend for local model for resource saving
     -- I recommend beginning with a small context window size and incrementally
@@ -540,7 +540,7 @@ llama-server \
 ```
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     provider = 'openai_fim_compatible',
     n_completions = 1, -- recommend for local model for resource saving
     -- I recommend beginning with a small context window size and incrementally
@@ -629,16 +629,16 @@ generation speed.
 
 # Configuration
 
-Minuet AI comes with the following defaults:
+Bilayer AI comes with the following defaults:
 
 ```lua
 default_config = {
     -- Enable or disable auto-completion. Note that you still need to add
-    -- Minuet to your cmp/blink sources. This option controls whether cmp/blink
-    -- will attempt to invoke minuet when minuet is included in cmp/blink
-    -- sources. This setting has no effect on manual completion; Minuet will
+    -- Bilayer to your cmp/blink sources. This option controls whether cmp/blink
+    -- will attempt to invoke bilayer when bilayer is included in cmp/blink
+    -- sources. This setting has no effect on manual completion; Bilayer will
     -- always be enabled when invoked manually. You can use the command
-    -- `Minuet cmp/blink toggle` to toggle this option.
+    -- `Bilayer cmp/blink toggle` to toggle this option.
     cmp = {
         enable_auto_complete = true,
     },
@@ -646,7 +646,7 @@ default_config = {
         enable_auto_complete = true,
     },
     -- LSP is recommended only for built-in completion. If you are using
-    -- `cmp` or `blink`, utilizing LSP for code completion from Minuet is *not*
+    -- `cmp` or `blink`, utilizing LSP for code completion from Bilayer is *not*
     -- recommended.
     lsp = {
         enabled_ft = {},
@@ -664,11 +664,11 @@ default_config = {
             -- Filetypes excluded from autotriggering. Useful when `enabled_auto_trigger_ft` = { '*' }
             disabled_auto_trigger_ft = {},
         },
-        -- Minuet's own virtualtext frontend is recommended **over** lsp.inline_completion
+        -- Bilayer's own virtualtext frontend is recommended **over** lsp.inline_completion
         inline_completion = {
             enable = false,
             -- if true, warn when LSP inline completion is enabled while
-            -- Minuet virtual text is also configured for use.
+            -- Bilayer virtual text is also configured for use.
             warn_on_virtualtext = true,
             -- if true, warn when both LSP completion and inline completion
             -- are enabled. Enabling only one of them is recommended.
@@ -814,12 +814,12 @@ default_config = {
     before_cursor_filter_length = function() end,
     -- proxy port to use
     proxy = nil,
-    -- **List** of functions to execute. If any function returns `false`, Minuet
+    -- **List** of functions to execute. If any function returns `false`, Bilayer
     -- will not trigger auto-completion. Manual completion can still be invoked,
     -- even if these functions evaluate to `false`, when using `nvim-cmp`,
     -- `blink-cmp`, or virtual text (excluding LSP).
     -- When this list is empty (the default), it always evaluates to `true`.
-    -- Note that this is called each time Minuet attempts to trigger
+    -- Note that this is called each time Bilayer attempts to trigger
     -- auto-completion, so ensure the functions in this list are highly efficient.
     enable_predicates = {},
     provider_options = {
@@ -846,19 +846,19 @@ default_config = {
     default_chat_input = { '...' },
     default_few_shots_prefix_first = { '...' },
     default_chat_input_prefix_first = { '...' },
-    -- Config options for `Minuet change_preset` command
+    -- Config options for `Bilayer change_preset` command
     presets = {}
 }
 ```
 
 ## Editor Context from the Language Server
 
-Minuet can add a short summary of the code around the cursor, collected from
+Bilayer can add a short summary of the code around the cursor, collected from
 the attached language servers, to each completion request. The LSP context
 provider is off by default. Turn it on with:
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     context_providers = {
         lsp = {
             enable = true,
@@ -897,7 +897,7 @@ fill-in-the-middle (FIM) providers.
 
 # API Keys
 
-Minuet AI requires API keys to function. Set the following environment variables:
+Bilayer AI requires API keys to function. Set the following environment variables:
 
 - `OPENAI_API_KEY` for OpenAI
 - `GEMINI_API_KEY` for Gemini
@@ -905,8 +905,8 @@ Minuet AI requires API keys to function. Set the following environment variables
 - `CODESTRAL_API_KEY` for Codestral
 - Custom environment variable for OpenAI-compatible services (as specified in your configuration)
 
-**Note:** Provide the name of the environment variable to Minuet, not the
-actual value. For instance, pass `OPENAI_API_KEY` to Minuet, not the value
+**Note:** Provide the name of the environment variable to Bilayer, not the
+actual value. For instance, pass `OPENAI_API_KEY` to Bilayer, not the value
 itself (e.g., `sk-xxxx`).
 
 If using Ollama, you need to assign an arbitrary, non-null environment variable
@@ -917,7 +917,7 @@ function should return the result instantly as it will be called for each
 completion request.
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     provider_options = {
         openai_compatible = {
             -- good
@@ -933,10 +933,10 @@ require('minuet').setup {
 
 # Prompt
 
-See [prompt](./prompt.md) for the default prompt used by `minuet` and
+See [prompt](./prompt.md) for the default prompt used by `bilayer` and
 instructions on customization.
 
-Note that `minuet` employs two distinct prompt systems:
+Note that `bilayer` employs two distinct prompt systems:
 
 1. A system designed for chat-based LLMs (OpenAI, OpenAI-Compatible, Claude,
    and Gemini)
@@ -948,7 +948,7 @@ When use chat-based LLMs, there are two ways for constructing the prompt:
 placing the prefix (context before the cursor) before the suffix (context after
 the cursor), or placing the suffix before the prefix.
 
-By default, `minuet` uses the **prefix-first** style for the OpenAI, Gemini,
+By default, `bilayer` uses the **prefix-first** style for the OpenAI, Gemini,
 and OpenAI-Compatible (with `deepseek-v4-flash` as the default model)
 providers, and the **suffix-first** style for Claude providers. It is
 recommended that you experiment with both strategies to determine which yields
@@ -961,10 +961,10 @@ prompt construction methods:
 <details>
 
 ```lua
-local mc = require 'minuet.config'
+local mc = require 'bilayer.config'
 
 -- Prefix-first style
-require('minuet').setup {
+require('bilayer').setup {
     provider_options = {
         openai_compatible = {
             system = mc.default_system_prefix_first,
@@ -975,7 +975,7 @@ require('minuet').setup {
 }
 
 -- Suffix-first style
-require('minuet').setup {
+require('bilayer').setup {
     provider_options = {
         openai_compatible = {
             system = mc.default_system,
@@ -994,7 +994,7 @@ You need to set the field `provider` in the config, the default provider is
 `codestral`. For example:
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     provider = 'gemini',
     duet = {
         provider = 'openai',
@@ -1393,13 +1393,13 @@ For providers like **DeepInfra FIM**
 ## Other FIM Providers
 
 These services work through the existing generic provider, so you do not need
-a dedicated Minuet provider for them. In both examples, `api_key` names the
+a dedicated Bilayer provider for them. In both examples, `api_key` names the
 environment variable that holds your key.
 
 SiliconFlow standard FIM:
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     provider = 'openai_fim_compatible',
     provider_options = {
         openai_fim_compatible = {
@@ -1415,7 +1415,7 @@ require('minuet').setup {
 DeepSeek native FIM:
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     provider = 'openai_fim_compatible',
     provider_options = {
         openai_fim_compatible = {
@@ -1430,12 +1430,12 @@ require('minuet').setup {
 
 # Commands
 
-## `Minuet change_provider`, `Minuet change_model`
+## `Bilayer change_provider`, `Bilayer change_model`
 
-The `change_provider` command allows you to change the provider after `Minuet`
+The `change_provider` command allows you to change the provider after `Bilayer`
 has been setup.
 
-Example usage: `Minuet change_provider claude`
+Example usage: `Bilayer change_provider claude`
 
 The `change_model` command allows you to change both the provider and model in
 one command. When called without arguments, it will open an interactive
@@ -1444,8 +1444,8 @@ called with an argument, the format is `provider:model`.
 
 Example usage:
 
-- `Minuet change_model` - Opens interactive model selection
-- `Minuet change_model gemini:gemini-1.5-pro-latest` - Directly sets the model
+- `Bilayer change_model` - Opens interactive model selection
+- `Bilayer change_model gemini:gemini-1.5-pro-latest` - Directly sets the model
 
 Note: For `openai_compatible` and `openai_fim_compatible` providers, the model
 completions in cmdline are determined by the `name` field in your
@@ -1455,10 +1455,10 @@ configuration. For example, if you configured:
 provider_options.openai_compatible.name = 'Fireworks'
 ```
 
-When entering `Minuet change_model openai_compatible:` in the cmdline,
+When entering `Bilayer change_model openai_compatible:` in the cmdline,
 you'll see model completions specific to the Fireworks provider.
 
-## `Minuet change_preset`
+## `Bilayer change_preset`
 
 The `change_preset` command allows you to switch between config presets that
 were defined during initial setup. Presets provide a convenient way to toggle
@@ -1471,14 +1471,14 @@ between different config sets. This is particularly useful when you need to:
 When called, the command merges the selected preset with the current config
 table to create an updated configuration.
 
-Usage syntax: `Minuet change_preset preset_1`
+Usage syntax: `Bilayer change_preset preset_1`
 
 Presets can be configured during the initial setup process.
 
 <details>
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     presets = {
         preset_1 = {
             -- Configuration for cloud-based requests with large context window
@@ -1520,70 +1520,70 @@ require('minuet').setup {
 
 </details>
 
-## `Minuet blink`, `Minuet cmp`
+## `Bilayer blink`, `Bilayer cmp`
 
-Enable or disable autocompletion for `nvim-cmp` or `blink.cmp`. While Minuet
+Enable or disable autocompletion for `nvim-cmp` or `blink.cmp`. While Bilayer
 must be added to your cmp/blink sources, this command only controls whether
-Minuet is triggered during autocompletion. The command does not affect manual
-completion behavior - Minuet remains active and available when manually
+Bilayer is triggered during autocompletion. The command does not affect manual
+completion behavior - Bilayer remains active and available when manually
 invoked.
 
-Example usage: `Minuet blink toggle`, `Minuet blink enable`, `Minuet blink disable`
+Example usage: `Bilayer blink toggle`, `Bilayer blink enable`, `Bilayer blink disable`
 
-## `Minuet virtualtext`
+## `Bilayer virtualtext`
 
 Enable or disable the automatic display of `virtual-text` completion in the
 **current buffer**.
 
-Example usage: `Minuet virtualtext toggle`, `Minuet virtualtext enable`,
-`Minuet virtualtext disable`.
+Example usage: `Bilayer virtualtext toggle`, `Bilayer virtualtext enable`,
+`Bilayer virtualtext disable`.
 
-## `Minuet duet`
+## `Bilayer duet`
 
-The Minuet duet command provides next-edit prediction controls:
+The Bilayer duet command provides next-edit prediction controls:
 
-- `:Minuet duet predict`: Request an NES prediction for the current editable
+- `:Bilayer duet predict`: Request an NES prediction for the current editable
   region and show it as a preview.
-- `:Minuet duet repair`: Request a prediction that fixes the error or warning
+- `:Bilayer duet repair`: Request a prediction that fixes the error or warning
   diagnostic on the cursor line, or the nearest one in the buffer.
-- `:Minuet duet apply`: Apply the current duet prediction.
-- `:Minuet duet dismiss`: Dismiss the current duet prediction preview.
-- `:Minuet duet enable`: Enable automatic duet prediction in the **current buffer**.
-- `:Minuet duet disable`: Disable automatic duet prediction in the **current buffer**.
-- `:Minuet duet toggle`: Toggle automatic duet prediction in the **current buffer**.
+- `:Bilayer duet apply`: Apply the current duet prediction.
+- `:Bilayer duet dismiss`: Dismiss the current duet prediction preview.
+- `:Bilayer duet enable`: Enable automatic duet prediction in the **current buffer**.
+- `:Bilayer duet disable`: Disable automatic duet prediction in the **current buffer**.
+- `:Bilayer duet toggle`: Toggle automatic duet prediction in the **current buffer**.
 
-## `Minuet lsp`
+## `Bilayer lsp`
 
-The Minuet LSP command provides commands for managing the in-process LSP server:
+The Bilayer LSP command provides commands for managing the in-process LSP server:
 
-- `:Minuet lsp attach`: Attach the Minuet LSP server to the **current buffer**.
-- `:Minuet lsp detach`: Detach the Minuet LSP server from the **current buffer**.
-- `:Minuet lsp completion enable_auto_trigger`: Enable auto-triggered `vim.lsp.completion` for the **current buffer**.
-- `:Minuet lsp completion disable_auto_trigger`: Disable auto-triggered `vim.lsp.completion` for the **current buffer**.
-- `:Minuet lsp inline_completion enable_auto_trigger`: Enable `vim.lsp.inline_completion` auto-triggering for the **current buffer**.
-- `:Minuet lsp inline_completion disable_auto_trigger`: Disable `vim.lsp.inline_completion` auto-triggering for the **current buffer**.
+- `:Bilayer lsp attach`: Attach the Bilayer LSP server to the **current buffer**.
+- `:Bilayer lsp detach`: Detach the Bilayer LSP server from the **current buffer**.
+- `:Bilayer lsp completion enable_auto_trigger`: Enable auto-triggered `vim.lsp.completion` for the **current buffer**.
+- `:Bilayer lsp completion disable_auto_trigger`: Disable auto-triggered `vim.lsp.completion` for the **current buffer**.
+- `:Bilayer lsp inline_completion enable_auto_trigger`: Enable `vim.lsp.inline_completion` auto-triggering for the **current buffer**.
+- `:Bilayer lsp inline_completion disable_auto_trigger`: Disable `vim.lsp.inline_completion` auto-triggering for the **current buffer**.
 
 # Duet (Next Edit Prediction)
 
-`Minuet duet` is Minuet's highly experimental next-edit prediction (NES)
+`Bilayer duet` is Bilayer's highly experimental next-edit prediction (NES)
 feature.
 
 Basic usage is manual. Bind the duet commands to your preferred keymaps, then:
 
-1. Trigger `:Minuet duet predict` to request a prediction for the current edit.
+1. Trigger `:Bilayer duet predict` to request a prediction for the current edit.
 2. Review the preview rendered in the buffer.
-3. Apply it with `:Minuet duet apply` or discard it with
-   `:Minuet duet dismiss`.
+3. Apply it with `:Bilayer duet apply` or discard it with
+   `:Bilayer duet dismiss`.
 
 Example keymaps:
 
 ```lua
-vim.keymap.set('n', '<leader>mp', '<cmd>Minuet duet predict<cr>', { desc = 'Minuet duet predict' })
-vim.keymap.set('n', '<leader>ma', '<cmd>Minuet duet apply<cr>', { desc = 'Minuet duet apply' })
-vim.keymap.set('n', '<leader>md', '<cmd>Minuet duet dismiss<cr>', { desc = 'Minuet duet dismiss' })
-vim.keymap.set('i', '<A-z>', '<cmd>Minuet duet predict<cr>', { desc = 'Minuet duet predict' })
-vim.keymap.set('i', '<A-a>', '<cmd>Minuet duet apply<cr>', { desc = 'Minuet duet apply' })
-vim.keymap.set('i', '<A-x>', '<cmd>Minuet duet dismiss<cr>', { desc = 'Minuet duet dismiss' })
+vim.keymap.set('n', '<leader>mp', '<cmd>Bilayer duet predict<cr>', { desc = 'Bilayer duet predict' })
+vim.keymap.set('n', '<leader>ma', '<cmd>Bilayer duet apply<cr>', { desc = 'Bilayer duet apply' })
+vim.keymap.set('n', '<leader>md', '<cmd>Bilayer duet dismiss<cr>', { desc = 'Bilayer duet dismiss' })
+vim.keymap.set('i', '<A-z>', '<cmd>Bilayer duet predict<cr>', { desc = 'Bilayer duet predict' })
+vim.keymap.set('i', '<A-a>', '<cmd>Bilayer duet apply<cr>', { desc = 'Bilayer duet apply' })
+vim.keymap.set('i', '<A-x>', '<cmd>Bilayer duet dismiss<cr>', { desc = 'Bilayer duet dismiss' })
 ```
 
 The recommended model at the moment is `gemini-3-flash-preview`.
@@ -1594,7 +1594,7 @@ separately. The options and the way to configure them are the same; see the
 [Providers](#providers) section for details.
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     duet = {
         provider = 'gemini',
         provider_options = {
@@ -1645,7 +1645,7 @@ large enough to cover the full rewritten region.
 ## Auto Trigger
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     duet = {
         auto_trigger = {
             auto_trigger_ft = { 'lua', 'python' },
@@ -1673,7 +1673,7 @@ auto_trigger = {
 **Example: inline completion in insert mode, duet prediction in normal mode**
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     duet = {
         auto_trigger = {
             auto_trigger_ft = { 'lua', 'python' },
@@ -1726,23 +1726,23 @@ recent_edits = {
 
 ## Repairing Diagnostics
 
-`:Minuet duet repair` asks the duet provider to fix a diagnostic. It picks the
+`:Bilayer duet repair` asks the duet provider to fix a diagnostic. It picks the
 error or warning diagnostic on the cursor line, or the nearest one in the
 buffer when the cursor line has none. The editable region then covers the
 diagnostic plus `repair.context_lines` lines above and below it, and the prompt
 lists up to `repair.max_diagnostics` problems and asks the model to fix them.
 
 Repair makes a normal duet prediction, so the result appears in the same
-preview. Apply it with `:Minuet duet apply` or discard it with
-`:Minuet duet dismiss`.
+preview. Apply it with `:Bilayer duet apply` or discard it with
+`:Bilayer duet dismiss`.
 
 The `repair` options and their defaults are:
 
-- `enable` (`true`): Turn `:Minuet duet repair` on or off.
+- `enable` (`true`): Turn `:Bilayer duet repair` on or off.
 - `context_lines` (`10`): Number of lines above and below the diagnostic
   included in the editable region.
 - `max_diagnostics` (`5`): Maximum number of problems named in the prompt.
-- `hint` (`true`): Let `require('minuet.duet').hint()` report the number of
+- `hint` (`true`): Let `require('bilayer.duet').hint()` report the number of
   error and warning diagnostics in the buffer.
 - `key_hint` (`true`): Name the repair key at the end of a suggestion that is
   shown on a line with an error or warning.
@@ -1754,7 +1754,7 @@ too, where a problem is usually noticed, so repairing does not need leaving
 insert mode first.
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     duet = {
         repair = {
             keymap = '<leader>mr',
@@ -1767,13 +1767,13 @@ With a key bound, a suggestion shown on a line that has an error or a warning
 names the repair key at its end, in the same faint colour as the first-run
 accept hint. `repair.key_hint = false` leaves it out.
 
-For a statusline, call `require('minuet.duet').hint()` after setup. It returns
+For a statusline, call `require('bilayer.duet').hint()` after setup. It returns
 an empty string when repair is disabled, `repair.hint` is `false`, or the
 buffer has no error or warning diagnostics. Otherwise it returns a count such
 as `2 errors`. To show it in the statusline:
 
 ```lua
-vim.o.statusline = "%{%v:lua.require'minuet.duet'.hint()%}"
+vim.o.statusline = "%{%v:lua.require'bilayer.duet'.hint()%}"
 ```
 
 ## TODO
@@ -1786,9 +1786,9 @@ vim.o.statusline = "%{%v:lua.require'minuet.duet'.hint()%}"
 ## Default Config
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     duet = {
-        provider = 'gemini', -- Provider used by `:Minuet duet predict`; separate from the top-level `provider`.
+        provider = 'gemini', -- Provider used by `:Bilayer duet predict`; separate from the top-level `provider`.
         request_timeout = 15, -- Timeout in seconds for a single duet request.
         auto_trigger = {
             debounce = 600, -- Milliseconds of idle after a text change before an automatic prediction fires.
@@ -1820,10 +1820,10 @@ require('minuet').setup {
             enable_predicates = { ... }, -- Per-buffer predicates called with a buffer number; a buffer is tracked only while all return true. Defaults to rejecting dotenv files (.env, .env.*); overriding replaces that default.
         },
         repair = {
-            enable = true, -- Enable `:Minuet duet repair`.
+            enable = true, -- Enable `:Bilayer duet repair`.
             context_lines = 10, -- Lines above and below the diagnostic included in the editable region.
             max_diagnostics = 5, -- Maximum number of problems named in the repair prompt.
-            hint = true, -- Report error and warning counts from `require('minuet.duet').hint()`.
+            hint = true, -- Report error and warning counts from `require('bilayer.duet').hint()`.
             key_hint = true, -- Name the repair key at the end of a suggestion on a line with a problem.
             keymap = false, -- Key bound to the repair in normal and insert mode when set to a string.
         },
@@ -1892,20 +1892,20 @@ require('minuet').setup {
 ```lua
 {
     -- accept whole completion
-    require('minuet.virtualtext').action.accept,
+    require('bilayer.virtualtext').action.accept,
     -- accept by line
-    require('minuet.virtualtext').action.accept_line,
+    require('bilayer.virtualtext').action.accept_line,
     -- accept the next word
-    require('minuet.virtualtext').action.accept_word,
+    require('bilayer.virtualtext').action.accept_word,
     -- accept n lines (prompts for number)
-    require('minuet.virtualtext').action.accept_n_lines,
+    require('bilayer.virtualtext').action.accept_n_lines,
     -- switch to the next answer, asking for more when the known ones run out
-    require('minuet.virtualtext').action.next,
+    require('bilayer.virtualtext').action.next,
     -- switch to the previous answer
-    require('minuet.virtualtext').action.prev,
-    require('minuet.virtualtext').action.dismiss,
+    require('bilayer.virtualtext').action.prev,
+    require('bilayer.virtualtext').action.dismiss,
     -- whether the virtual text is visible in current buffer
-    require('minuet.virtualtext').action.is_visible,
+    require('bilayer.virtualtext').action.is_visible,
 }
 ```
 
@@ -1955,31 +1955,31 @@ The duet module provides functions to programmatically control duet prediction:
 
 ```lua
 {
-    require('minuet.duet').action.predict,
-    require('minuet.duet').action.apply,
-    require('minuet.duet').action.dismiss,
+    require('bilayer.duet').action.predict,
+    require('bilayer.duet').action.apply,
+    require('bilayer.duet').action.dismiss,
     -- Repair the error or warning diagnostic on the cursor line, or the nearest one
-    require('minuet.duet').action.repair,
+    require('bilayer.duet').action.repair,
     -- Check if a duet preview is currently visible in the current buffer
-    require('minuet.duet').action.is_visible,
+    require('bilayer.duet').action.is_visible,
     -- Control automatic duet prediction in the current buffer
-    require('minuet.duet').action.enable_auto_trigger,
-    require('minuet.duet').action.disable_auto_trigger,
-    require('minuet.duet').action.toggle_auto_trigger,
+    require('bilayer.duet').action.enable_auto_trigger,
+    require('bilayer.duet').action.disable_auto_trigger,
+    require('bilayer.duet').action.toggle_auto_trigger,
     -- Statusline hint: the number of error and warning diagnostics, or an empty string
-    require('minuet.duet').hint,
+    require('bilayer.duet').hint,
 }
 ```
 
 ## Lualine
 
-Minuet provides a Lualine component that displays the current status of Minuet requests. This component shows:
+Bilayer provides a Lualine component that displays the current status of Bilayer requests. This component shows:
 
 - The name of the active provider and model
 - The current request count (e.g., "1/3")
 - An animated spinner while processing
 
-To use the Minuet Lualine component, add it to your Lualine configuration:
+To use the Bilayer Lualine component, add it to your Lualine configuration:
 
 <details>
 
@@ -1988,7 +1988,7 @@ require('lualine').setup {
     sections = {
         lualine_x = {
             {
-                require 'minuet.lualine',
+                require 'bilayer.lualine',
                 -- the follwing is the default configuration
                 -- the name displayed in the lualine. Set to "provider", "model" or "both"
                 -- display_name = 'both',
@@ -2007,23 +2007,23 @@ require('lualine').setup {
 
 </details>
 
-## Minuet Event
+## Bilayer Event
 
 ### Standard Completion Events
 
-- **MinuetRequestStartedPre**: Triggered before a completion request is
+- **BilayerRequestStartedPre**: Triggered before a completion request is
   initiated. This allows for pre-request operations, such as logging or updating
   the user interface.
-- **MinuetRequestStarted**: Triggered immediately after the completion request
+- **BilayerRequestStarted**: Triggered immediately after the completion request
   is dispatched, signaling that the request is in progress.
-- **MinuetRequestFinished**: Triggered upon completion of the request.
+- **BilayerRequestFinished**: Triggered upon completion of the request.
 
 ### Duet Events
 
-- **MinuetDuetRequestStartedPre**: Triggered before a duet request is initiated.
-- **MinuetDuetRequestStarted**: Triggered immediately after the duet request
+- **BilayerDuetRequestStartedPre**: Triggered before a duet request is initiated.
+- **BilayerDuetRequestStarted**: Triggered immediately after the duet request
   is dispatched.
-- **MinuetDuetRequestFinished**: Triggered upon completion of the duet request.
+- **BilayerDuetRequestFinished**: Triggered upon completion of the duet request.
 
 ### Event Data
 
@@ -2038,13 +2038,13 @@ Each event includes a `data` field containing the following properties:
 - `request_idx` (optional): The index of the current request, applicable when
   providers make multiple requests.
 - `timestamp`: A Unix timestamp representing the start of the request cycle
-  (corresponding to the `MinuetRequestStartedPre` event).
+  (corresponding to the `BilayerRequestStartedPre` event).
 
 # FAQ
 
 ## Customize `cmp` ui for source icon and kind icon
 
-You can configure the icons of completion items returned by `minuet` by using
+You can configure the icons of completion items returned by `bilayer` by using
 the following snippet (referenced from [cmp's
 wiki](https://github.com/hrsh7th/nvim-cmp/wiki/Menu-Appearance#basic-customisations)):
 
@@ -2071,7 +2071,7 @@ local kind_icons = {
 }
 
 local source_icons = {
-    minuet = '󱗻',
+    bilayer = '󱗻',
     nvim_lsp = '',
     lsp = '',
     buffer = '',
@@ -2103,7 +2103,7 @@ cmp.setup {
 
 ## Customize `blink` ui for source icon and kind icon
 
-You can configure the icons of completion items returned by `minuet` by the following snippet:
+You can configure the icons of completion items returned by `bilayer` by the following snippet:
 
 <details>
 
@@ -2137,7 +2137,7 @@ To customize the source icons:
 
 ```lua
 local source_icons = {
-    minuet = '󱗻',
+    bilayer = '󱗻',
     orgmode = '',
     otter = '󰼁',
     nvim_lsp = '',
@@ -2190,10 +2190,10 @@ require('blink-cmp').setup {
 
 ## Significant Input Delay When Moving to a New Line with `nvim-cmp`
 
-When using Minuet with auto-complete enabled, you may occasionally experience a
+When using Bilayer with auto-complete enabled, you may occasionally experience a
 noticeable delay when pressing `<CR>` to move to the next line. This occurs
-because Minuet triggers autocompletion at the start of a new line, while cmp
-blocks the `<CR>` key, awaiting Minuet's response.
+because Bilayer triggers autocompletion at the start of a new line, while cmp
+blocks the `<CR>` key, awaiting Bilayer's response.
 
 To address this issue, consider the following solutions:
 
@@ -2227,7 +2227,7 @@ opts.mapping = {
 {
     'milanglacier/minuet-ai.nvim',
     config = function()
-        require('minuet').setup {
+        require('bilayer').setup {
             -- Your configuration options here
         }
     end
@@ -2238,7 +2238,7 @@ opts.mapping = {
     opts = function(_, opts)
         -- if you wish to use autocomplete
         table.insert(opts.sources, 1, {
-            name = 'minuet',
+            name = 'bilayer',
             group_index = 1,
             priority = 100,
         })
@@ -2253,7 +2253,7 @@ opts.mapping = {
 
         opts.mapping = vim.tbl_deep_extend('force', opts.mapping or {}, {
             -- if you wish to use manual complete
-            ['<A-y>'] = require('minuet').make_cmp_map(),
+            ['<A-y>'] = require('bilayer').make_cmp_map(),
         })
     end,
 }
@@ -2268,7 +2268,7 @@ vim.g.lazyvim_blink_main = true
 {
     'milanglacier/minuet-ai.nvim',
     config = function()
-        require('minuet').setup {
+        require('bilayer').setup {
             -- Your configuration options here
         }
     end,
@@ -2280,17 +2280,17 @@ vim.g.lazyvim_blink_main = true
         keymap = {
             ['<A-y>'] = {
                 function(cmp)
-                    cmp.show { providers = { 'minuet' } }
+                    cmp.show { providers = { 'bilayer' } }
                 end,
             },
         },
         sources = {
             -- if you want to use auto-complete
-            default =  { 'minuet' },
+            default =  { 'bilayer' },
             providers = {
-                minuet = {
-                    name = 'minuet',
-                    module = 'minuet.blink',
+                bilayer = {
+                    name = 'bilayer',
+                    module = 'bilayer.blink',
                     score_offset = 100,
                 },
             },

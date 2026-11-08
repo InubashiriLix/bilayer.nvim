@@ -138,16 +138,16 @@ vim.opt.swapfile = false
 vim.cmd 'filetype plugin indent on'
 log('runtime path set, loading the plugin')
 
-local minuet = require 'minuet'
-local config = require 'minuet.config'
+local bilayer = require 'bilayer'
+local config = require 'bilayer.config'
 config.context_providers.lsp.enable = context_on
 config.after_cursor_filter_length = after_filter
 -- The bench asks for and scores one completion per case.
 config.n_completions = 1
-minuet.config = config
+bilayer.config = config
 
-local utils = require 'minuet.utils'
-local common = require 'minuet.backends.common'
+local utils = require 'bilayer.utils'
+local common = require 'bilayer.backends.common'
 local cases_mod = require 'cases'
 local provider = require 'provider'
 local report = require 'report'

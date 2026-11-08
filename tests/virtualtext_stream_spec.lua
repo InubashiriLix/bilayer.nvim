@@ -15,7 +15,7 @@ local helpers = require 'tests.helpers'
 local function install_fake_backend()
     local backend = { callback = nil, requests = 0 }
 
-    package.loaded['minuet.backends.fake'] = {
+    package.loaded['bilayer.backends.fake'] = {
         complete = function(_, callback)
             backend.requests = backend.requests + 1
             backend.callback = callback
@@ -92,7 +92,7 @@ local function setup_stream(overrides)
     }, overrides or {}))
 
     local backend = install_fake_backend()
-    local module = helpers.reload 'minuet.virtualtext'
+    local module = helpers.reload 'bilayer.virtualtext'
 
     -- A headless editor never takes insert input, so it is told that it is
     -- looking at one. Everything else runs the way it does in a session.
@@ -124,7 +124,7 @@ return {
         run = function()
             local module, backend = setup_stream()
             local bufnr = helpers.create_buffer({ 'def test_foo(self):', '    ' }, { 2, 4 })
-            vim.b.minuet_virtual_text_auto_trigger = true
+            vim.b.bilayer_virtual_text_auto_trigger = true
 
             module.autocmd.on_insert_enter()
             wait_for_request(backend)
@@ -164,7 +164,7 @@ return {
         run = function()
             local module, backend = setup_stream()
             local bufnr = helpers.create_buffer({ 'def test_foo(self):', '    ' }, { 2, 4 })
-            vim.b.minuet_virtual_text_auto_trigger = true
+            vim.b.bilayer_virtual_text_auto_trigger = true
 
             module.autocmd.on_insert_enter()
             local first_answer = wait_for_request(backend)
@@ -173,7 +173,7 @@ return {
             helpers.expect_equal(preview_text(module, bufnr), 'self.run')
 
             -- The user starts typing the same thing the model proposed.
-            vim.b.minuet_virtual_text_auto_trigger = false
+            vim.b.bilayer_virtual_text_auto_trigger = false
             vim.api.nvim_buf_set_text(0, 1, 4, 1, 4, { 's' })
             vim.api.nvim_win_set_cursor(0, { 2, 5 })
             module.autocmd.on_cursor_moved_i()
@@ -188,7 +188,7 @@ return {
 
             -- A request made after typing is answered as usual.
             local asked = backend.requests
-            vim.b.minuet_virtual_text_auto_trigger = true
+            vim.b.bilayer_virtual_text_auto_trigger = true
             module.autocmd.on_insert_enter()
             wait_for_request(backend, asked)
 
@@ -203,7 +203,7 @@ return {
         run = function()
             local module, backend = setup_stream()
             local bufnr = helpers.create_buffer({ 'def test_foo(self):', '    ' }, { 2, 4 })
-            vim.b.minuet_virtual_text_auto_trigger = true
+            vim.b.bilayer_virtual_text_auto_trigger = true
 
             module.autocmd.on_insert_enter()
             local first_answer = wait_for_request(backend)
@@ -242,7 +242,7 @@ return {
             -- The closing bracket is in the buffer, so a finished answer loses
             -- its own closing bracket.
             local bufnr = helpers.create_buffer({ 'call()' }, { 1, 5 })
-            vim.b.minuet_virtual_text_auto_trigger = true
+            vim.b.bilayer_virtual_text_auto_trigger = true
 
             local filtered = {}
             local filter_at_cursor = module.filter_at_cursor
@@ -282,7 +282,7 @@ return {
         run = function()
             local module, backend = setup_stream()
             local bufnr = helpers.create_buffer({ '' }, { 1, 0 })
-            vim.b.minuet_virtual_text_auto_trigger = true
+            vim.b.bilayer_virtual_text_auto_trigger = true
 
             module.autocmd.on_insert_enter()
             wait_for_request(backend)

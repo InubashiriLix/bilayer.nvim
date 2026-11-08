@@ -2,7 +2,7 @@
   - [**For Systems with More Than 16GB VRAM**](#for-systems-with-more-than-16gb-vram)
     - [**For Systems with Less Than 16GB VRAM**](#for-systems-with-less-than-16gb-vram)
   - [**For Systems with Less Than 8GB VRAM**](#for-systems-with-less-than-8gb-vram)
-  - [Example minuet config](#example-minuet-config)
+  - [Example bilayer config](#example-bilayer-config)
   - [**Acknowledgment**](#acknowledgment)
 - [Integration with VectorCode](#integration-with-vectorcode)
   - [Chat LLMs](#chat-llms)
@@ -41,10 +41,10 @@ llama-server \
     --ctx-size 0 --cache-reuse 256
 ```
 
-## Example minuet config
+## Example bilayer config
 
 ```lua
-require('minuet').setup {
+require('bilayer').setup {
     provider = 'openai_fim_compatible',
     n_completions = 1, -- recommend for local model for resource saving
     -- I recommend beginning with a small context window size and incrementally
@@ -105,9 +105,9 @@ the prompt, enhancing completion results. This retrieval process occurs locally
 on your machine, though you may opt to utilize a hosted embedding model or
 database provider if desired.
 
-Note that `minuet.config.context_window` controls only the context window
+Note that `bilayer.config.context_window` controls only the context window
 before and after the cursor; it does not affect the data returned by
-VectorCode, as that information is external and not managed by Minuet. If
+VectorCode, as that information is external and not managed by Bilayer. If
 needed, consider limiting the context size on your side.
 
 This recipe demonstrates a basic setup of `VectorCode`. For comprehensive
@@ -164,7 +164,7 @@ local gemini = {
     },
 }
 
-require('minuet').setup {
+require('bilayer').setup {
     provider = 'gemini',
     provider_options = {
         gemini = gemini,

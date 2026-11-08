@@ -2,7 +2,7 @@ local helpers = require 'tests.helpers'
 
 local function virtualtext()
     helpers.ensure_runtime()
-    return require 'minuet.virtualtext'
+    return require 'bilayer.virtualtext'
 end
 
 return {
@@ -81,7 +81,7 @@ return {
         name = 'a completion is trimmed against the buffer as it is when it is shown',
         run = function()
             helpers.setup_root_config { after_cursor_filter_length = 1 }
-            local module = helpers.reload 'minuet.virtualtext'
+            local module = helpers.reload 'bilayer.virtualtext'
 
             -- The closing quote is in the buffer now, even though it may not
             -- have been there when the request was sent.
@@ -102,7 +102,7 @@ return {
         name = 'a completion that the buffer already holds entirely is dropped',
         run = function()
             helpers.setup_root_config { after_cursor_filter_length = 1 }
-            local module = helpers.reload 'minuet.virtualtext'
+            local module = helpers.reload 'bilayer.virtualtext'
 
             local bufnr = helpers.create_buffer({ 'celsius = ""' }, { 1, 11 })
             helpers.expect_falsy(module.filter_at_cursor '"')
@@ -116,7 +116,7 @@ return {
         name = 'nothing is trimmed when the filter is switched off',
         run = function()
             helpers.setup_root_config { before_cursor_filter_length = 0, after_cursor_filter_length = 0 }
-            local module = helpers.reload 'minuet.virtualtext'
+            local module = helpers.reload 'bilayer.virtualtext'
 
             local bufnr = helpers.create_buffer({ 'celsius = ""' }, { 1, 11 })
             helpers.expect_equal(module.filter_at_cursor '0"', '0"')
@@ -129,7 +129,7 @@ return {
         name = 'a completion is trimmed against the lines below the cursor too',
         run = function()
             helpers.setup_root_config { after_cursor_filter_length = 1 }
-            local module = helpers.reload 'minuet.virtualtext'
+            local module = helpers.reload 'bilayer.virtualtext'
 
             local bufnr = helpers.create_buffer({ 'foo', 'bar' }, { 1, 2 })
             helpers.expect_equal(module.filter_at_cursor 'xo\nbar', 'x')
@@ -142,7 +142,7 @@ return {
         name = 'a completion keeps the indentation it starts with when the line is empty',
         run = function()
             helpers.setup_root_config { after_cursor_filter_length = 1 }
-            local module = helpers.reload 'minuet.virtualtext'
+            local module = helpers.reload 'bilayer.virtualtext'
 
             -- The cursor sits at the start of a line that is still empty, so
             -- the indentation the model wrote is the only indentation there is.
@@ -157,7 +157,7 @@ return {
         name = 'a completion drops the indentation the line already has',
         run = function()
             helpers.setup_root_config { after_cursor_filter_length = 1 }
-            local module = helpers.reload 'minuet.virtualtext'
+            local module = helpers.reload 'bilayer.virtualtext'
 
             -- The cursor is past the indentation, so a completion repeating it
             -- would indent the line twice. It rests past the end of the line,

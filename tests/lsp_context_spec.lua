@@ -15,12 +15,12 @@ return {
         run = function()
             helpers.setup_root_config()
 
-            local utils = helpers.reload 'minuet.utils'
+            local utils = helpers.reload 'bilayer.utils'
             local bufnr = helpers.create_buffer({ 'local x = fake_symbol()' }, { 1, 0 })
             local context = utils.get_context(make_cmp_context())
 
             helpers.expect_falsy(context.opts.lsp_context)
-            helpers.expect_falsy(package.loaded['minuet.context.lsp'])
+            helpers.expect_falsy(package.loaded['bilayer.context.lsp'])
 
             helpers.delete_buffer(bufnr)
         end,
@@ -38,7 +38,7 @@ return {
             }
 
             local bufnr = helpers.create_buffer({ 'local x = fake_symbol()' }, { 1, 0 })
-            local utils = helpers.reload 'minuet.utils'
+            local utils = helpers.reload 'bilayer.utils'
 
             local original_parser = vim.treesitter.get_parser
             local original_request = vim.lsp.buf_request_sync
@@ -83,7 +83,7 @@ return {
         end,
     },
     {
-        name = 'minuet.context.lsp.collect reuses the cache for the same changedtick',
+        name = 'bilayer.context.lsp.collect reuses the cache for the same changedtick',
         run = function()
             helpers.setup_root_config {
                 context_providers = {
@@ -96,7 +96,7 @@ return {
             }
 
             local bufnr = helpers.create_buffer({ 'local x = fake_symbol()' }, { 1, 0 })
-            local lsp = helpers.reload 'minuet.context.lsp'
+            local lsp = helpers.reload 'bilayer.context.lsp'
 
             local original_parser = vim.treesitter.get_parser
             local original_request = vim.lsp.buf_request_sync
@@ -141,7 +141,7 @@ return {
         end,
     },
     {
-        name = 'minuet.context.lsp.collect keeps a separate cache entry for each cursor position',
+        name = 'bilayer.context.lsp.collect keeps a separate cache entry for each cursor position',
         run = function()
             helpers.setup_root_config {
                 context_providers = {
@@ -154,7 +154,7 @@ return {
             }
 
             local bufnr = helpers.create_buffer({ 'local one = 1', 'local two = 2' }, { 1, 0 })
-            local lsp = helpers.reload 'minuet.context.lsp'
+            local lsp = helpers.reload 'bilayer.context.lsp'
 
             local original_parser = vim.treesitter.get_parser
             local original_request = vim.lsp.buf_request_sync
@@ -204,7 +204,7 @@ return {
         end,
     },
     {
-        name = 'minuet.context.lsp.collect keeps the closing tag when the text is truncated',
+        name = 'bilayer.context.lsp.collect keeps the closing tag when the text is truncated',
         run = function()
             helpers.setup_root_config {
                 context_providers = {
@@ -218,7 +218,7 @@ return {
             }
 
             local bufnr = helpers.create_buffer({ 'local x = fake_symbol()' }, { 1, 0 })
-            local lsp = helpers.reload 'minuet.context.lsp'
+            local lsp = helpers.reload 'bilayer.context.lsp'
 
             local original_request = vim.lsp.buf_request_sync
             local original_diagnostic = vim.diagnostic.get
@@ -254,7 +254,7 @@ return {
         end,
     },
     {
-        name = 'minuet.context.lsp.collect omits file symbols by default and reads the called signature',
+        name = 'bilayer.context.lsp.collect omits file symbols by default and reads the called signature',
         run = function()
             helpers.setup_root_config {
                 context_providers = {
@@ -265,7 +265,7 @@ return {
             }
 
             local bufnr = helpers.create_buffer({ 'local x = fake_symbol(1)' }, { 1, 0 })
-            local lsp = helpers.reload 'minuet.context.lsp'
+            local lsp = helpers.reload 'bilayer.context.lsp'
 
             local original_parser = vim.treesitter.get_parser
             local original_request = vim.lsp.buf_request_sync
@@ -322,7 +322,7 @@ return {
         end,
     },
     {
-        name = 'minuet.context.lsp.collect quotes the definition site of the called function',
+        name = 'bilayer.context.lsp.collect quotes the definition site of the called function',
         run = function()
             helpers.setup_root_config {
                 context_providers = {
@@ -334,7 +334,7 @@ return {
             }
 
             local bufnr = helpers.create_buffer({ 'local x = fake_symbol(1)' }, { 1, 0 })
-            local lsp = helpers.reload 'minuet.context.lsp'
+            local lsp = helpers.reload 'bilayer.context.lsp'
 
             local target_bufnr = vim.api.nvim_create_buf(true, true)
             vim.api.nvim_buf_set_name(target_bufnr, vim.fn.tempname())

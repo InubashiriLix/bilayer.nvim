@@ -16,7 +16,7 @@ return {
                 },
             }
 
-            local preview = helpers.reload 'minuet.duet.preview'
+            local preview = helpers.reload 'bilayer.duet.preview'
             local bufnr = helpers.create_buffer({ 'alpha', 'beta' }, { 1, 0 })
             local state = {
                 range = {
@@ -36,9 +36,9 @@ return {
             local extmarks = get_extmarks(bufnr, preview.ns_id)
             helpers.expect_equal(#extmarks, 1)
             helpers.expect_equal(extmarks[1][4].virt_text, {
-                { 'be', 'MinuetDuetComment' },
-                { '|', 'MinuetDuetCursor' },
-                { 'ta', 'MinuetDuetComment' },
+                { 'be', 'BilayerDuetComment' },
+                { '|', 'BilayerDuetCursor' },
+                { 'ta', 'BilayerDuetComment' },
             })
             helpers.expect_truthy(preview.is_visible(bufnr, state))
 
@@ -61,7 +61,7 @@ return {
                 },
             }
 
-            local preview = helpers.reload 'minuet.duet.preview'
+            local preview = helpers.reload 'bilayer.duet.preview'
             local bufnr = helpers.create_buffer({ 'alpha' }, { 1, 0 })
             local state = {
                 range = {
@@ -82,9 +82,9 @@ return {
             helpers.expect_equal(#extmarks, 1)
             helpers.expect_equal(extmarks[1][4].virt_lines, {
                 {
-                    { 'bra', 'MinuetDuetAdd' },
-                    { '|', 'MinuetDuetCursor' },
-                    { 'vo', 'MinuetDuetAdd' },
+                    { 'bra', 'BilayerDuetAdd' },
+                    { '|', 'BilayerDuetCursor' },
+                    { 'vo', 'BilayerDuetAdd' },
                 },
             })
             helpers.expect_truthy(preview.is_visible(bufnr, state))

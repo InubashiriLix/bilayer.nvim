@@ -33,7 +33,7 @@ return 42<cursor_position/>
                     },
                 }
 
-                local duet = helpers.reload 'minuet.duet'
+                local duet = helpers.reload 'bilayer.duet'
                 duet.setup()
 
                 bufnr = helpers.create_buffer({ 'return 1' }, { 1, 8 })

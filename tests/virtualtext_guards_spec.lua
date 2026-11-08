@@ -13,7 +13,7 @@ local helpers = require 'tests.helpers'
 local function install_fake_backend()
     local backend = { requests = 0, callbacks = {} }
 
-    package.loaded['minuet.backends.fake'] = {
+    package.loaded['bilayer.backends.fake'] = {
         complete = function(_, callback)
             backend.requests = backend.requests + 1
             table.insert(backend.callbacks, callback)
@@ -68,7 +68,7 @@ local function setup(overrides)
     }, overrides or {}))
 
     local backend = install_fake_backend()
-    local module = helpers.reload 'minuet.virtualtext'
+    local module = helpers.reload 'bilayer.virtualtext'
 
     -- A headless editor never takes insert input, so it is told that it is
     -- looking at one.
@@ -89,7 +89,7 @@ end
 ---@param backend GuardsBackend
 ---@param asked integer The request count expected once this request is made.
 local function request_suggestion(module, backend, asked)
-    vim.b.minuet_virtual_text_auto_trigger = true
+    vim.b.bilayer_virtual_text_auto_trigger = true
     module.autocmd.on_insert_enter()
 
     helpers.wait_until(function()
@@ -184,7 +184,7 @@ return {
             -- but no auto trigger is turned on for it.
             local nofile_bufnr = open_buffer('nofile', 'python', { 'value = 1' })
             helpers.expect_falsy(
-                vim.b[nofile_bufnr].minuet_virtual_text_auto_trigger,
+                vim.b[nofile_bufnr].bilayer_virtual_text_auto_trigger,
                 'a buffer with no file should not auto trigger'
             )
 
@@ -195,7 +195,7 @@ return {
             -- should go on.
             local commit_bufnr = open_buffer('', 'gitcommit', { 'Add tests' })
             helpers.expect_falsy(
-                vim.b[commit_bufnr].minuet_virtual_text_auto_trigger,
+                vim.b[commit_bufnr].bilayer_virtual_text_auto_trigger,
                 'a commit buffer should not auto trigger'
             )
 
@@ -205,7 +205,7 @@ return {
             -- An ordinary buffer of a file type that is watched does.
             local python_bufnr = open_buffer('', 'python', { 'value = 1' })
             helpers.expect_truthy(
-                vim.b[python_bufnr].minuet_virtual_text_auto_trigger,
+                vim.b[python_bufnr].bilayer_virtual_text_auto_trigger,
                 'an ordinary watched buffer should auto trigger'
             )
 

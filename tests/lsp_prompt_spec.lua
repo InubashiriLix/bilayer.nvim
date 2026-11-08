@@ -27,7 +27,7 @@ end
 ---@param context table
 ---@return string
 local function render_shot(template, context)
-    local utils = require 'minuet.utils'
+    local utils = require 'bilayer.utils'
     return utils.make_chat_llm_shot(context, template)[1]
 end
 
@@ -47,7 +47,7 @@ return {
         name = 'chat input leaves the prompt unchanged when no editor context is collected',
         run = function()
             helpers.setup_root_config()
-            local config = require('minuet').config
+            local config = require('bilayer').config
 
             local bufnr = helpers.create_buffer({ 'local x = 1' }, { 1, 0 })
             vim.bo[bufnr].filetype = 'lua'
@@ -68,7 +68,7 @@ return {
         name = 'chat input puts the collected editor context before the user code',
         run = function()
             helpers.setup_root_config()
-            local config = require('minuet').config
+            local config = require('bilayer').config
 
             local bufnr = helpers.create_buffer({ 'local x = 1' }, { 1, 0 })
             vim.bo[bufnr].filetype = 'lua'
@@ -93,7 +93,7 @@ return {
         name = 'prefix-first chat input leaves the prompt unchanged when no editor context is collected',
         run = function()
             helpers.setup_root_config()
-            local config = require('minuet').config
+            local config = require('bilayer').config
 
             local bufnr = helpers.create_buffer({ 'local x = 1' }, { 1, 0 })
             vim.bo[bufnr].filetype = 'lua'
@@ -118,7 +118,7 @@ return {
         name = 'prefix-first chat input puts the collected editor context before the user code',
         run = function()
             helpers.setup_root_config()
-            local config = require('minuet').config
+            local config = require('bilayer').config
 
             local bufnr = helpers.create_buffer({ 'local x = 1' }, { 1, 0 })
             vim.bo[bufnr].filetype = 'lua'

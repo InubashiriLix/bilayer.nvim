@@ -15,7 +15,7 @@ local helpers = require 'tests.helpers'
 local function install_fake_backend()
     local backend = { requests = 0, contexts = {}, callbacks = {} }
 
-    package.loaded['minuet.backends.fake'] = {
+    package.loaded['bilayer.backends.fake'] = {
         complete = function(context, callback)
             backend.requests = backend.requests + 1
             table.insert(backend.contexts, context)
@@ -53,11 +53,11 @@ end
 ---@param candidates table
 ---@return integer?
 local function selected_row(candidates)
-    local namespace = vim.api.nvim_get_namespaces()['minuet.candidates']
+    local namespace = vim.api.nvim_get_namespaces()['bilayer.candidates']
     local marks = vim.api.nvim_buf_get_extmarks(candidates.bufnr(), namespace, 0, -1, { details = true })
 
     for _, mark in ipairs(marks) do
-        if mark[4].hl_group == 'MinuetCandidatesSelected' then
+        if mark[4].hl_group == 'BilayerCandidatesSelected' then
             return mark[2]
         end
     end
@@ -109,8 +109,8 @@ local function setup(overrides)
     }, overrides or {}))
 
     local backend = install_fake_backend()
-    local candidates = helpers.reload 'minuet.candidates'
-    local module = helpers.reload 'minuet.virtualtext'
+    local candidates = helpers.reload 'bilayer.candidates'
+    local module = helpers.reload 'bilayer.virtualtext'
 
     -- A headless editor never takes insert input, so it is told that it is
     -- looking at one.
@@ -140,7 +140,7 @@ end
 ---@param backend CandidatesBackend
 ---@param text string
 local function first_suggestion(module, backend, text)
-    vim.b.minuet_virtual_text_auto_trigger = true
+    vim.b.bilayer_virtual_text_auto_trigger = true
     module.autocmd.on_insert_enter()
 
     helpers.wait_until(function()
@@ -377,7 +377,7 @@ return {
             module.action.next()
 
             -- The user moves the cursor before the answers arrive.
-            vim.b.minuet_virtual_text_auto_trigger = false
+            vim.b.bilayer_virtual_text_auto_trigger = false
             vim.api.nvim_win_set_cursor(0, { 1, 3 })
             module.autocmd.on_cursor_moved_i()
 

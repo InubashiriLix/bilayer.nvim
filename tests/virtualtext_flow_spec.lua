@@ -1,12 +1,12 @@
 local helpers = require 'tests.helpers'
 
 local function common()
-    return require 'minuet.backends.common'
+    return require 'bilayer.backends.common'
 end
 
 local function virtualtext()
     helpers.ensure_runtime()
-    return require 'minuet.virtualtext'
+    return require 'bilayer.virtualtext'
 end
 
 return {
@@ -15,7 +15,7 @@ return {
         run = function()
             helpers.setup_root_config { after_cursor_filter_length = 1 }
             local module = virtualtext()
-            local utils = require 'minuet.utils'
+            local utils = require 'bilayer.utils'
 
             -- The cursor sits on the last character, so nothing follows it but
             -- that character.

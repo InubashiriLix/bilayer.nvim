@@ -5,7 +5,7 @@
 -- repeat is refused and said so.
 local helpers = require 'tests.helpers'
 
-local diagnostic_namespace = vim.api.nvim_create_namespace 'minuet_duet_repair_guard_spec'
+local diagnostic_namespace = vim.api.nvim_create_namespace 'bilayer_duet_repair_guard_spec'
 
 ---@class RepairGuardBackend
 ---@field requests integer
@@ -17,7 +17,7 @@ local diagnostic_namespace = vim.api.nvim_create_namespace 'minuet_duet_repair_g
 local function install_fake_backend()
     local backend = { requests = 0, contexts = {} }
 
-    package.loaded['minuet.duet.backends.test'] = {
+    package.loaded['bilayer.duet.backends.test'] = {
         complete = function(context)
             backend.requests = backend.requests + 1
             table.insert(backend.contexts, context)
@@ -39,7 +39,7 @@ local function setup(overrides)
     }, overrides or {}))
 
     local backend = install_fake_backend()
-    local duet = helpers.reload 'minuet.duet'
+    local duet = helpers.reload 'bilayer.duet'
     duet.setup()
 
     return duet, backend

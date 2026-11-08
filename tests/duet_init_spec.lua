@@ -21,13 +21,13 @@ return {
 
             local pending_callback
 
-            package.loaded['minuet.duet.backends.test'] = {
+            package.loaded['bilayer.duet.backends.test'] = {
                 complete = function(_, callback)
                     pending_callback = callback
                 end,
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             local bufnr = helpers.create_buffer({ 'before', 'return 1', 'after' }, { 2, 8 })
@@ -72,14 +72,14 @@ after
             local pending_callback
             local seen_context
 
-            package.loaded['minuet.duet.backends.test'] = {
+            package.loaded['bilayer.duet.backends.test'] = {
                 complete = function(context, callback)
                     seen_context = context
                     pending_callback = callback
                 end,
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             local bufnr = helpers.create_buffer({ 'return 1' }, { 1, 8 })
@@ -121,13 +121,13 @@ return 42<cursor_position/>
 
             local pending_callback
 
-            package.loaded['minuet.duet.backends.test'] = {
+            package.loaded['bilayer.duet.backends.test'] = {
                 complete = function(_, callback)
                     pending_callback = callback
                 end,
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             local bufnr = helpers.create_buffer({ 'return 1' }, { 1, 8 })
@@ -165,13 +165,13 @@ return 42<cursor_position/>
 
             local pending_callback
 
-            package.loaded['minuet.duet.backends.test'] = {
+            package.loaded['bilayer.duet.backends.test'] = {
                 complete = function(_, callback)
                     pending_callback = callback
                 end,
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             local bufnr = helpers.create_buffer({ 'return 1' }, { 1, 8 })
@@ -214,13 +214,13 @@ return 42<cursor_position/>
 
             local pending_callback
 
-            package.loaded['minuet.duet.backends.test'] = {
+            package.loaded['bilayer.duet.backends.test'] = {
                 complete = function(_, callback)
                     pending_callback = callback
                 end,
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             local bufnr = helpers.create_buffer({ 'return 1' }, { 1, 8 })

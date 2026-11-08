@@ -8,7 +8,7 @@
 --
 -- Environment variables:
 --   BENCH_PROJECT          path of the Rust project            (required)
---   BENCH_SCRATCH          scratch directory outside the repo  (default /tmp/minuet-repair-bench)
+--   BENCH_SCRATCH          scratch directory outside the repo  (default /tmp/bilayer-repair-bench)
 --   BENCH_CASES            number of cases                    (default 24)
 --   BENCH_MODEL            model name                         (default Qwen/Qwen3-Coder-30B-A3B-Instruct)
 --   BENCH_MAX_TOKENS       completion budget                  (default 4096)
@@ -80,7 +80,7 @@ if vim.fn.isdirectory(project) == 0 then
 end
 project = vim.fn.fnamemodify(project, ':p'):gsub('/$', '')
 
-local scratch = vim.fn.fnamemodify(vim.env.BENCH_SCRATCH or '/tmp/minuet-repair-bench', ':p'):gsub('/$', '')
+local scratch = vim.fn.fnamemodify(vim.env.BENCH_SCRATCH or '/tmp/bilayer-repair-bench', ':p'):gsub('/$', '')
 local scratch_project = scratch .. '/project'
 local target_dir = scratch .. '/target'
 if
@@ -115,7 +115,7 @@ end
 vim.opt.runtimepath:append(repo_dir)
 package.path = repo_dir .. '/lua/?.lua;' .. repo_dir .. '/lua/?/init.lua;' .. package.path
 
-local config = vim.deepcopy(require 'minuet.config')
+local config = vim.deepcopy(require 'bilayer.config')
 config.notify = false
 config.curl_cmd = 'curl'
 config.duet.provider = 'openai_compatible'
@@ -123,10 +123,10 @@ config.duet.request_timeout = REQUEST_TIMEOUT_S
 config.duet.recent_edits.enabled = false
 config.duet.provider_options.openai_compatible.model = MODEL
 config.duet.provider_options.openai_compatible.end_point = END_POINT
-package.loaded['minuet'] = { config = config }
+package.loaded['bilayer'] = { config = config }
 
-local duet_context = require 'minuet.duet.context'
-local duet_utils = require 'minuet.duet.utils'
+local duet_context = require 'bilayer.duet.context'
+local duet_utils = require 'bilayer.duet.utils'
 local budget = require 'budget'
 local repair_cases = require 'repair_cases'
 local chat_options = config.duet.provider_options.openai_compatible
@@ -430,8 +430,8 @@ end
 
 --------------------------------------------------------------------- prompts
 
----@param context minuet.DuetContext
----@return { system: string, repair: string, control: string, control_context: minuet.DuetContext }
+---@param context bilayer.DuetContext
+---@return { system: string, repair: string, control: string, control_context: bilayer.DuetContext }
 local function make_prompts(context)
     local system = duet_utils.make_system_prompt(chat_options.system)
     local control_context = vim.deepcopy(context)
@@ -463,7 +463,7 @@ end
 --------------------------------------------------------------------- cases
 
 vim.opt.swapfile = false
-local diag_ns = vim.api.nvim_create_namespace 'minuet_repair_bench'
+local diag_ns = vim.api.nvim_create_namespace 'bilayer_repair_bench'
 local candidates = repair_cases.candidates(scratch_project)
 log('built %d break candidates', #candidates)
 local file_lines = {}

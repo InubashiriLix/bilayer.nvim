@@ -22,26 +22,26 @@
 
 ### 1. 采集编辑器的 LSP 上下文
 
-新增 `/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim/lua/minuet/context/lsp.lua`，
+新增 `/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim/lua/bilayer/context/lsp.lua`，
 在请求前收集当前文件周围的信息：光标所在函数、被调用函数的签名（先问
 `textDocument/definition`，取不到再退回 hover）、`///` 文档注释、诊断信息、
 可选的工作区符号。缓存按光标位置区分，异步部分有超时兜底。
 
 ### 2. 配置项
 
-`/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim/lua/minuet/config.lua` 里新增
+`/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim/lua/bilayer/config.lua` 里新增
 `context_providers.lsp`，默认 `enable = false`。默认关闭是有意的：实测没有收益，
 不应该替用户改变行为。
 
 ### 3. 把上下文注入两种请求
 
 补全的 FIM 请求和 chat 请求的模板里都加了 `{{{lsp_context}}}` 占位符，
-注入代码在 `/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim/lua/minuet/backends/openai_base.lua`
+注入代码在 `/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim/lua/bilayer/backends/openai_base.lua`
 （FIM 分支把上下文放在 prompt 前面）。
 
 ### 4. 诊断感知的修复模式
 
-`lua/minuet/duet/` 下新增 `{{{diagnostics}}}` 占位符和 `:Minuet duet repair` 命令：
+`lua/bilayer/duet/` 下新增 `{{{diagnostics}}}` 占位符和 `:Bilayer duet repair` 命令：
 光标处有编译错误时，把错误和附近代码一起发给模型，让它直接改文件。
 状态栏有提示，配置在 `duet.repair`。
 
@@ -280,7 +280,7 @@ prompt 868 字符、suffix 15450 字符，估算 4687 token 里有约 4400 是 s
 | 5 | 修复诊断时有进度提示，重复触发被忽略 | ✅ 已完成 |
 | 6 | 标识符中间不触发、单飞请求、切换 buffer 取消在途、特殊 buffer 跳过 | ✅ 已完成 |
 
-第 1 步新增了三个判断，都在 `lua/minuet/virtualtext.lua` 的 `should_display` 里：
+第 1 步新增了三个判断，都在 `lua/bilayer/virtualtext.lua` 的 `should_display` 里：
 
 - 空白建议不显示。
 - 建议和光标后已有的文本逐行一致（忽略行尾空白）时不显示，这样「在两个双引号中间补全」不会再看到多出来的引号。
@@ -302,8 +302,8 @@ prompt 868 字符、suffix 15450 字符，估算 4687 token 里有约 4400 是 s
 
 - **按 Esc 之后原位不再弹出**：记住被拒绝的那条建议和当时的 `(buffer, 光标, changedtick)`，只要这三样没变，同一句话不会再冒出来。
 - **按词接受**（`action.accept_word`，默认不绑键）：插到第一个词的词尾；前导空白和标点跟着词一起走，所以 `"hello world"` 按一次拿走 `"hello`，按第二次拿走 ` world`。
-- **首次提示**：整个会话第一次出现建议时，在后面用极淡的颜色（`MinuetVirtualTextHint`）附上接受键，之后不再出现。
-- **修复诊断有反馈**：按 `<leader>ar` 立刻在命令行显示「Minuet: repairing diagnostics…」，结束时清掉；修错/超时由原有路径报错；修复在途时再按一次会被忽略并提示。
+- **首次提示**：整个会话第一次出现建议时，在后面用极淡的颜色（`BilayerVirtualTextHint`）附上接受键，之后不再出现。
+- **修复诊断有反馈**：按 `<leader>ar` 立刻在命令行显示「Bilayer: repairing diagnostics…」，结束时清掉；修错/超时由原有路径报错；修复在途时再按一次会被忽略并提示。
 - **光标在单词中间不发请求**：`trigger.skip_in_identifier`（默认开）。词尾（右边不是单词字符）照常触发。
 - **没有任何文件的 buffer 不自动补全**：`buftype` 非空（help、quickfix、terminal、nofile）、以及 `gitcommit`、`gitrebase` 不再注册自动触发。只管自动；手动按键仍然可用。
 
@@ -317,7 +317,7 @@ prompt 868 字符、suffix 15450 字符，估算 4687 token 里有约 4400 是 s
 - 第一次按「换答案」时才多用**一次**非流式请求，把 `n = 3` 一起要回来；不是发三次请求。这条实测过：SiliconFlow 的 `/v1/completions` 对 `n: 3` 会返回三条真不一样的补全。
 - 之后换答案就是本地切换，不再发请求。最多留 `virtualtext.candidates.max = 4` 条。
 - 在最后一条上再按「换答案」不是绕回第一条，而是**再要一批**：见过的答案都记着，新一批里重复的会被丢掉，列表换成新的一批；一批里没有新的就保持原样，不报错。
-- 面板在 `lua/minuet/candidates.lua`：无边框、`winblend = 20` 让底下的代码透出来、最宽 `candidates.max_width = 80` 格，并且跟着窗口宽度收（上限是列数减 4）。最后一行是「第几条/共几条」加按键提示。
+- 面板在 `lua/bilayer/candidates.lua`：无边框、`winblend = 20` 让底下的代码透出来、最宽 `candidates.max_width = 80` 格，并且跟着窗口宽度收（上限是列数减 4）。最后一行是「第几条/共几条」加按键提示。
 - 面板开着时额外挂 `<C-n>` / `<C-p>`。这两个是**缓冲区局部映射**，列表一关就删掉，blink 的全局 `<C-n>` / `<C-p>` 原样还在，所以不抢键。
 - 接受一个答案后，剩下的候选留在列表里，可以接着换。
 
@@ -335,7 +335,7 @@ prompt 868 字符、suffix 15450 字符，估算 4687 token 里有约 4400 是 s
 
 这个数字决定「补全尾巴和光标后已有文本重复多少字符才裁掉」。我按 `args` 50 例扫了 `0 / 1 / 3 / 15` 四档，结论是**这个基准量不出它**，原因有两层：
 
-- **评测台原先根本没走过滤器。** 它自己 POST curl、直接拿原始响应打分，`utils.filter_text` 只在 `lua/minuet/backends/` 里被调用。所以四档从一开始就必然一样。现在评测台在打分前会套用插件自己的 `common.filter_context_sequences_in_items`，`BENCH_AFTER_FILTER` 默认 `0`（不过滤），这样历史结果仍可比。
+- **评测台原先根本没走过滤器。** 它自己 POST curl、直接拿原始响应打分，`utils.filter_text` 只在 `lua/bilayer/backends/` 里被调用。所以四档从一开始就必然一样。现在评测台在打分前会套用插件自己的 `common.filter_context_sequences_in_items`，`BENCH_AFTER_FILTER` 默认 `0`（不过滤），这样历史结果仍可比。
 - **就算过滤了，`args` 的打分也看不见。** `score()` 取 `argument_text(output)`，遇到第一个不配对的 `)` 就停；被裁掉的尾巴本来就在打分范围之外。所以 9–11 例的输出确实变了、共裁掉 267–282 字符，但**没有一例翻转判定**，四档全是 24/50。
 
 四档（50 例，ctx-off，Qwen3-Coder-30B，带 suffix）：
@@ -349,7 +349,7 @@ prompt 868 字符、suffix 15450 字符，估算 4687 token 里有约 4400 是 s
 
 延迟这几列**不可比**：0 那一档没撞限流，1/3/15 分别撞了 21/26/25 次 `http 429 TPM limit` 重试（每次等 15 秒）。过滤器本身是拿到响应之后在本地跑的，跟延迟无关。
 
-**最后按机制定成 1，不按准确率定。** 理由很直接：这个数字是「最少重复多少字符才裁」，而用户报的 bug 是**一个右引号**——1 个字符。取 3 或 15 都够不着这种短重复，等于没修。1 是能覆盖单字符重复的最小值。另外 `lua/minuet/config.lua` 里 codestral / openai_fim_compatible 的内建默认是 `0/0`（完全不过滤），用户配置里显式设成 1 是有意为止。
+**最后按机制定成 1，不按准确率定。** 理由很直接：这个数字是「最少重复多少字符才裁」，而用户报的 bug 是**一个右引号**——1 个字符。取 3 或 15 都够不着这种短重复，等于没修。1 是能覆盖单字符重复的最小值。另外 `lua/bilayer/config.lua` 里 codestral / openai_fim_compatible 的内建默认是 `0/0`（完全不过滤），用户配置里显式设成 1 是有意为止。
 
 ## 引号被顶走的真正修法：在显示和插入时再过滤一次
 
@@ -391,11 +391,11 @@ Supermaven 的接受不是插入，是**范围替换**：`supermaven-nvim` 的 `
 
 | 文件 | 作用 |
 | --- | --- |
-| `lua/minuet/context/lsp.lua` | 采集编辑器上下文 |
-| `lua/minuet/config.lua` | `context_providers.lsp` 和 `duet.repair` 的默认值 |
-| `lua/minuet/backends/openai_base.lua` | 把上下文注入 FIM 请求 |
-| `lua/minuet/candidates.lua` | 光标处的候选面板 |
-| `lua/minuet/duet/` | 修复模式的模板、配置和入口 |
+| `lua/bilayer/context/lsp.lua` | 采集编辑器上下文 |
+| `lua/bilayer/config.lua` | `context_providers.lsp` 和 `duet.repair` 的默认值 |
+| `lua/bilayer/backends/openai_base.lua` | 把上下文注入 FIM 请求 |
+| `lua/bilayer/candidates.lua` | 光标处的候选面板 |
+| `lua/bilayer/duet/` | 修复模式的模板、配置和入口 |
 | `bench/run.lua` | 补全评测 |
 | `bench/repair.lua` | 修复评测 |
 | `bench/README.md` | 评测台英文说明和全部结果表 |

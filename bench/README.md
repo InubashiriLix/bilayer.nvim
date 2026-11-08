@@ -1,6 +1,6 @@
 # Editor-context benchmark
 
-Measures whether the editor context collected by `lua/minuet/context/lsp.lua`
+Measures whether the editor context collected by `lua/bilayer/context/lsp.lua`
 makes completions better. Each experiment runs twice, once with
 `context_providers.lsp.enable = true` and once with `false`; the difference
 between the two exact-match rates is the result.
@@ -161,7 +161,7 @@ per-case expected and generated text.
 `bench/repair.lua` measures whether the diagnostics block in the duet repair
 prompt helps a model fix broken Rust code. Every case runs twice:
 
-- `repair` sends the prompt `:Minuet duet repair` builds, which starts with the
+- `repair` sends the prompt `:Bilayer duet repair` builds, which starts with the
   diagnostics block.
 - `control` sends the same messages with the diagnostics block removed.
 
@@ -216,7 +216,7 @@ nvim --headless --clean -u NONE -c "luafile bench/repair.lua" -c "qa!"
 | variable | default | meaning |
 | --- | --- | --- |
 | `BENCH_PROJECT` | required | project root with `Cargo.toml` |
-| `BENCH_SCRATCH` | `/tmp/minuet-repair-bench` | scratch root, outside the project |
+| `BENCH_SCRATCH` | `/tmp/bilayer-repair-bench` | scratch root, outside the project |
 | `BENCH_CASES` | 24 | number of cases |
 | `BENCH_MODEL` | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | model name |
 | `BENCH_MAX_TOKENS` | 4096 | completion budget |

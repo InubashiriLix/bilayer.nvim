@@ -6,7 +6,7 @@ return {
         run = function()
             helpers.setup_root_config()
 
-            local utils = helpers.reload 'minuet.duet.utils'
+            local utils = helpers.reload 'bilayer.duet.utils'
 
             local system_prompt = utils.make_system_prompt {
                 template = 'before {{{alpha}}} {{{beta}}} {{{missing}}}',
@@ -37,7 +37,7 @@ return {
         run = function()
             helpers.setup_root_config()
 
-            local utils = helpers.reload 'minuet.duet.utils'
+            local utils = helpers.reload 'bilayer.duet.utils'
             local parsed, err = utils.parse_duet_response [[<editable_region>
 foo
 ba<cursor_position/>r
@@ -58,7 +58,7 @@ ba<cursor_position/>r
         run = function()
             helpers.setup_root_config()
 
-            local utils = helpers.reload 'minuet.duet.utils'
+            local utils = helpers.reload 'bilayer.duet.utils'
             local parsed, err = utils.parse_duet_response [[<editable_region>
 
 foo
@@ -87,7 +87,7 @@ ba<cursor_position/>r
                 },
             }
 
-            local utils = helpers.reload 'minuet.duet.utils'
+            local utils = helpers.reload 'bilayer.duet.utils'
             local parsed, err = utils.parse_duet_response(
                 [[<editable_region>
 prefix line
@@ -123,7 +123,7 @@ suffix line
                 },
             }
 
-            local utils = helpers.reload 'minuet.duet.utils'
+            local utils = helpers.reload 'bilayer.duet.utils'
             local parsed, err = utils.parse_duet_response(
                 [[<editable_region>
 prefix line
@@ -159,7 +159,7 @@ suffix<cursor_position/> line
                 },
             }
 
-            local utils = helpers.reload 'minuet.duet.utils'
+            local utils = helpers.reload 'bilayer.duet.utils'
             local parsed, err = utils.parse_duet_response(
                 [[<editable_region>
 prefix line
@@ -189,7 +189,7 @@ bar<cursor_position/>
                 notify = 'verbose',
             }
 
-            local utils = helpers.reload 'minuet.duet.utils'
+            local utils = helpers.reload 'bilayer.duet.utils'
             local notifications, restore_notifications = helpers.capture_notifications()
             local parsed, err = utils.parse_duet_response [[<editable_region>
 foo
@@ -213,7 +213,7 @@ foo
         run = function()
             helpers.setup_root_config()
 
-            local utils = helpers.reload 'minuet.duet.utils'
+            local utils = helpers.reload 'bilayer.duet.utils'
             local parsed, err = utils.parse_duet_response [[<editable_region>
 f<cursor_position/>o<cursor_position/>o
 </editable_region>]]

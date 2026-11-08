@@ -22,7 +22,7 @@ local function request_body(text)
         },
     }
 
-    local utils = helpers.reload 'minuet.utils'
+    local utils = helpers.reload 'bilayer.utils'
     local make_tmp_file = utils.make_tmp_file
     local captured
     utils.make_tmp_file = function(content)
@@ -30,8 +30,8 @@ local function request_body(text)
         return make_tmp_file(content)
     end
 
-    local base = helpers.reload 'minuet.backends.openai_base'
-    local config = require('minuet').config
+    local base = helpers.reload 'bilayer.backends.openai_base'
+    local config = require('bilayer').config
     local options = vim.deepcopy(config.provider_options.openai_fim_compatible)
     local context = {
         lines_before = prefix,

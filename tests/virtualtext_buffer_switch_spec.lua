@@ -14,7 +14,7 @@ local helpers = require 'tests.helpers'
 local function install_fake_backend()
     local backend = { requests = 0, callbacks = {} }
 
-    package.loaded['minuet.backends.fake'] = {
+    package.loaded['bilayer.backends.fake'] = {
         complete = function(_, callback)
             backend.requests = backend.requests + 1
             table.insert(backend.callbacks, callback)
@@ -43,7 +43,7 @@ local function setup(overrides)
     }, overrides or {}))
 
     local backend = install_fake_backend()
-    local module = helpers.reload 'minuet.virtualtext'
+    local module = helpers.reload 'bilayer.virtualtext'
 
     -- A headless editor never takes insert input, so it is told that it is
     -- looking at one.
@@ -85,7 +85,7 @@ return {
             local module, backend = setup()
 
             local buffer_a = helpers.create_buffer({ 'def add(a, b):', '    ' }, { 2, 4 })
-            vim.b.minuet_virtual_text_auto_trigger = true
+            vim.b.bilayer_virtual_text_auto_trigger = true
             module.autocmd.on_insert_enter()
 
             helpers.wait_until(function()

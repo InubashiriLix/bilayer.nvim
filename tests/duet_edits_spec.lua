@@ -13,10 +13,10 @@ end
 -- keeps flush-behavior tests synchronous-looking by waiting generously for
 -- the in-flight diff to settle.
 local function flush_sync(bufnr)
-    local config = require('minuet').config.duet.recent_edits
+    local config = require('bilayer').config.duet.recent_edits
     local saved = config.flush_timeout
     config.flush_timeout = 5000
-    require('minuet.duet.edits').flush(bufnr, { wait = true })
+    require('bilayer.duet.edits').flush(bufnr, { wait = true })
     config.flush_timeout = saved
 end
 
@@ -28,10 +28,10 @@ local function has_fixture_support()
     return vim.fn.executable 'sh' == 1 and vim.fn.executable 'diff' == 1
 end
 
--- The recorder owns the MinuetDuetEdits augroup exclusively; the autocmd
+-- The recorder owns the BilayerDuetEdits augroup exclusively; the autocmd
 -- count tells whether (and how many times) it registered its autocmds.
 local function count_recorder_autocmds()
-    return #vim.api.nvim_get_autocmds { group = 'MinuetDuetEdits' }
+    return #vim.api.nvim_get_autocmds { group = 'BilayerDuetEdits' }
 end
 
 return {
@@ -39,7 +39,7 @@ return {
         name = 'duet.edits.flush records a tracked edit burst as a unified diff event',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -63,7 +63,7 @@ return {
         name = 'duet.edits strips the diff file headers so temp paths never reach the prompt',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -87,7 +87,7 @@ return {
         name = 'duet.edits.flush on an untracked buffer establishes the baseline without an event',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
 
@@ -118,9 +118,9 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -154,9 +154,9 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -195,15 +195,15 @@ return {
             }
 
             local seen_context
-            package.loaded['minuet.duet.backends.test'] = {
+            package.loaded['bilayer.duet.backends.test'] = {
                 complete = function(context, _)
                     seen_context = context
                 end,
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr_a = create_normal_buffer { 'local a = 1' }
             edits.track(bufnr_a)
@@ -245,9 +245,9 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -287,9 +287,9 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -331,9 +331,9 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local path = vim.fn.tempname() .. '.lua'
             vim.fn.writefile({ 'return 1' }, path)
@@ -371,7 +371,7 @@ return {
         name = 'duet.edits skips empty diffs but still resets the baseline',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -396,7 +396,7 @@ return {
         name = 'duet.edits keeps a chronological cross-buffer history with home-relative filenames',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr_a = create_normal_buffer { 'local a = 1' }
             edits.track(bufnr_a)
@@ -435,7 +435,7 @@ return {
         name = 'duet.edits names events home-relative, independent of the cwd',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local root_a = vim.fn.tempname()
             local root_b = vim.fn.tempname()
@@ -491,7 +491,7 @@ return {
                     },
                 },
             }
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -519,7 +519,7 @@ return {
                     },
                 },
             }
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -548,7 +548,7 @@ return {
                     },
                 },
             }
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local lines = {}
             for i = 1, 20 do
@@ -582,7 +582,7 @@ return {
                     },
                 },
             }
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -603,7 +603,7 @@ return {
         name = 'duet.edits.render returns an empty string while disabled at runtime',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -611,10 +611,10 @@ return {
             flush_sync(bufnr)
             helpers.expect_match(edits.render(), '%+return 2')
 
-            require('minuet').config.duet.recent_edits.enabled = false
+            require('bilayer').config.duet.recent_edits.enabled = false
             helpers.expect_equal(edits.render(), '', 'disabling must hide recorded history from prompts')
 
-            require('minuet').config.duet.recent_edits.enabled = true
+            require('bilayer').config.duet.recent_edits.enabled = true
             helpers.expect_match(edits.render(), '%+return 2', 're-enabling should restore the recorded history')
 
             helpers.delete_buffer(bufnr)
@@ -630,7 +630,7 @@ return {
                     },
                 },
             }
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local lines = {}
             for i = 1, 20 do
@@ -665,7 +665,7 @@ return {
                     },
                 },
             }
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'this line alone is well beyond sixteen bytes' }
             edits.track(bufnr)
@@ -690,9 +690,9 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -729,9 +729,9 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local tempdir = vim.fn.fnamemodify(vim.fn.tempname(), ':h')
             local files_before = #vim.fn.readdir(tempdir)
@@ -770,9 +770,9 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             -- Set, not count: reset also unlinks snapshots of other tracked
             -- buffers (e.g. the one setup tracked), so the total may shrink.
@@ -824,9 +824,9 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
             local bufnr_a = create_normal_buffer { 'local a = 1' }
             edits.track(bufnr_a)
             vim.api.nvim_buf_set_lines(bufnr_a, 0, -1, false, { 'local a = 2' })
@@ -848,7 +848,7 @@ return {
         name = 'duet.edits never tracks non-file buffers',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = helpers.create_buffer { 'return 1' }
             edits.track(bufnr)
@@ -865,7 +865,7 @@ return {
         name = 'duet.edits default predicates never track dotenv buffers',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             for _, name in ipairs { '.env', '.env.local' } do
                 local bufnr = create_normal_buffer { 'SECRET=1' }
@@ -911,7 +911,7 @@ return {
                     },
                 },
             }
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             -- The custom predicate permits a dotenv buffer, proving that it
             -- replaces rather than supplements the default dotenv guard.
@@ -947,9 +947,9 @@ return {
             -- duet.setup clears the duet augroup; without it, stale autocmds
             -- from earlier tests would track this test's buffer through an
             -- old recorder instance and skew the temp-file counting below.
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local tempdir = vim.fn.fnamemodify(vim.fn.tempname(), ':h')
             local files_before = #vim.fn.readdir(tempdir)
@@ -991,7 +991,7 @@ return {
         name = 'duet.edits round-trips non-ASCII buffer content through the snapshot files',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'héllo', '世界' }
             edits.track(bufnr)
@@ -1016,15 +1016,15 @@ return {
                 duet = {
                     recent_edits = {
                         enabled = true,
-                        diff_program = 'minuet-no-such-diff-program',
+                        diff_program = 'bilayer-no-such-diff-program',
                     },
                 },
             }
 
             local notifications, restore_notifications = helpers.capture_notifications()
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -1055,7 +1055,7 @@ return {
                     },
                 },
             }
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -1082,15 +1082,15 @@ return {
                 duet = {
                     recent_edits = {
                         enabled = true,
-                        diff_program = { 'minuet-no-such-diff-program', 'diff', '--no-index' },
+                        diff_program = { 'bilayer-no-such-diff-program', 'diff', '--no-index' },
                     },
                 },
             }
 
             local notifications, restore_notifications = helpers.capture_notifications()
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -1104,7 +1104,7 @@ return {
             helpers.expect_equal(#notifications, 1, 'a missing diff program must notify only during setup')
             helpers.expect_match(
                 notifications[1].msg,
-                'minuet%-no%-such%-diff%-program diff %-%-no%-index',
+                'bilayer%-no%-such%-diff%-program diff %-%-no%-index',
                 'the setup warning must show the full command'
             )
 
@@ -1122,16 +1122,16 @@ return {
                 duet = {
                     recent_edits = {
                         enabled = true,
-                        diff_program = 'minuet-no-such-diff-program',
+                        diff_program = 'bilayer-no-such-diff-program',
                     },
                 },
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
-            require('minuet').config.duet.recent_edits.diff_program = 'diff'
+            require('bilayer').config.duet.recent_edits.diff_program = 'diff'
             duet.setup()
 
             local bufnr = create_normal_buffer { 'return 1' }
@@ -1161,9 +1161,9 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local tempdir = vim.fn.fnamemodify(vim.fn.tempname(), ':h')
             local files_before = {}
@@ -1184,7 +1184,7 @@ return {
             end
             helpers.expect_equal(#snapshot_files, 2, 'a tracked, flushed buffer must own two snapshot files')
 
-            require('minuet').config.duet.recent_edits.diff_program = 'minuet-no-such-diff-program'
+            require('bilayer').config.duet.recent_edits.diff_program = 'bilayer-no-such-diff-program'
             duet.setup()
 
             local leaked_files = {}
@@ -1220,7 +1220,7 @@ return {
                     },
                 },
             }
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -1231,7 +1231,7 @@ return {
 
             -- The failed run did not rotate the snapshot, so the same burst
             -- is retried once the program works again.
-            require('minuet').config.duet.recent_edits.diff_program = 'diff'
+            require('bilayer').config.duet.recent_edits.diff_program = 'diff'
             flush_sync(bufnr)
 
             local events = edits.get_events()
@@ -1257,7 +1257,7 @@ return {
                     },
                 },
             }
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -1292,7 +1292,7 @@ return {
                     },
                 },
             }
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -1334,15 +1334,15 @@ return {
 
             local seen_context
 
-            package.loaded['minuet.duet.backends.test'] = {
+            package.loaded['bilayer.duet.backends.test'] = {
                 complete = function(context, _)
                     seen_context = context
                 end,
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer({ 'return 1' }, { 1, 8 })
             edits.track(bufnr)
@@ -1363,9 +1363,9 @@ return {
         run = function()
             helpers.setup_root_config {}
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             helpers.expect_equal(count_recorder_autocmds(), 0, 'the lazy default must not register autocmds at setup')
 
@@ -1382,9 +1382,9 @@ return {
         run = function()
             helpers.setup_root_config {}
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            local edits = require 'minuet.duet.edits'
+            local edits = require 'bilayer.duet.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.ensure_setup()
@@ -1423,7 +1423,7 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             helpers.expect_truthy(count_recorder_autocmds() > 0, 'enabled = true must register the autocmds at setup')
@@ -1440,9 +1440,9 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
-            require('minuet.duet.edits').ensure_setup()
+            require('bilayer.duet.edits').ensure_setup()
 
             helpers.expect_equal(count_recorder_autocmds(), 0, 'enabled = false must never register the autocmds')
         end,
@@ -1456,11 +1456,11 @@ return {
                 },
             }
 
-            package.loaded['minuet.duet.backends.test'] = {
+            package.loaded['bilayer.duet.backends.test'] = {
                 complete = function() end,
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             helpers.expect_equal(count_recorder_autocmds(), 0, 'the recorder must not run before the first prediction')
@@ -1477,8 +1477,8 @@ return {
         name = 'duet chat input template renders recent edits before the context',
         run = function()
             helpers.setup_root_config {}
-            local utils = helpers.reload 'minuet.duet.utils'
-            local chat_input = require('minuet').config.duet.provider_options.openai.chat_input
+            local utils = helpers.reload 'bilayer.duet.utils'
+            local chat_input = require('bilayer').config.duet.provider_options.openai.chat_input
 
             local context = {
                 non_editable_region_before = 'before',

@@ -2,7 +2,7 @@ local helpers = require 'tests.helpers'
 
 local function new_reader()
     helpers.ensure_runtime()
-    local utils = require 'minuet.utils'
+    local utils = require 'bilayer.utils'
 
     -- The same accessor the FIM backend reads a streaming chunk with.
     return utils.new_sse_reader(function(json)

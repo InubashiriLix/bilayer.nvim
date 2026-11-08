@@ -38,7 +38,7 @@ local function benchmark_flush_patterns(line_count)
             },
         },
     }
-    local edits = require 'minuet.duet.edits'
+    local edits = require 'bilayer.duet.edits'
 
     local bufnr = api.nvim_create_buf(true, false)
     local original = make_source_lines(line_count)
@@ -112,7 +112,7 @@ local function benchmark_change_callback()
         },
     }
 
-    local edits = require 'minuet.duet.edits'
+    local edits = require 'bilayer.duet.edits'
     edits.setup()
 
     local timer = assert(vim.uv.new_timer())
@@ -155,7 +155,7 @@ local function benchmark_change_callback()
     )
 
     edits.reset()
-    api.nvim_del_augroup_by_name 'MinuetDuetEdits'
+    api.nvim_del_augroup_by_name 'BilayerDuetEdits'
 end
 
 local function benchmark_tracking_memory()
@@ -168,7 +168,7 @@ local function benchmark_tracking_memory()
         },
     }
 
-    local edits = require 'minuet.duet.edits'
+    local edits = require 'bilayer.duet.edits'
     local buffers = {}
     local repeated_text = string.rep('x', 890)
 

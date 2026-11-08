@@ -4,7 +4,7 @@ local helpers = require 'tests.helpers'
 -- existed, pinned byte for byte.
 local normal_prediction_prompt = 'zero\n<editable_region>\none\ntw<cursor_position/>o\nthree\n</editable_region>\n'
 
-local diagnostic_namespace = vim.api.nvim_create_namespace 'minuet_duet_repair_spec'
+local diagnostic_namespace = vim.api.nvim_create_namespace 'bilayer_duet_repair_spec'
 
 ---@param lnum integer zero-based line of the diagnostic
 ---@param message string
@@ -44,13 +44,13 @@ return {
                 },
             }
 
-            local context = helpers.reload 'minuet.duet.context'
+            local context = helpers.reload 'bilayer.duet.context'
             local bufnr = helpers.create_buffer({ 'zero', 'one', 'two', 'three' }, { 3, 2 })
 
             local built = context.build(bufnr)
-            local prompt = require('minuet.duet.utils').make_duet_llm_shot(
+            local prompt = require('bilayer.duet.utils').make_duet_llm_shot(
                 built,
-                require('minuet').config.duet.provider_options.gemini.chat_input
+                require('bilayer').config.duet.provider_options.gemini.chat_input
             )
 
             helpers.delete_buffer(bufnr)
@@ -71,7 +71,7 @@ return {
                 },
             }
 
-            local context = helpers.reload 'minuet.duet.context'
+            local context = helpers.reload 'bilayer.duet.context'
             local bufnr = helpers.create_buffer(make_lines(10), { 1, 0 })
 
             local built = context.build(bufnr, {
@@ -110,7 +110,7 @@ return {
                 },
             }
 
-            local context = helpers.reload 'minuet.duet.context'
+            local context = helpers.reload 'bilayer.duet.context'
             local bufnr = helpers.create_buffer(make_lines(20), { 1, 0 })
 
             vim.diagnostic.set(diagnostic_namespace, bufnr, {
@@ -158,7 +158,7 @@ return {
                 },
             }
 
-            local context = helpers.reload 'minuet.duet.context'
+            local context = helpers.reload 'bilayer.duet.context'
             local bufnr = helpers.create_buffer(make_lines(10), { 1, 0 })
 
             vim.diagnostic.set(diagnostic_namespace, bufnr, {
@@ -192,13 +192,13 @@ return {
             }
 
             local backend_calls = 0
-            package.loaded['minuet.duet.backends.test'] = {
+            package.loaded['bilayer.duet.backends.test'] = {
                 complete = function()
                     backend_calls = backend_calls + 1
                 end,
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             local bufnr = helpers.create_buffer({ 'return 1' }, { 1, 0 })
@@ -234,13 +234,13 @@ return {
             }
 
             local seen_context
-            package.loaded['minuet.duet.backends.test'] = {
+            package.loaded['bilayer.duet.backends.test'] = {
                 complete = function(context)
                     seen_context = context
                 end,
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             local bufnr = helpers.create_buffer(make_lines(12), { 4, 0 })
@@ -279,13 +279,13 @@ return {
             }
 
             local seen_context
-            package.loaded['minuet.duet.backends.test'] = {
+            package.loaded['bilayer.duet.backends.test'] = {
                 complete = function(context)
                     seen_context = context
                 end,
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             local bufnr = helpers.create_buffer(make_lines(12), { 6, 0 })
@@ -309,7 +309,7 @@ return {
         run = function()
             helpers.setup_root_config {}
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             local bufnr = helpers.create_buffer({ 'a', 'b', 'c' }, { 1, 0 })
@@ -322,7 +322,7 @@ return {
             })
             helpers.expect_equal(duet.hint(), '2 errors')
 
-            package.loaded['minuet'].config.duet.repair.hint = false
+            package.loaded['bilayer'].config.duet.repair.hint = false
             helpers.expect_equal(duet.hint(), '')
 
             helpers.delete_buffer(bufnr)

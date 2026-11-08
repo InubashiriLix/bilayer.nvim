@@ -13,7 +13,7 @@ return {
                 },
             }
 
-            local context = helpers.reload 'minuet.duet.context'
+            local context = helpers.reload 'bilayer.duet.context'
             local bufnr = helpers.create_buffer({ 'zero', 'one', 'two', 'three' }, { 3, 2 })
 
             local built = context.build(bufnr)
@@ -43,7 +43,7 @@ return {
                 },
             }
 
-            local context = helpers.reload 'minuet.duet.context'
+            local context = helpers.reload 'bilayer.duet.context'
             local bufnr = helpers.create_buffer({ '' }, { 1, 0 })
             vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {})
 
@@ -78,7 +78,7 @@ return {
                 },
             }
 
-            local context = helpers.reload 'minuet.duet.context'
+            local context = helpers.reload 'bilayer.duet.context'
             local bufnr = helpers.create_buffer({ 'alpha', 'edit', 'omega' }, { 2, 2 })
 
             local built = context.build(bufnr)
@@ -108,7 +108,7 @@ return {
                 },
             }
 
-            local context = helpers.reload 'minuet.duet.context'
+            local context = helpers.reload 'bilayer.duet.context'
             local bufnr = helpers.create_buffer({ 'before-one', 'before-two', 'before-three', 'edit', 'x' }, { 4, 2 })
 
             local built = context.build(bufnr)
@@ -138,7 +138,7 @@ return {
                 },
             }
 
-            local context = helpers.reload 'minuet.duet.context'
+            local context = helpers.reload 'bilayer.duet.context'
             local bufnr = helpers.create_buffer({ 'b', 'edit', 'after-one', 'after-two', 'after-three' }, { 2, 2 })
 
             local built = context.build(bufnr)
@@ -168,7 +168,7 @@ return {
                 },
             }
 
-            local context = helpers.reload 'minuet.duet.context'
+            local context = helpers.reload 'bilayer.duet.context'
             local bufnr = helpers.create_buffer({
                 'before-one',
                 'before-two',

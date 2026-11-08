@@ -22,8 +22,8 @@ return {
                 },
             }
 
-            -- This is the call minuet.setup() makes.
-            local duet = helpers.reload 'minuet.duet'
+            -- This is the call bilayer.setup() makes.
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             local normal = vim.fn.maparg(key, 'n')
@@ -47,7 +47,7 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             local normal = vim.fn.maparg(key, 'n')

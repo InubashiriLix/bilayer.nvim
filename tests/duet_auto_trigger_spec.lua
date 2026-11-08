@@ -27,13 +27,13 @@ return {
 
             local complete_count = 0
 
-            package.loaded['minuet.duet.backends.test'] = {
+            package.loaded['bilayer.duet.backends.test'] = {
                 complete = function()
                     complete_count = complete_count + 1
                 end,
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             local bufnr = create_normal_buffer({ 'return 1' }, { 1, 8 })
@@ -73,13 +73,13 @@ return {
 
             local complete_count = 0
 
-            package.loaded['minuet.duet.backends.test'] = {
+            package.loaded['bilayer.duet.backends.test'] = {
                 complete = function()
                     complete_count = complete_count + 1
                 end,
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             local bufnr = create_normal_buffer({ 'return 1' }, { 1, 8 })
@@ -93,7 +93,7 @@ return {
 
             -- With the buffer enabled but a failing duet predicate, it must
             -- stay quiet as well.
-            require('minuet').config.duet.auto_trigger.enable_predicates = {
+            require('bilayer').config.duet.auto_trigger.enable_predicates = {
                 function()
                     return false
                 end,
@@ -124,7 +124,7 @@ return {
             -- The global predicate list gates inline completion only; duet
             -- has its own list, so a failing global predicate must not stop
             -- an automatic prediction.
-            require('minuet').config.enable_predicates = {
+            require('bilayer').config.enable_predicates = {
                 function()
                     return false
                 end,
@@ -132,13 +132,13 @@ return {
 
             local complete_count = 0
 
-            package.loaded['minuet.duet.backends.test'] = {
+            package.loaded['bilayer.duet.backends.test'] = {
                 complete = function()
                     complete_count = complete_count + 1
                 end,
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             local bufnr = create_normal_buffer({ 'return 1' }, { 1, 8 })
@@ -168,10 +168,10 @@ return {
 
             local captured_flush_opts
 
-            -- Stub the edits module before minuet.duet is (re)loaded: it is
+            -- Stub the edits module before bilayer.duet is (re)loaded: it is
             -- required at module top level, and context.build calls
             -- edits.render() while building the prompt.
-            package.loaded['minuet.duet.edits'] = {
+            package.loaded['bilayer.duet.edits'] = {
                 setup = function() end,
                 ensure_setup = function() end,
                 render = function()
@@ -182,11 +182,11 @@ return {
                 end,
             }
 
-            package.loaded['minuet.duet.backends.test'] = {
+            package.loaded['bilayer.duet.backends.test'] = {
                 complete = function() end,
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             local bufnr = create_normal_buffer({ 'return 1' }, { 1, 8 })
@@ -223,20 +223,20 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'minuet.duet'
+            local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             local lua_bufnr = create_normal_buffer { 'return 1' }
             vim.bo[lua_bufnr].filetype = 'lua'
             helpers.expect_truthy(
-                vim.b[lua_bufnr].minuet_duet_auto_trigger,
+                vim.b[lua_bufnr].bilayer_duet_auto_trigger,
                 'lua buffer should have auto trigger enabled'
             )
 
             local text_bufnr = create_normal_buffer { 'hello' }
             vim.bo[text_bufnr].filetype = 'text'
             helpers.expect_falsy(
-                vim.b[text_bufnr].minuet_duet_auto_trigger,
+                vim.b[text_bufnr].bilayer_duet_auto_trigger,
                 'text buffer should not have auto trigger enabled'
             )
 
@@ -252,20 +252,20 @@ return {
                 },
             }
 
-            duet = helpers.reload 'minuet.duet'
+            duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
             local ignored_bufnr = create_normal_buffer { 'hello' }
             vim.bo[ignored_bufnr].filetype = 'text'
             helpers.expect_falsy(
-                vim.b[ignored_bufnr].minuet_duet_auto_trigger,
+                vim.b[ignored_bufnr].bilayer_duet_auto_trigger,
                 'ignored filetype should not have auto trigger enabled'
             )
 
             local enabled_bufnr = create_normal_buffer { 'return 1' }
             vim.bo[enabled_bufnr].filetype = 'lua'
             helpers.expect_truthy(
-                vim.b[enabled_bufnr].minuet_duet_auto_trigger,
+                vim.b[enabled_bufnr].bilayer_duet_auto_trigger,
                 'wildcard filetype should enable auto trigger'
             )
 
