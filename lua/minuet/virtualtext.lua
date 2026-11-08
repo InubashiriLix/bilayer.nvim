@@ -1,6 +1,7 @@
 -- referenced from copilot.lua https://github.com/zbirenbaum/copilot.lua
 local M = {}
 local utils = require 'minuet.utils'
+local candidates = require 'minuet.candidates'
 local api = vim.api
 local uv = vim.uv or vim.loop
 
@@ -26,9 +27,11 @@ local internal = {
     current_completion_timestamp = 0,
     last_request_key = nil,
     hold_until_key = nil,
+    retry_count = 0,
     accepted_at = nil,
     hint_shown = false,
     streaming = false,
+    candidates_pending = false,
 }
 
 -- Whether the editor is taking insert input right now, which is the only time
@@ -191,6 +194,8 @@ end
 ---@field shown_choices? table<string, true>
 ---@field last_pos integer[]
 ---@field dismissed? { text: string, key: string }
+---@field panel_open? boolean
+---@field want_next? boolean
 
 ---@param ctx minuet.VirtualtextSuggestionContext
 local function reset_ctx(ctx)
@@ -198,6 +203,8 @@ local function reset_ctx(ctx)
     ctx.choice = nil
     ctx.shown_choices = nil
     ctx.last_pos = nil
+    ctx.panel_open = nil
+    ctx.want_next = nil
 end
 
 local function stop_timer()
@@ -210,6 +217,7 @@ end
 
 local function clear_preview()
     api.nvim_buf_del_extmark(0, internal.ns_id, internal.extmark_id)
+    candidates.hide()
 end
 
 -- Stop reading an answer that is still arriving. Whatever comes next was
@@ -274,11 +282,12 @@ local function update_preview(ctx)
         table.remove(display_lines)
     end
 
-    clear_preview()
+    api.nvim_buf_del_extmark(0, internal.ns_id, internal.extmark_id)
 
     local show_on_completion_menu = require('minuet').config.virtualtext.show_on_completion_menu
 
     if not suggestion or #display_lines == 0 or (not show_on_completion_menu and utils.completion_menu_visible()) then
+        candidates.hide()
         return
     end
 
@@ -286,18 +295,22 @@ local function update_preview(ctx)
     local typed_text = typed and table.concat(typed, '\n') or ''
 
     if not M.should_display(suggestion, get_text_after_cursor(#display_lines), typed_text) then
+        candidates.hide()
         return
     end
 
     -- This exact suggestion was dismissed here, and nothing has changed since.
     local dismissed = ctx.dismissed
     if dismissed and dismissed.text == suggestion and dismissed.key == position_key(api.nvim_get_current_buf()) then
+        candidates.hide()
         return
     end
 
+    local shown = candidates.is_open()
+
     local annot = ''
 
-    if ctx.suggestions and #ctx.suggestions > 1 then
+    if ctx.suggestions and #ctx.suggestions > 1 and not shown then
         annot = '(' .. ctx.choice .. '/' .. #ctx.suggestions .. ')'
     end
 
@@ -344,6 +357,8 @@ local function update_preview(ctx)
     end
 
     ctx.last_pos = api.nvim_win_get_cursor(0)
+
+    M.update_candidates(ctx, #display_lines)
 end
 
 ---@param ctx? minuet.VirtualtextSuggestionContext
@@ -352,6 +367,114 @@ local function cleanup(ctx)
     stop_timer()
     reset_ctx(ctx)
     clear_preview()
+end
+
+---Draw the list of the other answers at the cursor.
+---
+---One answer on its own is not a choice, so the list is only drawn once there
+---is more than one, or once the keys that switch answers were used.
+---@param ctx minuet.VirtualtextSuggestionContext
+---@param lines integer How many screen lines the suggestion takes.
+function M.update_candidates(ctx, lines)
+    local config = require('minuet').config
+    local options = config.virtualtext.candidates
+
+    if not options or not options.enable or not ctx.suggestions then
+        candidates.hide()
+        return
+    end
+
+    if #ctx.suggestions <= 1 and not ctx.panel_open then
+        candidates.hide()
+        return
+    end
+
+    candidates.show {
+        items = ctx.suggestions,
+        selected = ctx.choice or 1,
+        more = internal.candidates_pending and 1 or 0,
+        below = lines,
+        max_width = options.max_width,
+        keys = options.keys and config.virtualtext.keymap or nil,
+    }
+end
+
+local advance
+
+---Ask the model for the other answers it can give at the cursor.
+local function request_candidates()
+    local config = require('minuet').config
+    local options = config.virtualtext.candidates
+
+    if not options or not options.enable then
+        return
+    end
+
+    local ctx = get_ctx()
+
+    -- Starting a request stops the one before it, and what is being read now is
+    -- the answer the list is growing from.
+    if internal.streaming or internal.candidates_pending then
+        return
+    end
+
+    if not M.is_active() or not ctx.suggestions or #ctx.suggestions >= options.max then
+        return
+    end
+
+    local bufnr = api.nvim_get_current_buf()
+    local row, col = unpack(api.nvim_win_get_cursor(0))
+
+    local context = utils.get_context(utils.make_cmp_context())
+    context.request = {
+        stream = false,
+        all_candidates = true,
+        body = { n = math.min(options.count, options.max - #ctx.suggestions + 1) },
+    }
+
+    internal.candidates_pending = true
+    update_preview(ctx)
+
+    local provider = require('minuet.backends.' .. config.provider)
+
+    provider.complete(context, function(data)
+        internal.candidates_pending = false
+
+        local cursor = api.nvim_win_get_cursor(0)
+
+        -- The answers were written for the cursor position the request started
+        -- from; anywhere else they would be about different code.
+        if api.nvim_get_current_buf() ~= bufnr or not M.is_active() or cursor[1] ~= row or cursor[2] ~= col then
+            update_preview(get_ctx())
+            return
+        end
+
+        local now = get_ctx()
+        local seen, merged = {}, {}
+
+        for _, text in ipairs(now.suggestions or {}) do
+            if not seen[text] then
+                seen[text] = true
+                table.insert(merged, text)
+            end
+        end
+
+        for _, text in ipairs(data or {}) do
+            if not seen[text] and #merged < options.max then
+                seen[text] = true
+                table.insert(merged, text)
+            end
+        end
+
+        now.suggestions = merged
+
+        if now.want_next then
+            now.want_next = nil
+            advance(1, now)
+        else
+            update_preview(now)
+        end
+    end)
 end
 
 ---@param ctx minuet.VirtualtextSuggestionContext
@@ -472,7 +595,7 @@ local function trigger(bufnr)
     end)
 end
 
-local function advance(count, ctx)
+advance = function(count, ctx)
     if ctx ~= get_ctx() then
         return
     end
@@ -485,11 +608,85 @@ local function advance(count, ctx)
     update_preview(ctx)
 end
 
+---Whether a suggestion is worth asking for at the cursor as it is now.
+---@return boolean
+local function request_allowed()
+    local config = require('minuet').config
+
+    if not config.virtualtext.show_on_completion_menu and utils.completion_menu_visible() then
+        return false
+    end
+
+    if not utils.run_hooks_until_failure(config.enable_predicates) then
+        return false
+    end
+
+    -- Inside a word the next characters are the rest of that word, which the
+    -- model can only guess.
+    if config.virtualtext.trigger.skip_in_identifier then
+        local col = api.nvim_win_get_cursor(0)[2]
+        local line = api.nvim_get_current_line()
+        if line:sub(col, col):match '[%w_]' and line:sub(col + 1, col + 1):match '[%w_]' then
+            return false
+        end
+    end
+
+    return true
+end
+
+local attempt
+
+---Look again after the retry delay while the buffer stays untouched, so that a
+---cursor resting in a place a suggestion is unwanted for now is asked about
+---again without needing another keystroke.
+local function retry_later()
+    local config = require('minuet').config
+    internal.retry_count = internal.retry_count + 1
+    if internal.retry_count > config.virtualtext.trigger.retry_max then
+        return
+    end
+    internal.timer = vim.defer_fn(attempt, config.virtualtext.trigger.retry_ms)
+end
+
+function attempt()
+    local config = require('minuet').config
+    local bufnr = api.nvim_get_current_buf()
+
+    if not M.is_active() then
+        return
+    end
+
+    if not request_allowed() then
+        retry_later()
+        return
+    end
+
+    local request_key = position_key(bufnr)
+
+    -- Part of a suggestion was just accepted; its remainder is still on
+    -- screen and should not be replaced by a new answer.
+    if request_key == internal.hold_until_key then
+        internal.hold_until_key = nil
+        return
+    end
+
+    -- Nothing the request depends on has changed since the last one.
+    if request_key == internal.last_request_key then
+        return
+    end
+    internal.last_request_key = request_key
+
+    internal.throttle_until = vim.uv.now() + config.throttle
+
+    trigger(bufnr)
+end
+
 local function schedule()
     stop_timer()
 
     local config = require('minuet').config
-    local bufnr = api.nvim_get_current_buf()
+
+    internal.retry_count = 0
 
     -- A request may not start before the throttle has passed, but it should
     -- still start on its own instead of waiting for the next keystroke.
@@ -499,45 +696,7 @@ local function schedule()
         delay = remaining
     end
 
-    internal.timer = vim.defer_fn(function()
-        local show_on_completion_menu = require('minuet').config.virtualtext.show_on_completion_menu
-
-        if
-            (not show_on_completion_menu and utils.completion_menu_visible())
-            or (not utils.run_hooks_until_failure(config.enable_predicates))
-        then
-            return
-        end
-
-        -- Inside a word the next characters are the rest of that word, which
-        -- the model can only guess.
-        if config.virtualtext.trigger.skip_in_identifier then
-            local col = api.nvim_win_get_cursor(0)[2]
-            local line = api.nvim_get_current_line()
-            if line:sub(col, col):match '[%w_]' and line:sub(col + 1, col + 1):match '[%w_]' then
-                return
-            end
-        end
-
-        local request_key = position_key(bufnr)
-
-        -- Part of a suggestion was just accepted; its remainder is still on
-        -- screen and should not be replaced by a new answer.
-        if request_key == internal.hold_until_key then
-            internal.hold_until_key = nil
-            return
-        end
-
-        -- Nothing the request depends on has changed since the last one.
-        if request_key == internal.last_request_key then
-            return
-        end
-        internal.last_request_key = request_key
-
-        internal.throttle_until = vim.uv.now() + config.throttle
-
-        trigger(bufnr)
-    end, config.virtualtext.trigger.debounce_ms)
+    internal.timer = vim.defer_fn(attempt, delay)
 end
 
 local action = {}
@@ -551,7 +710,16 @@ action.next = function()
         return
     end
 
-    advance(1, ctx)
+    ctx.panel_open = true
+
+    if #ctx.suggestions > 1 then
+        advance(1, ctx)
+    else
+        -- The switch key was pressed with one answer known: show the list and
+        -- move to the answer that is being asked for now.
+        ctx.want_next = true
+        request_candidates()
+    end
 end
 
 action.prev = function()
@@ -563,7 +731,13 @@ action.prev = function()
         return
     end
 
-    advance(-1, ctx)
+    ctx.panel_open = true
+
+    if #ctx.suggestions > 1 then
+        advance(-1, ctx)
+    else
+        request_candidates()
+    end
 end
 
 ---@param text string
@@ -674,7 +848,10 @@ function action.accept_word()
     if rest == '' then
         reset_ctx(ctx)
     else
-        ctx.suggestions[ctx.choice] = rest
+        -- The other answers were written for the position this one was taken
+        -- from, so they no longer describe the line.
+        ctx.suggestions = { rest }
+        ctx.choice = 1
     end
 
     clear_preview()

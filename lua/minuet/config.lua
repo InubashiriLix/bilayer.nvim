@@ -259,9 +259,10 @@ local M = {
             accept_word = nil,
             -- accept n lines (prompts for number)
             accept_n_lines = nil,
-            -- Cycle to next completion item, or manually invoke completion
-            next = nil,
-            -- Cycle to prev completion item, or manually invoke completion
+            -- Switch to the next answer, asking for more answers when the
+            -- ones that are known have run out.
+            next = '<M-]>',
+            -- Switch to the previous answer.
             prev = nil,
             dismiss = nil,
         },
@@ -278,6 +279,11 @@ local M = {
             max_lines = 10,
             -- Skip the request while the cursor sits inside a word.
             skip_in_identifier = true,
+            -- How long to wait, in milliseconds, before looking again at a
+            -- cursor a request was skipped for.
+            retry_ms = 200,
+            -- How many times to look again before waiting for the next edit.
+            retry_max = 10,
         },
         hint = {
             -- Append the accept key to the first suggestion so that it is
@@ -286,6 +292,21 @@ local M = {
             -- Show the hint only once per session instead of on every
             -- suggestion.
             once_per_session = true,
+        },
+        -- A list of the other answers the model can give at the cursor.
+        candidates = {
+            -- Draw the list when there is more than one answer, and ask for
+            -- more answers when the keys that switch answers run out.
+            enable = true,
+            -- How many answers to ask for in one request.
+            count = 3,
+            -- How many answers to keep at most.
+            max = 4,
+            -- Longest the list may get, in cells.
+            max_width = 60,
+            -- Show the keys that switch and take an answer at the bottom of
+            -- the list.
+            keys = true,
         },
     },
     provider = 'codestral',

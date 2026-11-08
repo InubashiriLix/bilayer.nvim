@@ -588,6 +588,58 @@ function M.no_stream_decode(response, data_file, provider, get_text_fn)
     return result_str
 end
 
+---Read every candidate from a reply that holds more than one.
+---
+---`get_text_fn` is called once per choice, each time with a reply that holds
+---only that choice, so a provider that reads its own reply shape keeps working.
+---@param response vim.SystemCompleted
+---@param data_file string
+---@param provider string
+---@param get_text_fn fun(json: table): string?
+---@return string[]?
+function M.decode_all_choices(response, data_file, provider, get_text_fn)
+    vim.uv.fs_unlink(data_file)
+
+    if response.code ~= 0 then
+        if response.code == 28 then
+            M.notify('Request timed out.', 'warn', vim.log.levels.WARN)
+        else
+            M.notify(string.format('Request failed with exit code %d', response.code), 'error', vim.log.levels.ERROR)
+        end
+        return
+    end
+
+    local result = response.stdout or ''
+    local success, json = pcall(vim.json.decode, result)
+    if not success then
+        if result ~= '' then
+            M.notify(
+                'Failed to parse ' .. provider .. ' API response as json: ' .. vim.inspect(result),
+                'error',
+                vim.log.levels.INFO
+            )
+        end
+        return
+    end
+
+    local choices = type(json) == 'table' and json.choices or {}
+    if type(choices) ~= 'table' or #choices == 0 then
+        M.notify(provider .. ' returns no candidates: ' .. vim.inspect(json), 'verbose', vim.log.levels.INFO)
+        return
+    end
+
+    local texts = {}
+
+    for _, choice in ipairs(choices) do
+        local ok, text = pcall(get_text_fn, { choices = { choice } })
+        if ok and type(text) == 'string' and text ~= '' then
+            table.insert(texts, text)
+        end
+    end
+
+    return texts
+end
+
 ---@param response vim.SystemCompleted
 function M.stream_decode(response, data_file, provider, get_text_fn)
     vim.uv.fs_unlink(data_file)

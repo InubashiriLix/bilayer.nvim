@@ -33,13 +33,22 @@ function M.complete_openai_base(options, context, callback)
     table.insert(few_shots, 1, { role = 'system', content = system })
     vim.list_extend(few_shots, ctx)
 
+    -- Fields that apply to this request only, such as asking for several
+    -- answers at once.
+    local request = context.request or {}
+    local stream = request.stream
+    if stream == nil then
+        stream = options.stream
+    end
+
     local data = {
         model = options.model,
         messages = few_shots,
-        stream = options.stream,
+        stream = stream,
     }
 
     data = vim.tbl_deep_extend('force', data, options.optional or {})
+    data = vim.tbl_deep_extend('force', data, request.body or {})
 
     local headers = {
         ['Content-Type'] = 'application/json',
@@ -77,20 +86,29 @@ function M.complete_openai_base(options, context, callback)
                 timestamp = timestamp,
             })
 
-            local items_raw
+            local items = {}
 
-            if options.stream then
-                items_raw = utils.stream_decode(result, data_file, options.name, M.openai_get_text_fn_stream)
+            if not stream and request.all_candidates then
+                local texts = utils.decode_all_choices(result, data_file, options.name, M.openai_get_text_fn_no_stream)
+                for _, text in ipairs(texts or {}) do
+                    vim.list_extend(items, common.parse_completion_items(text, options.name))
+                end
             else
-                items_raw = utils.no_stream_decode(result, data_file, options.name, M.openai_get_text_fn_no_stream)
-            end
+                local items_raw
 
-            if not items_raw then
-                callback()
-                return
-            end
+                if stream then
+                    items_raw = utils.stream_decode(result, data_file, options.name, M.openai_get_text_fn_stream)
+                else
+                    items_raw = utils.no_stream_decode(result, data_file, options.name, M.openai_get_text_fn_no_stream)
+                end
 
-            local items = common.parse_completion_items(items_raw, options.name)
+                if not items_raw then
+                    callback()
+                    return
+                end
+
+                items = common.parse_completion_items(items_raw, options.name)
+            end
 
             items = common.filter_context_sequences_in_items(items, context)
 
@@ -132,15 +150,24 @@ function M.complete_openai_fim_base(options, get_text_fn, context, callback)
 
     common.terminate_all_jobs()
 
+    -- Fields that apply to this request only, such as asking for several
+    -- answers at once.
+    local request = context.request or {}
+    local stream = request.stream
+    if stream == nil then
+        stream = options.stream
+    end
+
     local data = {}
 
     data.model = options.model
-    data.stream = options.stream
+    data.stream = stream
     local context_before_cursor = context.lines_before
     local context_after_cursor = context.lines_after
     local opts = context.opts
 
     data = vim.tbl_deep_extend('force', data, options.optional or {})
+    data = vim.tbl_deep_extend('force', data, request.body or {})
 
     data.prompt = options.template.prompt(context_before_cursor, context_after_cursor, opts)
     ---@type string?
@@ -185,7 +212,7 @@ function M.complete_openai_fim_base(options, get_text_fn, context, callback)
     for idx = 1, n_completions do
         ---@type minuet.SseReader?
         local reader = nil
-        if options.stream and n_completions == 1 then
+        if stream and n_completions == 1 then
             reader = utils.new_sse_reader(get_text_fn)
         end
 
@@ -254,8 +281,13 @@ function M.complete_openai_fim_base(options, get_text_fn, context, callback)
                     if text ~= '' then
                         result = text
                     end
-                elseif options.stream then
+                elseif stream then
                     result = utils.stream_decode(out, data_file, options.name, get_text_fn)
+                elseif request.all_candidates then
+                    -- Every candidate of the reply is wanted, not only the
+                    -- first one.
+                    local texts = utils.decode_all_choices(out, data_file, options.name, get_text_fn)
+                    vim.list_extend(items, texts or {})
                 else
                     result = utils.no_stream_decode(out, data_file, options.name, get_text_fn)
                 end
