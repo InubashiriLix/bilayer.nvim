@@ -309,6 +309,19 @@ prompt 868 字符、suffix 15450 字符，估算 4687 token 里有约 4400 是 s
 
 有一项没法在代码里保证：**真正掐断在途请求**。现在换了位置或 buffer，旧结果回来时会被丢掉，但网络请求本身还在跑。要真的取消得让 curl 句柄可中止，改动面比这一轮大，留作后续。
 
+## 多个候选：把别的答案列在光标处
+
+模型一次能给好几个答案，以前只留第一个，其余丢掉了。现在其余答案会攒起来，在光标下方（放不下就放上方）列成一个小面板，按 `<C-]>`（`virtualtext.keymap.next`）换下一个。
+
+- 第一个答案照旧流式显示，不等它跑完。
+- 第一次按「换答案」时才多用**一次**非流式请求，把 `n = 3` 一起要回来；不是发三次请求。这条实测过：SiliconFlow 的 `/v1/completions` 对 `n: 3` 会返回三条真不一样的补全。
+- 之后换答案就是本地循环，不再发请求。最多留 `virtualtext.candidates.max = 4` 条，够换一轮。
+- 面板在 `lua/minuet/candidates.lua`：无边框、`winblend = 20` 让底下的代码透出来、最宽 `candidates.max_width = 80` 格，并且跟着窗口宽度收（上限是列数减 4）。最后一行是「第几条/共几条」加按键提示。
+- 面板开着时额外挂 `<C-n>` / `<C-p>`。这两个是**缓冲区局部映射**，列表一关就删掉，blink 的全局 `<C-n>` / `<C-p>` 原样还在，所以不抢键。
+- 接受一个答案后，剩下的候选留在列表里，可以接着换。
+
+每条候选只显示第一行。多行候选想在列表里看到两三行，得改选择高亮的跨行处理，还没做。
+
 ## `after_cursor_filter_length` 该取多少
 
 这个数字决定「补全尾巴和光标后已有文本重复多少字符才裁掉」。我按 `args` 50 例扫了 `0 / 1 / 3 / 15` 四档，结论是**这个基准量不出它**，原因有两层：
@@ -363,6 +376,8 @@ Supermaven 的接受不是插入，是**范围替换**：`supermaven-nvim` 的 `
 - 想用 Codex 系列模型（`gpt-5.3-codex`）的话，要么 shim 走 `/v1/responses`，
   要么换 aihubmix 上别的模型名，评测台现在的 chat 接口用不了它
 - 分支还没推送，等这些都定下来再说
+- 候选面板里每条只显示第一行；多行候选想看到两三行，得改选择高亮的跨行处理
+- 空列表里没有「正在取更多答案」之外的状态提示，取失败了也只是少几条，不报错
 
 ## 文件地图
 
@@ -371,6 +386,7 @@ Supermaven 的接受不是插入，是**范围替换**：`supermaven-nvim` 的 `
 | `lua/minuet/context/lsp.lua` | 采集编辑器上下文 |
 | `lua/minuet/config.lua` | `context_providers.lsp` 和 `duet.repair` 的默认值 |
 | `lua/minuet/backends/openai_base.lua` | 把上下文注入 FIM 请求 |
+| `lua/minuet/candidates.lua` | 光标处的候选面板 |
 | `lua/minuet/duet/` | 修复模式的模板、配置和入口 |
 | `bench/run.lua` | 补全评测 |
 | `bench/repair.lua` | 修复评测 |

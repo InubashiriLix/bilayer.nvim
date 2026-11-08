@@ -87,6 +87,8 @@ Just as dancers move during a minuet.
 - Act as an **in-process LSP** server to provide completions (opt-in feature).
 - Accept multi-line suggestions line-by-line, so longer suggestions can be
   pulled in incrementally in your own pace.
+- Keep the other answers the model can give and list them at the cursor, so you
+  can switch to one that fits better without sending another request.
 - When your typed text matches the start of a suggestion, Minuet keeps the
   completion in sync of your typed text rather than discarding it, to reduce
   unnecessary LLM requests and conserving resources.
@@ -165,10 +167,10 @@ require('minuet').setup {
             -- accept n lines (prompts for number)
             -- e.g. "A-z 2 CR" will accept 2 lines
             accept_n_lines = '<A-z>',
-            -- Cycle to prev completion item, or manually invoke completion
-            prev = '<A-[>',
-            -- Cycle to next completion item, or manually invoke completion
-            next = '<A-]>',
+            -- Switch to the next answer at the cursor
+            next = '<C-]>',
+            -- Switch to the previous answer at the cursor
+            prev = nil,
             dismiss = '<A-e>',
         },
     },
@@ -694,9 +696,10 @@ default_config = {
             accept_word = nil,
             -- accept n lines (prompts for number)
             accept_n_lines = nil,
-            -- Cycle to next completion item, or manually invoke completion
-            next = nil,
-            -- Cycle to prev completion item, or manually invoke completion
+            -- Switch to the next answer at the cursor, asking for more answers
+            -- once the known ones have been seen.
+            next = '<C-]>',
+            -- Switch to the previous answer at the cursor.
             prev = nil,
             dismiss = nil,
         },
@@ -721,6 +724,23 @@ default_config = {
             -- Show the hint only once per session instead of on every
             -- suggestion.
             once_per_session = true,
+        },
+        -- A list of the other answers the model can give at the cursor.
+        candidates = {
+            -- Draw the list when there is more than one answer, and ask for
+            -- more answers when the keys that switch answers run out.
+            enable = true,
+            -- How many answers to ask for in one request.
+            count = 3,
+            -- How many answers to keep at most.
+            max = 4,
+            -- Longest the list may get, in cells.
+            max_width = 80,
+            -- How much of what is under the list shows through, from 0 to 100.
+            blend = 20,
+            -- Show the keys that switch and take an answer at the bottom of
+            -- the list.
+            keys = true,
         },
     },
     provider = 'codestral',
@@ -1870,7 +1890,9 @@ require('minuet').setup {
     require('minuet.virtualtext').action.accept_word,
     -- accept n lines (prompts for number)
     require('minuet.virtualtext').action.accept_n_lines,
+    -- switch to the next answer, asking for more when the known ones run out
     require('minuet.virtualtext').action.next,
+    -- switch to the previous answer
     require('minuet.virtualtext').action.prev,
     require('minuet.virtualtext').action.dismiss,
     -- whether the virtual text is visible in current buffer
@@ -1900,6 +1922,21 @@ spot until the buffer or the cursor changes.
 `action.accept_word` inserts the suggestion up to the end of its first word. Leading
 whitespace and punctuation stay with the word, so accepting one word of `"hello world"`
 inserts `"hello`.
+
+When the provider can give more than one answer, the ones that are not shown are kept
+and listed at the cursor, one line each, with the answer currently shown marked. The
+list has no border and lets a little of the code under it show through. `action.next`
+and `action.prev` move through the answers, and `next` asks the provider for more once
+the known ones have been seen. It costs one extra request, and at most
+`virtualtext.candidates.max` answers are kept.
+
+While the list is open, `<C-n>` and `<C-p>` switch answers as well. These two mappings
+exist only while the list is on screen, so a completion plugin that uses the same keys
+keeps them the rest of the time. Set `virtualtext.candidates.enable` to `false` to turn
+the list off.
+
+An answer is listed by its first line. Taking one with `action.accept` replaces what is
+shown and keeps the other answers in the list.
 
 ## Duet
 
