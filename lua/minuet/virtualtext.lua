@@ -192,6 +192,7 @@ end
 ---@field suggestions? string[]
 ---@field choice? integer
 ---@field shown_choices? table<string, true>
+---@field seen? table<string, true> Every answer already shown at this spot.
 ---@field last_pos integer[]
 ---@field dismissed? { text: string, key: string }
 ---@field panel_open? boolean
@@ -202,6 +203,7 @@ local function reset_ctx(ctx)
     ctx.suggestions = nil
     ctx.choice = nil
     ctx.shown_choices = nil
+    ctx.seen = nil
     ctx.last_pos = nil
     ctx.panel_open = nil
     ctx.want_next = nil
@@ -287,6 +289,30 @@ local function get_current_suggestion(ctx)
     return suggestion
 end
 
+---Whether the line the cursor is on has an error or a warning, which is what
+---the repair command takes.
+---@return boolean
+local function repair_wanted()
+    local repair = require('minuet').config.duet.repair
+
+    if not repair or not repair.enable or not repair.key_hint or type(repair.keymap) ~= 'string' then
+        return false
+    end
+
+    local row = api.nvim_win_get_cursor(0)[1] - 1
+    local diagnostics = vim.diagnostic.get(api.nvim_get_current_buf(), {
+        severity = { vim.diagnostic.severity.ERROR, vim.diagnostic.severity.WARN },
+    })
+
+    for _, diagnostic in ipairs(diagnostics) do
+        if diagnostic.lnum <= row and row <= (diagnostic.end_lnum or diagnostic.lnum) then
+            return true
+        end
+    end
+
+    return false
+end
+
 ---@param ctx? minuet.VirtualtextSuggestionContext
 local function update_preview(ctx)
     ctx = ctx or get_ctx()
@@ -348,6 +374,15 @@ local function update_preview(ctx)
         if hint_config.once_per_session then
             internal.hint_shown = true
         end
+    end
+
+    -- The line has a problem the repair command would take: say which key
+    -- reaches it while the cursor is still where the problem is.
+    if repair_wanted() then
+        table.insert(suffix, {
+            ('  %s to fix'):format(require('minuet').config.duet.repair.keymap),
+            'MinuetVirtualTextHint',
+        })
     end
 
     local extmark = {
@@ -424,7 +459,12 @@ end
 local advance
 
 ---Ask the model for the other answers it can give at the cursor.
-local function request_candidates()
+---
+---With `fresh`, every answer on screen has been seen. The answers asked for
+---then replace them, so that the keys that switch answers keep offering
+---something new instead of going round in a circle.
+---@param fresh? boolean
+local function request_candidates(fresh)
     local config = require('minuet').config
     local options = config.virtualtext.candidates
 
@@ -440,7 +480,7 @@ local function request_candidates()
         return
     end
 
-    if not M.is_active() or not ctx.suggestions or #ctx.suggestions >= options.max then
+    if not M.is_active() or not ctx.suggestions or (not fresh and #ctx.suggestions >= options.max) then
         return
     end
 
@@ -451,7 +491,9 @@ local function request_candidates()
     context.request = {
         stream = false,
         all_candidates = true,
-        body = { n = math.min(options.count, options.max - #ctx.suggestions + 1) },
+        body = {
+            n = fresh and options.count or math.min(options.count, options.max - #ctx.suggestions + 1),
+        },
     }
 
     internal.candidates_pending = true
@@ -472,23 +514,42 @@ local function request_candidates()
         end
 
         local now = get_ctx()
-        local seen, merged = {}, {}
+        now.seen = now.seen or {}
 
         for _, text in ipairs(now.suggestions or {}) do
-            if not seen[text] then
-                seen[text] = true
-                table.insert(merged, text)
+            now.seen[text] = true
+        end
+
+        local found = {}
+        for _, text in ipairs(data or {}) do
+            if not now.seen[text] then
+                now.seen[text] = true
+                table.insert(found, text)
             end
         end
 
-        for _, text in ipairs(data or {}) do
-            if not seen[text] and #merged < options.max then
-                seen[text] = true
+        -- Replacing answers that were all seen is only worth it when there is
+        -- something new to replace them with.
+        if fresh and #found == 0 then
+            utils.notify('Minuet: no other answer at this position', 'verbose', vim.log.levels.INFO)
+            update_preview(now)
+            return
+        end
+
+        local merged = {}
+        if not fresh then
+            vim.list_extend(merged, now.suggestions or {})
+        end
+        for _, text in ipairs(found) do
+            if #merged < options.max then
                 table.insert(merged, text)
             end
         end
 
         now.suggestions = merged
+        if fresh then
+            now.choice = 1
+        end
 
         if now.want_next then
             now.want_next = nil
@@ -619,6 +680,13 @@ end
 
 advance = function(count, ctx)
     if ctx ~= get_ctx() then
+        return
+    end
+
+    -- Moving forward from the last answer means none of the answers fits, so
+    -- the next one is asked for rather than the first coming back.
+    if count > 0 and ctx.choice + count > #ctx.suggestions then
+        request_candidates(true)
         return
     end
 

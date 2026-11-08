@@ -1744,10 +1744,14 @@ The `repair` options and their defaults are:
 - `max_diagnostics` (`5`): Maximum number of problems named in the prompt.
 - `hint` (`true`): Let `require('minuet.duet').hint()` report the number of
   error and warning diagnostics in the buffer.
-- `keymap` (`false`): A normal-mode key that runs `:Minuet duet repair`, or
+- `key_hint` (`true`): Name the repair key at the end of a suggestion that is
+  shown on a line with an error or warning.
+- `keymap` (`false`): A key that runs the repair in normal and insert mode, or
   `false` to bind no key.
 
-To bind a key, set `repair.keymap` before setup:
+To bind a key, set `repair.keymap` before setup. The key works in insert mode
+too, where a problem is usually noticed, so repairing does not need leaving
+insert mode first.
 
 ```lua
 require('minuet').setup {
@@ -1758,6 +1762,10 @@ require('minuet').setup {
     },
 }
 ```
+
+With a key bound, a suggestion shown on a line that has an error or a warning
+names the repair key at its end, in the same faint colour as the first-run
+accept hint. `repair.key_hint = false` leaves it out.
 
 For a statusline, call `require('minuet.duet').hint()` after setup. It returns
 an empty string when repair is disabled, `repair.hint` is `false`, or the
@@ -1816,7 +1824,8 @@ require('minuet').setup {
             context_lines = 10, -- Lines above and below the diagnostic included in the editable region.
             max_diagnostics = 5, -- Maximum number of problems named in the repair prompt.
             hint = true, -- Report error and warning counts from `require('minuet.duet').hint()`.
-            keymap = false, -- Normal-mode key bound to `:Minuet duet repair` when set to a string.
+            key_hint = true, -- Name the repair key at the end of a suggestion on a line with a problem.
+            keymap = false, -- Key bound to the repair in normal and insert mode when set to a string.
         },
         markers = {
             editable_region_start = '<editable_region>', -- Marker that wraps the start of the editable region in prompts and responses.
@@ -1926,9 +1935,11 @@ inserts `"hello`.
 When the provider can give more than one answer, the ones that are not shown are kept
 and listed at the cursor, one line each, with the answer currently shown marked. The
 list has no border and lets a little of the code under it show through. `action.next`
-and `action.prev` move through the answers, and `next` asks the provider for more once
-the known ones have been seen. It costs one extra request, and at most
-`virtualtext.candidates.max` answers are kept.
+and `action.prev` move through the answers. Moving past the last one asks the provider
+for another batch and replaces the list with it, so an answer that does not fit can be
+left behind instead of coming round again; answers that were already seen are not
+offered twice. It costs one extra request per batch, and at most
+`virtualtext.candidates.max` answers are kept at a time.
 
 While the list is open, `<C-n>` and `<C-p>` switch answers as well. These two mappings
 exist only while the list is on screen, so a completion plugin that uses the same keys

@@ -241,10 +241,68 @@ return {
             helpers.expect_equal(selected_row(candidates), 3)
             helpers.expect_equal(preview_text(module, bufnr), 'return a / b')
 
-            -- The answers are a ring: the next one after the last is the first.
+            -- Going back walks the same answers the other way, and says
+            -- nothing to the provider.
+            module.action.prev()
+            helpers.expect_equal(selected_row(candidates), 2)
+            helpers.expect_equal(preview_text(module, bufnr), 'return a * b')
+            helpers.expect_equal(backend.requests, 2)
+
+            teardown(module, bufnr)
+        end,
+    },
+    {
+        name = 'the key after the last answer asks for another batch',
+        run = function()
+            local module, candidates, backend = setup()
+            local bufnr = helpers.create_buffer({ 'def add(a, b):', '    ' }, { 2, 4 })
+
+            first_suggestion(module, backend, 'return a + b')
             module.action.next()
-            helpers.expect_equal(selected_row(candidates), 0)
-            helpers.expect_equal(preview_text(module, bufnr), 'return a + b')
+            backend.callbacks[2] { 'return a - b', 'return a * b', 'return a / b' }
+
+            for _ = 1, 3 do
+                module.action.next()
+            end
+
+            -- Past the last answer the key asks again instead of bringing back
+            -- the answer that was just looked at and set aside.
+            helpers.expect_equal(backend.requests, 3)
+            helpers.expect_equal(backend.contexts[3].request.body.n, 3)
+
+            backend.callbacks[3] { 'return b + a', 'return a + b' }
+
+            -- What was seen already is not offered a second time, and the new
+            -- answers replace the ones they were asked in place of.
+            local lines = assert(open_lines(candidates))
+            helpers.expect_equal(lines[1], ' 1  return b + a')
+            helpers.expect_equal(#lines, 2, 'one new answer and the keys')
+            helpers.expect_equal(preview_text(module, bufnr), 'return b + a')
+
+            teardown(module, bufnr)
+        end,
+    },
+    {
+        name = 'a batch that says nothing new leaves the answers alone',
+        run = function()
+            local module, candidates, backend = setup()
+            local bufnr = helpers.create_buffer({ 'def add(a, b):', '    ' }, { 2, 4 })
+
+            first_suggestion(module, backend, 'return a + b')
+            module.action.next()
+            backend.callbacks[2] { 'return a - b', 'return a * b', 'return a / b' }
+
+            module.action.next()
+            module.action.next()
+            module.action.next()
+
+            -- The same answers again: there is nothing to switch to, so what is
+            -- on screen stays.
+            backend.callbacks[3] { 'return a + b', 'return a - b' }
+
+            local lines = assert(open_lines(candidates))
+            helpers.expect_equal(#lines, 5, 'four answers and the keys')
+            helpers.expect_equal(preview_text(module, bufnr), 'return a / b')
 
             teardown(module, bufnr)
         end,

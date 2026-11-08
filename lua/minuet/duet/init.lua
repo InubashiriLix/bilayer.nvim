@@ -313,9 +313,14 @@ function M.setup()
 
     local config = require('minuet').config
     if type(config.duet.repair.keymap) == 'string' then
-        vim.keymap.set('n', config.duet.repair.keymap, ':Minuet duet repair<cr>', {
-            desc = 'Minuet duet repair',
-        })
+        -- The key works from insert mode as well, where the error worth
+        -- repairing is usually noticed, so a repair does not need leaving
+        -- insert mode first.
+        for _, mode in ipairs { 'n', 'i' } do
+            vim.keymap.set(mode, config.duet.repair.keymap, repair, {
+                desc = 'Minuet duet repair',
+            })
+        end
     end
     if #config.duet.auto_trigger.auto_trigger_ft > 0 then
         api.nvim_create_autocmd('FileType', {
