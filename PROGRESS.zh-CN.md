@@ -6,17 +6,26 @@
 
 ## 一句话现状
 
-在 `feat/lsp-context` 分支上做了 40 个本地提交，实现「LSP 上下文感知的补全」和
-「诊断感知的修复模式」，并搭了对照评测台量它们到底有没有用。补全那边没量出收益
-（功能默认关闭、不作质量承诺）。修复那边诊断块确实有用，但模型越强增量越小：
-小模型多修 37 到 42 点，DeepSeek-V3.2 多修 30 点，到 gpt-5.6-sol 两臂全过、增量归零。
-所有提交都在本地，没有推送。
+在 `feat/lsp-context` 分支上做了 78 个本地提交，做的是三件事：LSP 上下文感知的
+补全、诊断感知的修复模式，以及补全的客户端行为（不该显示的建议不显示、结果按发出
+请求时的光标位置核对、接受和丢弃的键写出来、把其余答案列在光标处）。插件现在叫
+Bilayer。对照评测台量下来，补全注入上下文没量出收益（功能默认关闭、不作质量承诺）；
+修复那边诊断块确实有用，但模型越强增量越小：小模型多修 37 到 42 点，DeepSeek-V3.2
+多修 30 点，到 gpt-5.6-sol 两臂全过、增量归零。所有提交都在本地，没有推送。
 
 ## 代码在哪
 
 - 仓库根：`/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim`
-- 分支：`feat/lsp-context`，比 `origin/main`（`50bf63b`）多 40 个提交
-- 工作区干净，远端未推送
+- 分支：`feat/lsp-context`，比 `origin/main`（`50bf63b`）多 78 个提交
+- 所有提交都在本地，没有推送
+
+## 改名成 Bilayer
+
+模块路径从 `lua/minuet` 改成 `lua/bilayer`，命令是 `:Bilayer`，高亮组是
+`BilayerVirtualText` / `BilayerVirtualTextHint`（候选列表和修复预览也各有自己的
+`BilayerCandidates*`、`BilayerDuet*` 组），buffer 变量是
+`bilayer_virtual_text_auto_trigger`。本地 checkout 目录和上游仓库地址没动，所以下面
+所有路径还是 `minuet-ai.nvim`，安装说明也仍然指向上游仓库。
 
 ## 做了什么
 
@@ -276,7 +285,7 @@ prompt 868 字符、suffix 15450 字符，估算 4687 token 里有约 4400 是 s
 | 1 | 不该显示的建议不显示（空白、重复光标后文本、重复刚输入的内容）；超长建议按行截断 | ✅ 已完成 |
 | 2 | 停顿触发、位置缓存、「打字前进」不重发请求 | ✅ 已完成 |
 | 3 | 按 Esc 后原位不再弹出；按词接受 | ✅ 已完成 |
-| 4 | 首次出现时显示极淡的按键提示 | ✅ 已完成 |
+| 4 | 建议下方用一个小框写出接受和丢弃的键 | ✅ 已完成 |
 | 5 | 修复诊断时有进度提示，重复触发被忽略 | ✅ 已完成 |
 | 6 | 标识符中间不触发、单飞请求、切换 buffer 取消在途、特殊 buffer 跳过 | ✅ 已完成 |
 
@@ -302,34 +311,63 @@ prompt 868 字符、suffix 15450 字符，估算 4687 token 里有约 4400 是 s
 
 - **按 Esc 之后原位不再弹出**：记住被拒绝的那条建议和当时的 `(buffer, 光标, changedtick)`，只要这三样没变，同一句话不会再冒出来。
 - **按词接受**（`action.accept_word`，默认不绑键）：插到第一个词的词尾；前导空白和标点跟着词一起走，所以 `"hello world"` 按一次拿走 `"hello`，按第二次拿走 ` world`。
-- **首次提示**：整个会话第一次出现建议时，在后面用极淡的颜色（`BilayerVirtualTextHint`）附上接受键，之后不再出现。
-- **修复诊断有反馈**：按 `<leader>ar` 立刻在命令行显示「Bilayer: repairing diagnostics…」，结束时清掉；修错/超时由原有路径报错；修复在途时再按一次会被忽略并提示。
+- **按键提示**：建议下方用一个小框写出 `virtualtext.keymap` 里配好的接受、按词接受、按行接受和丢弃键（见下文「建议下方的小框」）。
+- **修复诊断有反馈**：按修复键（`duet.repair.keymap`）立刻在命令行显示「Bilayer: repairing diagnostics…」，结束时清掉；修错/超时由原有路径报错；修复在途时再按一次会被忽略并提示。
 - **光标在单词中间不发请求**：`trigger.skip_in_identifier`（默认开）。词尾（右边不是单词字符）照常触发。
 - **没有任何文件的 buffer 不自动补全**：`buftype` 非空（help、quickfix、terminal、nofile）、以及 `gitcommit`、`gitrebase` 不再注册自动触发。只管自动；手动按键仍然可用。
 
-有一项没法在代码里保证：**真正掐断在途请求**。现在换了位置或 buffer，旧结果回来时会被丢掉，但网络请求本身还在跑。要真的取消得让 curl 句柄可中止，改动面比这一轮大，留作后续。
+在途请求现在会真的被掐断：关掉建议、退出插入模式、离开 buffer、光标换到别的行或 buffer 时，插件的 curl 进程会被杀掉；迟到的结果即使回来了也不会再用。
 
 ## 多个候选：把别的答案列在光标处
 
-模型一次能给好几个答案，以前只留第一个，其余丢掉了。现在其余答案会攒起来，在光标下方（放不下就放上方）列成一个小面板，按 `<C-]>`（`virtualtext.keymap.next`）换下一个。
+模型一次能给好几个答案，以前只留第一个，其余丢掉了。现在其余答案会攒起来，在光标下方列成一个小面板，按 `<C-]>`（`virtualtext.keymap.next`）换下一个。
 
 - 第一个答案照旧流式显示，不等它跑完。
 - 第一次按「换答案」时才多用**一次**非流式请求，把 `n = 3` 一起要回来；不是发三次请求。这条实测过：SiliconFlow 的 `/v1/completions` 对 `n: 3` 会返回三条真不一样的补全。
+- 只回一条答案的后端（`claude`、`gemini`）不会被要求批量：按下换答案只提示一句「this provider returns one answer at a time」，不发请求。
 - 之后换答案就是本地切换，不再发请求。最多留 `virtualtext.candidates.max = 4` 条。
-- 在最后一条上再按「换答案」不是绕回第一条，而是**再要一批**：见过的答案都记着，新一批里重复的会被丢掉，列表换成新的一批；一批里没有新的就保持原样，不报错。
+- 在最后一条上再按「换答案」不是绕回第一条，而是**再要一批**：见过的答案都记着，新一批里重复的会被丢掉，所以同一个答案不会出现两次；列表换成新的一批，一批里没有新的就保持原样，并提示一句「no other answer at this position」，不报错。
+- 一批请求无论成功、失败还是被下一次补全顶掉，都会结束，不会让列表一直停在「正在取」。
 - 面板在 `lua/bilayer/candidates.lua`：无边框、`winblend = 20` 让底下的代码透出来、最宽 `candidates.max_width = 80` 格，并且跟着窗口宽度收（上限是列数减 4）。最后一行是「第几条/共几条」加按键提示。
+- 摆放会让开已经打开的补全菜单：先量出光标线以下被菜单占了几行（内建补全菜单和 blink 这类浮在光标处的菜单都算），从菜单下面开始列；窗口下方放不下就翻到光标上方。
 - 面板开着时额外挂 `<C-n>` / `<C-p>`。这两个是**缓冲区局部映射**，列表一关就删掉，blink 的全局 `<C-n>` / `<C-p>` 原样还在，所以不抢键。
 - 接受一个答案后，剩下的候选留在列表里，可以接着换。
 
 每条候选只显示第一行，这是定的：多行展开会让面板变高，而选错的代价只是再按一下换（本地循环，不发请求）。
 
+## 建议下方的小框：写着按哪个键
+
+建议出现时，光标下面多一个小框，写着 `virtualtext.keymap` 里真正配好的键：接受（`accept`）、按词接受（`accept_word`）、按行接受（`accept_line`）和丢弃（`dismiss`）。一个键都没配就不画。框无边框、半透明（`BilayerVirtualTextHint`，透明度和候选列表一样取 `candidates.blend`），也不抢输入焦点。
+
+- 它和候选列表用同一套摆放规则：在建议下面，让开打开的补全菜单；菜单在窗口底部、框只能翻到光标上方时，如果此时有菜单开着就干脆不画，免得盖住菜单。
+- 候选列表开着时不画：列表最后一行已经写着同一批键。
+- 修复预览开着时不画：预览有自己的框，一次只让一个框说按键。
+- `virtualtext.accept_hint.enable = false` 可以整个关掉。
+
+## 让开 gitsigns 的行内 blame
+
+gitsigns 的行内 blame 画在行尾，和补全建议、修复预览写的位置撞在一起，两条会连成一串。现在只要 Bilayer 要画那一行，就先让 gitsigns 把当前行的 blame 关掉，画完再打开：
+
+- 补全建议出现时，如果 blame 正好画在光标行，就关掉；建议不再显示时打开。
+- 修复预览在屏幕上期间关掉；预览清掉时打开，离开或 wipe 掉那个 buffer 时也会还回去。
+- gitsigns 只提供全局开关，所以隐藏按「谁要这行」计数：建议和预览同时要，得等两边都放开才真的打开。
+- 没装 gitsigns，或者它的行内 blame 本来就没开，这些调用全是空操作。
+
 ## 修复的入口挪到看得见错误的地方
 
-以前只有普通模式下按 `<leader>ar` 才能修：人在插入模式里打字、看见红波浪线，得先 Esc 再按。现在：
+修复键（`duet.repair.keymap`）默认不绑；配好之后，普通模式和插入模式都能按，人在插入模式里打字、看见红波浪线，不用先 Esc：
 
-- 修复键在**插入模式也生效**（`duet.repair.keymap` 同时注册 `n` 和 `i`），看见错误就地修，不用离开插入模式。
-- 光标所在行有 error/warning 时，补全后面会跟一句极淡的「`<leader>ar` to fix」，和首次出现时的接受键提示同一个颜色。`duet.repair.key_hint = false` 可以关掉。
-- 修复回来的结果还是 diff 预览，`apply` 落地——这一步没动。
+- 看见错误就地修，不用离开插入模式。
+- 光标所在行有 error/warning 时，补全后面会跟一句极淡的「你绑的修复键 to fix」，和接受键小框同一个颜色。`duet.repair.key_hint = false` 可以关掉。
+- 修复回来的结果还是 diff 预览；预览期间的按键见下一节。
+
+## 修复预览的按键和它的框
+
+修复（和普通预测）的结果是 diff 预览，预览下面有一个无边框的半透明小框，写着怎么落地：
+
+- 框里写 `apply` / `dismiss` 的真实键：`duet.preview.keymap.apply` / `.dismiss` 配了就用配的，没配就沿用 `virtualtext.keymap.accept` / `.dismiss`；两个都没有就写命令 `:Bilayer duet apply` / `:Bilayer duet dismiss`。
+- 预览在屏幕上时，补全的接受键直接落地这次修复，补全的丢弃键把预览扔掉。这两个键只在预览期间、只对当前 buffer 绑定（普通模式和插入模式都绑），预览一关就删掉，所以不和补全自己的映射打架。
+- `duet.preview.keymap` 里配的键优先；设成 `false` 就不绑那个键，框里保留命令。
 
 ## `after_cursor_filter_length` 该取多少
 
@@ -380,24 +418,24 @@ Supermaven 的接受不是插入，是**范围替换**：`supermaven-nvim` 的 `
 
 ## 还没做的
 
+- 自定义后端如果永远不调用自己的回调，没有 watchdog，请求会一直挂着
 - `bench/report.lua` 的结果结构里少一个 `got` 字段，现在是在 `bench/run.lua` 里绕过去的
-- shim 已经能用，但它把 `codex exec` 当成补全用，每例要起一个 agent 进程，慢；以后可以考虑让 shim 直接说 Responses API 来省掉一层
-- 想用 Codex 系列模型（`gpt-5.3-codex`）的话，要么 shim 走 `/v1/responses`，
-  要么换 aihubmix 上别的模型名，评测台现在的 chat 接口用不了它
-- 分支还没推送，等这些都定下来再说
-- 空列表里没有「正在取更多答案」之外的状态提示，取失败了也只是少几条，不报错
 
 ## 文件地图
 
 | 文件 | 作用 |
 | --- | --- |
 | `lua/bilayer/context/lsp.lua` | 采集编辑器上下文 |
-| `lua/bilayer/config.lua` | `context_providers.lsp` 和 `duet.repair` 的默认值 |
+| `lua/bilayer/config.lua` | 补全侧默认值（`context_providers.lsp`、`virtualtext.accept_hint`、`virtualtext.candidates`） |
+| `lua/bilayer/virtualtext.lua` | 补全的显示、触发、接受和过滤 |
 | `lua/bilayer/backends/openai_base.lua` | 把上下文注入 FIM 请求 |
-| `lua/bilayer/candidates.lua` | 光标处的候选面板 |
-| `lua/bilayer/duet/` | 修复模式的模板、配置和入口 |
+| `lua/bilayer/candidates.lua` | 光标处的候选列表，以及两个小框的摆放 |
+| `lua/bilayer/duet/config.lua` | duet 的模板，以及 `repair` 和 `preview` 的默认值 |
+| `lua/bilayer/duet/preview.lua` | diff 预览、按键框和预览期间的按键绑定 |
+| `lua/bilayer/duet/init.lua` | `:Bilayer duet` 命令、自动触发和 buffer 事件 |
 | `bench/run.lua` | 补全评测 |
 | `bench/repair.lua` | 修复评测 |
+| `bench/codex_openai_shim.py` | 把本机 codex 登录转成 chat-completions 的 shim |
 | `bench/README.md` | 评测台英文说明和全部结果表 |
 | `tests/run.lua` | 单测入口 |
 
