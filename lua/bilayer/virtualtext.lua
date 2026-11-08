@@ -605,12 +605,14 @@ local function update_preview(ctx)
     end
 
     -- The line has a problem the repair command would take: say which key
-    -- reaches it while the cursor is still where the problem is.
-    if repair_wanted() then
-        table.insert(suffix, {
-            ('  %s to fix'):format(require('bilayer').config.duet.repair.keymap),
-            'BilayerVirtualTextHint',
-        })
+    -- reaches it while the cursor is still where the problem is. A key that
+    -- starts with a character people type is bound in normal mode only, so it
+    -- is named together with the Escape that gets there.
+    local repair_keymap = require('bilayer').config.duet.repair.keymap
+    if repair_wanted() and type(repair_keymap) == 'string' then
+        local key_text = utils.starts_with_typed_char(repair_keymap) and ('Esc %s'):format(repair_keymap)
+            or repair_keymap
+        table.insert(suffix, { ('  %s to fix'):format(key_text), 'BilayerVirtualTextHint' })
     end
 
     local extmark = {

@@ -1750,18 +1750,20 @@ The `repair` options and their defaults are:
   error and warning diagnostics in the buffer.
 - `key_hint` (`true`): Name the repair key at the end of a suggestion that is
   shown on a line with an error or warning.
-- `keymap` (`false`): A key that runs the repair in normal and insert mode, or
-  `false` to bind no key.
+- `keymap` (`false`): A key that runs the repair, or `false` to bind no key.
 
 To bind a key, set `repair.keymap` before setup. The key works in insert mode
 too, where a problem is usually noticed, so repairing does not need leaving
-insert mode first.
+insert mode first. A key that starts with a character you type, such as
+`<leader>mr` or `<Space>mr`, is bound in normal mode only: in insert mode the
+editor would hold that character back until it knows whether the rest of the
+mapping follows.
 
 ```lua
 require('bilayer').setup {
     duet = {
         repair = {
-            keymap = '<leader>mr',
+            keymap = '<A-r>',
         },
     },
 }
@@ -1769,7 +1771,9 @@ require('bilayer').setup {
 
 With a key bound, a suggestion shown on a line that has an error or a warning
 names the repair key at its end, in the same faint colour as the first-run
-accept hint. `repair.key_hint = false` leaves it out.
+accept hint. A key that is bound in normal mode only is named after `Esc `,
+which is what presses it from insert mode. `repair.key_hint = false` leaves the
+hint out.
 
 For a statusline, call `require('bilayer.duet').hint()` after setup. It returns
 an empty string when repair is disabled, `repair.hint` is `false`, or the
@@ -1829,7 +1833,7 @@ require('bilayer').setup {
             max_diagnostics = 5, -- Maximum number of problems named in the repair prompt.
             hint = true, -- Report error and warning counts from `require('bilayer.duet').hint()`.
             key_hint = true, -- Name the repair key at the end of a suggestion on a line with a problem.
-            keymap = false, -- Key bound to the repair in normal and insert mode when set to a string.
+            keymap = false, -- Key bound to the repair when set to a string; keys that start with a typed character are bound in normal mode only.
         },
         markers = {
             editable_region_start = '<editable_region>', -- Marker that wraps the start of the editable region in prompts and responses.

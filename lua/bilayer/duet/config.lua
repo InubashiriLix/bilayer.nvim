@@ -242,7 +242,7 @@ end
 ---@field max_diagnostics integer maximum number of problems named in the repair prompt
 ---@field hint boolean
 ---@field key_hint boolean append the repair key to a suggestion shown on a line with a problem
----@field keymap false|string key bound in normal and insert mode to `:Bilayer duet repair<cr>`
+---@field keymap false|string key bound to the repair; a key that starts with a typed character is bound in normal mode only
 
 ---@class bilayer.DuetAutoTrigger
 ---@field debounce integer milliseconds of idle after a text change before an automatic prediction fires

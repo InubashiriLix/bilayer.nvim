@@ -16,7 +16,7 @@ Bilayer。对照评测台量下来，补全注入上下文没量出收益（功�
 ## 代码在哪
 
 - 仓库根：`/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim`
-- 分支：`feat/lsp-context`，比 `origin/main`（`50bf63b`）多 79 个提交
+- 分支：`feat/lsp-context`，比 `origin/main`（`50bf63b`）多 81 个提交
 - 所有提交都在本地，没有推送
 
 ## 改名成 Bilayer
@@ -355,11 +355,13 @@ gitsigns 的行内 blame 画在行尾，和补全建议、修复预览写的位�
 
 ## 修复的入口挪到看得见错误的地方
 
-修复键（`duet.repair.keymap`）默认不绑；配好之后，普通模式和插入模式都能按，人在插入模式里打字、看见红波浪线，不用先 Esc：
+修复键（`duet.repair.keymap`）默认不绑；配好之后，人在插入模式里打字、看见红波浪线，不用先 Esc 就能修：
 
-- 看见错误就地修，不用离开插入模式。
-- 光标所在行有 error/warning 时，补全后面会跟一句极淡的「你绑的修复键 to fix」，和接受键小框同一个颜色。`duet.repair.key_hint = false` 可以关掉。
+- 以控制键或 Alt 键开头（`<C-r>`、`<A-r>`）的键，普通模式和插入模式都绑。
+- 以会打出来的字符开头（`<leader>xx`、`<Space>xx`、单个字母）的键只绑普通模式：插入模式里绑着它，每次敲那个字符都要停下来等 `timeoutlen`，看后面是不是跟完剩下的部分。空格当 leader 的人最明显，每个空格都慢半拍。
+- 光标所在行有 error/warning 时，补全后面会跟一句极淡的「修错键 to fix」，和接受键小框同一个颜色；只绑了普通模式的键写成「Esc 修错键 to fix」。`duet.repair.key_hint = false` 可以关掉。
 - 修复回来的结果还是 diff 预览；预览期间的按键见下一节。
+- 修复请求发出去以后按键不再一直失效：后端一直不回，`unanswered_timeout_ms`（默认 20 秒）到点就清掉命令行那行字、放开修复键并提示。
 
 ## 修复预览的按键和它的框
 

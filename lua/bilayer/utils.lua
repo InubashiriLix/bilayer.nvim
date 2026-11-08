@@ -858,6 +858,22 @@ function M.run_hooks_until_failure(hooks, ...)
     return true
 end
 
+---Whether a key starts with a character people type, which makes it unsafe to
+---bind in insert mode: the editor would hold that character back until it knows
+---whether the rest of the mapping follows.
+---@param key string
+---@return boolean
+function M.starts_with_typed_char(key)
+    local expanded = key:gsub('<[Ll]eader>', function()
+        return vim.g.mapleader or '\\'
+    end)
+    expanded = expanded:gsub('<[Ll]ocal[Ll]eader>', function()
+        return vim.g.maplocalleader or '\\'
+    end)
+
+    return expanded:sub(1, 1) ~= '<'
+end
+
 ---Whether a completion menu (nvim-cmp, blink-cmp, or the builtin popup menu)
 ---is currently visible.
 ---@return boolean

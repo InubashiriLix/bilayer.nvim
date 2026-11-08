@@ -206,7 +206,7 @@ return {
             local details = assert(suggestion_mark(module, bufnr))
             local last_line = details.virt_lines[#details.virt_lines]
             helpers.expect_equal(last_line[1][1], '    second')
-            helpers.expect_equal(last_line[2][1], '  <leader>ar to fix')
+            helpers.expect_equal(last_line[2][1], '  Esc <leader>ar to fix')
 
             teardown(module, bufnr)
         end,

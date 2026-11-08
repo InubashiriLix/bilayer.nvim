@@ -136,7 +136,25 @@ return {
             deliver_suggestion(module, backend, 'return a + b')
 
             local text = assert(preview_text(module, bufnr))
-            helpers.expect_match(text, '<leader>ar to fix')
+            helpers.expect_match(text, 'Esc <leader>ar to fix')
+
+            teardown(module, bufnr)
+        end,
+    },
+    {
+        name = 'a key that also works in insert mode is named without an Escape',
+        run = function()
+            local module, backend = setup {
+                duet = { repair = { keymap = '<A-r>' } },
+            }
+            local bufnr = helpers.create_buffer({ 'def add(a, b):', '    ' }, { 2, 4 })
+
+            set_error(bufnr, 1)
+            deliver_suggestion(module, backend, 'return a + b')
+
+            local text = assert(preview_text(module, bufnr))
+            helpers.expect_match(text, '<A%-r> to fix')
+            helpers.expect_falsy(text:find('Esc', 1, true))
 
             teardown(module, bufnr)
         end,
