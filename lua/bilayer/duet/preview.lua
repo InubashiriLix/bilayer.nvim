@@ -216,6 +216,122 @@ local function render_cursor_on_unchanged_line(bufnr, state, hunks, cursor_char)
     })
 end
 
+-- The small box that names the keys which take or drop the preview.
+local hint = {
+    ---@type integer?
+    bufnr = nil,
+    ---@type integer?
+    target = nil,
+    ---@type integer?
+    winid = nil,
+    ---@type string?
+    drawn = nil,
+}
+
+---The keys that apply or discard the preview, written as one line.
+---@return string
+local function hint_text()
+    local keymap = require('bilayer').config.duet.preview.keymap or {}
+
+    local apply = keymap.apply and (keymap.apply .. ' apply') or ':Bilayer duet apply'
+    local dismiss = keymap.dismiss and (keymap.dismiss .. ' dismiss') or ':Bilayer duet dismiss'
+
+    return ' ' .. apply .. '   ' .. dismiss
+end
+
+---Close the box that names the keys.
+function M.hide_hint()
+    if hint.winid and api.nvim_win_is_valid(hint.winid) then
+        api.nvim_win_close(hint.winid, true)
+    end
+
+    hint.winid = nil
+    hint.drawn = nil
+end
+
+---How many screen lines the preview takes below the cursor line, counting it.
+---@param bufnr integer
+---@return integer
+local function rows_below_cursor(bufnr)
+    local cursor_row = api.nvim_win_get_cursor(0)[1] - 1
+    local bottom = cursor_row
+
+    for _, mark in ipairs(api.nvim_buf_get_extmarks(bufnr, M.ns_id, 0, -1, { details = true })) do
+        local row, details = mark[2], mark[4]
+        local extra = 0
+        if details and details.virt_lines and not details.virt_lines_above then
+            extra = #details.virt_lines
+        end
+        bottom = math.max(bottom, row + extra)
+    end
+
+    return bottom - cursor_row + 1
+end
+
+---Draw the keys for the preview in a small box under it.
+---@param bufnr integer
+---@param state table
+local function update_hint(bufnr, state)
+    if not M.is_visible(bufnr, state) then
+        M.hide_hint()
+        return
+    end
+
+    local text = hint_text()
+    local candidates = require 'bilayer.candidates'
+    local room = api.nvim_win_get_height(0) - vim.fn.winline()
+    local row, anchor =
+        candidates.place(candidates.menu_rows_below_cursor(hint.winid), rows_below_cursor(bufnr), 1, room)
+
+    local signature = ('%s|%d|%s'):format(text, row, anchor)
+
+    -- Nothing changed since the last draw, and redrawing a float makes it
+    -- flicker.
+    if hint.drawn == signature and hint.winid and api.nvim_win_is_valid(hint.winid) then
+        return
+    end
+
+    local bufnr_hint = hint.bufnr
+    if not bufnr_hint or not api.nvim_buf_is_valid(bufnr_hint) then
+        bufnr_hint = api.nvim_create_buf(false, true)
+        vim.bo[bufnr_hint].bufhidden = 'hide'
+        hint.bufnr = bufnr_hint
+    end
+
+    vim.bo[bufnr_hint].modifiable = true
+    api.nvim_buf_set_lines(bufnr_hint, 0, -1, false, { text })
+    vim.bo[bufnr_hint].modifiable = false
+    hint.target = bufnr
+
+    local win_config = {
+        relative = 'cursor',
+        row = row,
+        col = 0,
+        width = vim.fn.strdisplaywidth(text),
+        height = 1,
+        anchor = anchor,
+        style = 'minimal',
+        border = 'none',
+        focusable = false,
+        noautocmd = true,
+        zindex = 60,
+    }
+
+    local winid = hint.winid
+    if winid and api.nvim_win_is_valid(winid) then
+        api.nvim_win_set_config(winid, win_config)
+    else
+        hint.winid = api.nvim_open_win(bufnr_hint, false, win_config)
+        winid = hint.winid
+    end
+
+    local candidates_options = require('bilayer').config.virtualtext.candidates or {}
+    vim.wo[winid].winblend = candidates_options.blend or 20
+    vim.wo[winid].winhl = 'Normal:BilayerVirtualTextHint'
+
+    hint.drawn = signature
+end
+
 function M.clear(bufnr, state)
     if not state then
         return
@@ -226,6 +342,9 @@ function M.clear(bufnr, state)
     end
 
     state.extmark_ids = nil
+
+    M.hide_hint()
+    require('bilayer.virtualtext').show_current_line_blame('preview:' .. bufnr)
 end
 
 function M.render(bufnr, state)
@@ -241,14 +360,22 @@ function M.render(bufnr, state)
         if not state.proposed_cursor then
             utils.notify('Bilayer duet predicts no text changes.', 'warn', vim.log.levels.WARN)
         end
-        return
+    else
+        for _, hunk in ipairs(hunks) do
+            render_hunk(bufnr, state, hunk, cursor_char)
+        end
+
+        render_cursor_on_unchanged_line(bufnr, state, hunks, cursor_char)
     end
 
-    for _, hunk in ipairs(hunks) do
-        render_hunk(bufnr, state, hunk, cursor_char)
+    if M.is_visible(bufnr, state) then
+        -- The blame sits at the end of the lines the preview writes on, where
+        -- the two would run together.
+        require('bilayer.virtualtext').hide_current_line_blame('preview:' .. bufnr)
+        update_hint(bufnr, state)
+    else
+        M.hide_hint()
     end
-
-    render_cursor_on_unchanged_line(bufnr, state, hunks, cursor_char)
 end
 
 function M.is_visible(bufnr, state)

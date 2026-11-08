@@ -322,6 +322,20 @@ function M.setup()
             })
         end
     end
+    local preview_keymap = config.duet.preview.keymap or {}
+    for _, entry in ipairs {
+        { preview_keymap.apply, 'apply' },
+        { preview_keymap.dismiss, 'dismiss' },
+    } do
+        if entry[1] then
+            for _, mode in ipairs { 'n', 'i' } do
+                vim.keymap.set(mode, entry[1], action[entry[2]], {
+                    desc = 'Bilayer duet ' .. entry[2] .. ' prediction',
+                })
+            end
+        end
+    end
+
     if #config.duet.auto_trigger.auto_trigger_ft > 0 then
         api.nvim_create_autocmd('FileType', {
             pattern = config.duet.auto_trigger.auto_trigger_ft,
@@ -341,10 +355,32 @@ function M.setup()
         desc = '[bilayer.duet] clear preview and schedule auto trigger on text change',
     })
 
+    api.nvim_create_autocmd('BufLeave', {
+        group = M.augroup,
+        callback = function(info)
+            preview.hide_hint()
+            require('bilayer.virtualtext').show_current_line_blame('preview:' .. info.buf)
+        end,
+        desc = '[bilayer.duet] put the current-line blame back when the preview buffer is left',
+    })
+
+    api.nvim_create_autocmd('BufEnter', {
+        group = M.augroup,
+        callback = function(info)
+            local state = internal.states[info.buf]
+            if state and preview.is_visible(info.buf, state) then
+                preview.render(info.buf, state)
+            end
+        end,
+        desc = '[bilayer.duet] draw the preview again when its buffer comes back',
+    })
+
     api.nvim_create_autocmd('BufWipeout', {
         group = M.augroup,
         callback = function(info)
             internal.states[info.buf] = nil
+            preview.hide_hint()
+            require('bilayer.virtualtext').show_current_line_blame('preview:' .. info.buf)
         end,
         desc = '[bilayer.duet] clear state on buf wipeout',
     })

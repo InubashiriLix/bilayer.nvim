@@ -17,6 +17,85 @@ if vim.tbl_isempty(api.nvim_get_hl(0, { name = 'BilayerVirtualTextHint' })) then
     api.nvim_set_hl(0, 'BilayerVirtualTextHint', { link = 'NonText' })
 end
 
+-- gitsigns draws its current-line blame at the end of the line, where a
+-- suggestion would run into it. The blame is switched off while a Bilayer
+-- overlay needs the line, and switched back on once the last one is gone.
+local blame = {
+    ---@type table<string, true>
+    owners = {},
+    ---@type boolean?
+    was_enabled = nil,
+}
+
+---The module that draws the blame, when gitsigns is installed and set up.
+---@return table?
+local function gitsigns_module()
+    if package.loaded.gitsigns == nil then
+        return nil
+    end
+
+    local ok, gitsigns = pcall(require, 'gitsigns')
+    if ok and type(gitsigns) == 'table' and type(gitsigns.toggle_current_line_blame) == 'function' then
+        return gitsigns
+    end
+
+    return nil
+end
+
+---Whether gitsigns has its current-line blame switched on.
+---@return boolean
+local function blame_enabled()
+    local ok, module = pcall(require, 'gitsigns.config')
+    if not ok or type(module) ~= 'table' or type(module.config) ~= 'table' then
+        return false
+    end
+    return module.config.current_line_blame == true
+end
+
+---Whether gitsigns draws its blame on the cursor line right now.
+---@return boolean
+function M.gitsigns_blame_visible()
+    local ns = api.nvim_create_namespace 'gitsigns_blame'
+    local mark = api.nvim_buf_get_extmark_by_id(0, ns, 1, {})
+    return mark[1] == api.nvim_win_get_cursor(0)[1] - 1
+end
+
+---Switch the current-line blame off while `owner` needs the line.
+---@param owner string
+function M.hide_current_line_blame(owner)
+    if blame.owners[owner] then
+        return
+    end
+    blame.owners[owner] = true
+
+    local gitsigns = gitsigns_module()
+    if not gitsigns or not blame_enabled() then
+        return
+    end
+
+    blame.was_enabled = true
+    pcall(gitsigns.toggle_current_line_blame, false)
+end
+
+---Switch the current-line blame back on once no owner needs it hidden.
+---@param owner string
+function M.show_current_line_blame(owner)
+    if not blame.owners[owner] then
+        return
+    end
+    blame.owners[owner] = nil
+
+    if next(blame.owners) ~= nil or not blame.was_enabled then
+        return
+    end
+
+    blame.was_enabled = nil
+    local gitsigns = gitsigns_module()
+    if gitsigns then
+        pcall(gitsigns.toggle_current_line_blame, true)
+    end
+end
+
 local internal = {
     augroup = M.augroup,
     ns_id = M.ns_id,
@@ -370,6 +449,7 @@ local function clear_preview()
     internal.candidates_pending = false
 
     api.nvim_buf_del_extmark(0, internal.ns_id, internal.extmark_id)
+    M.show_current_line_blame 'suggestion'
     hide_candidates()
     hide_accept_hint()
 end
@@ -468,6 +548,7 @@ local function update_preview(ctx)
     local show_on_completion_menu = require('bilayer').config.virtualtext.show_on_completion_menu
 
     if not suggestion or #display_lines == 0 or (not show_on_completion_menu and utils.completion_menu_visible()) then
+        M.show_current_line_blame 'suggestion'
         hide_candidates()
         hide_accept_hint()
         return
@@ -477,6 +558,7 @@ local function update_preview(ctx)
     local typed_text = typed and table.concat(typed, '\n') or ''
 
     if not M.should_display(suggestion, get_text_after_cursor(#display_lines), typed_text) then
+        M.show_current_line_blame 'suggestion'
         hide_candidates()
         hide_accept_hint()
         return
@@ -485,6 +567,7 @@ local function update_preview(ctx)
     -- This exact suggestion was dismissed here, and nothing has changed since.
     local dismissed = ctx.dismissed
     if dismissed and dismissed.text == suggestion and dismissed.key == position_key(api.nvim_get_current_buf()) then
+        M.show_current_line_blame 'suggestion'
         hide_candidates()
         hide_accept_hint()
         return
@@ -544,6 +627,12 @@ local function update_preview(ctx)
     extmark.hl_mode = 'replace'
 
     api.nvim_buf_set_extmark(0, internal.ns_id, cursor_line - 1, cursor_col - 1, extmark)
+
+    -- gitsigns draws its blame at the end of this line, where it would run
+    -- into the suggestion.
+    if M.gitsigns_blame_visible() then
+        M.hide_current_line_blame 'suggestion'
+    end
 
     if not ctx.shown_choices[suggestion] then
         ctx.shown_choices[suggestion] = true

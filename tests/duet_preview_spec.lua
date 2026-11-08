@@ -89,6 +89,7 @@ return {
             })
             helpers.expect_truthy(preview.is_visible(bufnr, state))
 
+            preview.clear(bufnr, state)
             helpers.delete_buffer(bufnr)
         end,
     },

@@ -273,6 +273,10 @@ if vim.fn.has 'win32' == 1 and vim.fn.executable 'diff' ~= 1 then
     default_diff_program = { 'git', 'diff', '--no-index', '--no-color', '--no-ext-diff', '--no-textconv' }
 end
 
+---@class bilayer.DuetPreview
+---@field cursor string
+---@field keymap { apply: false|string, dismiss: false|string } keymaps that apply or discard the preview; false shows the commands instead
+
 ---@class bilayer.DuetConfig
 ---@field provider string
 ---@field request_timeout integer
@@ -281,8 +285,8 @@ end
 ---@field non_editable_region bilayer.DuetNonEditableRegion
 ---@field recent_edits bilayer.DuetRecentEdits
 ---@field repair bilayer.DuetRepair
+---@field preview bilayer.DuetPreview
 ---@field markers { editable_region_start: string, editable_region_end: string, cursor_position: string }
----@field preview { cursor: string }
 ---@field provider_options table<string, table>
 local M = {
     provider = 'gemini',
@@ -355,6 +359,12 @@ local M = {
     markers = vim.deepcopy(default_markers),
     preview = {
         cursor = '\u{f246}',
+        -- Keys that apply or discard the preview. They are bound in normal and
+        -- insert mode when set; false shows the commands in the hint box.
+        keymap = {
+            apply = false,
+            dismiss = false,
+        },
     },
     provider_options = {
         openai = make_openai_options(),
