@@ -16,7 +16,7 @@ Bilayer。对照评测台量下来，补全注入上下文没量出收益（功�
 ## 代码在哪
 
 - 仓库根：`/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim`
-- 分支：`feat/lsp-context`，比 `origin/main`（`50bf63b`）多 81 个提交
+- 分支：`feat/lsp-context`，比 `origin/main`（`50bf63b`）多 80 来个提交
 - 所有提交都在本地，没有推送
 
 ## 改名成 Bilayer
