@@ -31,7 +31,7 @@ local function setup(overrides)
         throttle = 0,
         virtualtext = {
             auto_trigger_ft = {},
-            hint = { enable = false },
+            accept_hint = { enable = false },
             trigger = { debounce_ms = 0, retry_ms = 20, retry_max = 3 },
         },
     }, overrides or {}))

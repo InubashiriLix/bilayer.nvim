@@ -62,7 +62,7 @@ local function setup(overrides)
         after_cursor_filter_length = 0,
         virtualtext = {
             auto_trigger_ft = {},
-            hint = { enable = false },
+            accept_hint = { enable = false },
             trigger = { debounce_ms = 0 },
         },
     }, overrides or {}))
@@ -140,7 +140,7 @@ return {
 
             helpers.expect_equal(
                 preview_text(module, bufnr),
-                'first line\nsecond line',
+                'first line\n    second line',
                 'the suggestion should show its first two lines only'
             )
 
@@ -148,11 +148,11 @@ return {
         end,
     },
     {
-        name = 'the accept hint is shown with the first suggestion only',
+        name = 'the accept key is not appended to the suggestion text',
         run = function()
             local module, backend = setup {
                 virtualtext = {
-                    hint = { enable = true, once_per_session = true },
+                    accept_hint = { enable = true },
                     keymap = { accept = '<C-y>' },
                 },
             }
@@ -161,14 +161,8 @@ return {
             request_suggestion(module, backend, 1)
             backend.callbacks[1] { 'return a + b' }
 
-            local first = assert(preview_text(module, bufnr))
-            helpers.expect_match(first, '<C%-y> to accept', 'the first suggestion should name the accept key')
-
-            request_suggestion(module, backend, 2)
-            backend.callbacks[2] { 'return a - b' }
-
-            local later = assert(preview_text(module, bufnr))
-            helpers.expect_falsy(later:find('to accept', 1, true), 'the hint should not be shown again')
+            local text = assert(preview_text(module, bufnr))
+            helpers.expect_falsy(text:find('to accept', 1, true), 'the keys belong in their own box')
 
             teardown(module, { bufnr }, { '<C-y>' })
         end,

@@ -98,6 +98,7 @@ end
 ---@field max_width? integer Longest the window may get, in cells.
 ---@field blend? integer How much of what is under it shows through, 0 to 100.
 ---@field keys? { next?: string, prev?: string, accept?: string }
+---@field exclude? integer A float of another module to leave out when finding room.
 
 ---@param view bilayer.CandidatesView
 ---@return string[] lines
@@ -161,8 +162,9 @@ end
 ---The row just below the cursor line is one, and zero means no menu covers a
 ---row there. A completion menu starts at the cursor, so a float that starts
 ---above the cursor line or further down is not taken for one.
+---@param exclude? integer Another float to leave out as well as the list itself.
 ---@return integer
-function M.menu_rows_below_cursor()
+function M.menu_rows_below_cursor(exclude)
     local cursor_row = api.nvim_win_get_position(0)[1] + vim.fn.winline() - 1
     local occupied = 0
 
@@ -192,7 +194,7 @@ function M.menu_rows_below_cursor()
     for _, win in ipairs(api.nvim_list_wins()) do
         -- The list itself is a float under the cursor, and it must not make
         -- room for itself on every redraw.
-        if win ~= state.winid then
+        if win ~= state.winid and win ~= exclude then
             local config = api.nvim_win_get_config(win)
             local top = api.nvim_win_get_position(win)[1] - cursor_row
             local border_rows = config.border and config.border ~= 'none' and config.border ~= '' and 2 or 0
@@ -261,7 +263,7 @@ function M.show(view)
     local height = #lines
     local below = view.below or 0
     local room = api.nvim_win_get_height(0) - vim.fn.winline()
-    local row, anchor = M.place(M.menu_rows_below_cursor(), below, height, room)
+    local row, anchor = M.place(M.menu_rows_below_cursor(view.exclude), below, height, room)
 
     local signature = table.concat(lines, '\n')
     signature = signature .. '|' .. tostring(selected_row) .. '|' .. tostring(width)

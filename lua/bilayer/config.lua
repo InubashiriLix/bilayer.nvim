@@ -285,13 +285,10 @@ local M = {
             -- How many times to look again before waiting for the next edit.
             retry_max = 10,
         },
-        hint = {
-            -- Append the accept key to the first suggestion so that it is
-            -- clear how to take it.
+        -- A small box under the suggestion that names the keys which take it.
+        accept_hint = {
+            -- Draw the box while a suggestion is visible.
             enable = true,
-            -- Show the hint only once per session instead of on every
-            -- suggestion.
-            once_per_session = true,
         },
         -- A list of the other answers the model can give at the cursor.
         candidates = {

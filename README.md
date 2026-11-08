@@ -717,13 +717,12 @@ default_config = {
             -- Skip the request while the cursor sits inside a word.
             skip_in_identifier = true,
         },
-        hint = {
-            -- Append the accept key to the first suggestion so that it is
-            -- clear how to take it.
+        -- A semi-transparent box under the suggestion that names the keys
+        -- that take it or throw it away.
+        accept_hint = {
+            -- Draw the box while a suggestion is shown. It goes under the
+            -- completion menu and stays away while the answer list is open.
             enable = true,
-            -- Show the hint only once per session instead of on every
-            -- suggestion.
-            once_per_session = true,
         },
         -- A list of the other answers the model can give at the cursor.
         candidates = {

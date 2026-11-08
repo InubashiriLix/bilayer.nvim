@@ -30,7 +30,6 @@ local internal = {
     hold_until_key = nil,
     retry_count = 0,
     accepted_at = nil,
-    hint_shown = false,
     streaming = false,
     candidates_pending = false,
     candidates_request_id = 0,
@@ -243,6 +242,128 @@ local function hide_candidates()
     clear_list_keymaps()
 end
 
+-- The small box that names the keys for the suggestion on screen.
+local hint = {
+    ---@type integer?
+    bufnr = nil,
+    ---@type integer?
+    winid = nil,
+    ---@type string?
+    drawn = nil,
+}
+
+---The keys that take or dismiss a suggestion, written as one line.
+---@return string?
+local function accept_hint_text()
+    local keymap = require('bilayer').config.virtualtext.keymap
+
+    local parts = {}
+    for _, entry in ipairs {
+        { keymap.accept, 'accept' },
+        { keymap.accept_word, 'word' },
+        { keymap.accept_line, 'line' },
+        { keymap.dismiss, 'dismiss' },
+    } do
+        if entry[1] then
+            table.insert(parts, ('%s %s'):format(entry[1], entry[2]))
+        end
+    end
+
+    if #parts == 0 then
+        return nil
+    end
+
+    return ' ' .. table.concat(parts, '   ')
+end
+
+local function hide_accept_hint()
+    if hint.winid and api.nvim_win_is_valid(hint.winid) then
+        api.nvim_win_close(hint.winid, true)
+    end
+
+    hint.winid = nil
+    hint.drawn = nil
+end
+
+---Draw the keys for the suggestion in a small box under it.
+---
+---The list of answers names the same keys in its footer, so the box is left
+---out while the list is open.
+---@param lines integer How many screen lines the suggestion takes.
+local function update_accept_hint(lines)
+    local config = require('bilayer').config
+    local options = config.virtualtext.accept_hint
+
+    if not options or not options.enable or candidates.is_open() then
+        hide_accept_hint()
+        return
+    end
+
+    local text = accept_hint_text()
+    if not text then
+        hide_accept_hint()
+        return
+    end
+
+    local room = api.nvim_win_get_height(0) - vim.fn.winline()
+    local row, anchor = candidates.place(candidates.menu_rows_below_cursor(hint.winid), lines, 1, room)
+
+    -- A menu near the bottom of the window is drawn above the cursor line,
+    -- where the box cannot measure it. Leave the box out instead of covering
+    -- the menu.
+    if anchor == 'SW' and utils.completion_menu_visible() then
+        hide_accept_hint()
+        return
+    end
+
+    local signature = ('%s|%d|%s'):format(text, row, anchor)
+
+    -- Nothing changed since the last draw, and redrawing a float makes it
+    -- flicker.
+    if hint.drawn == signature and hint.winid and api.nvim_win_is_valid(hint.winid) then
+        return
+    end
+
+    local bufnr = hint.bufnr
+    if not bufnr or not api.nvim_buf_is_valid(bufnr) then
+        bufnr = api.nvim_create_buf(false, true)
+        vim.bo[bufnr].bufhidden = 'hide'
+        hint.bufnr = bufnr
+    end
+
+    vim.bo[bufnr].modifiable = true
+    api.nvim_buf_set_lines(bufnr, 0, -1, false, { text })
+    vim.bo[bufnr].modifiable = false
+
+    local win_config = {
+        relative = 'cursor',
+        row = row,
+        col = 0,
+        width = vim.fn.strdisplaywidth(text),
+        height = 1,
+        anchor = anchor,
+        style = 'minimal',
+        border = 'none',
+        focusable = false,
+        noautocmd = true,
+        zindex = 60,
+    }
+
+    local winid = hint.winid
+    if winid and api.nvim_win_is_valid(winid) then
+        api.nvim_win_set_config(winid, win_config)
+    else
+        hint.winid = api.nvim_open_win(bufnr, false, win_config)
+        winid = hint.winid
+    end
+
+    local candidates_options = config.virtualtext.candidates or {}
+    vim.wo[winid].winblend = candidates_options.blend or 20
+    vim.wo[winid].winhl = 'Normal:BilayerVirtualTextHint'
+
+    hint.drawn = signature
+end
+
 local function clear_preview()
     -- A batch still on its way belongs to the suggestion that is going away.
     internal.candidates_request_id = internal.candidates_request_id + 1
@@ -250,6 +371,7 @@ local function clear_preview()
 
     api.nvim_buf_del_extmark(0, internal.ns_id, internal.extmark_id)
     hide_candidates()
+    hide_accept_hint()
 end
 
 -- Stop the request the plugin is waiting for. Nothing it still delivers can
@@ -347,6 +469,7 @@ local function update_preview(ctx)
 
     if not suggestion or #display_lines == 0 or (not show_on_completion_menu and utils.completion_menu_visible()) then
         hide_candidates()
+        hide_accept_hint()
         return
     end
 
@@ -355,6 +478,7 @@ local function update_preview(ctx)
 
     if not M.should_display(suggestion, get_text_after_cursor(#display_lines), typed_text) then
         hide_candidates()
+        hide_accept_hint()
         return
     end
 
@@ -362,6 +486,7 @@ local function update_preview(ctx)
     local dismissed = ctx.dismissed
     if dismissed and dismissed.text == suggestion and dismissed.key == position_key(api.nvim_get_current_buf()) then
         hide_candidates()
+        hide_accept_hint()
         return
     end
 
@@ -381,15 +506,6 @@ local function update_preview(ctx)
         table.insert(suffix, { ' ' .. annot, 'BilayerVirtualText' })
     end
 
-    local hint_config = require('bilayer').config.virtualtext.hint
-    local accept_key = require('bilayer').config.virtualtext.keymap.accept
-    if hint_config.enable and accept_key and not internal.hint_shown then
-        table.insert(suffix, { ('  %s to accept'):format(accept_key), 'BilayerVirtualTextHint' })
-        if hint_config.once_per_session then
-            internal.hint_shown = true
-        end
-    end
-
     -- The line has a problem the repair command would take: say which key
     -- reaches it while the cursor is still where the problem is.
     if repair_wanted() then
@@ -405,10 +521,19 @@ local function update_preview(ctx)
         virt_text_pos = 'inline',
     }
 
+    -- The continuation lines are drawn from the left edge of the text area,
+    -- while the first line starts at the cursor. Pad each one to the cursor
+    -- column, but not past the indentation it already carries: a suggestion
+    -- written with absolute indentation should not be indented twice.
+    local cursor_width = vim.fn.strdisplaywidth(api.nvim_get_current_line():sub(1, cursor_col - 1))
+
     if #display_lines > 1 then
         extmark.virt_lines = {}
         for i = 2, #display_lines do
-            extmark.virt_lines[i - 1] = { { display_lines[i], 'BilayerVirtualText' } }
+            local line = display_lines[i]
+            local leading = line:match '^[ \t]*' or ''
+            local padding = math.max(cursor_width - vim.fn.strdisplaywidth(leading), 0)
+            extmark.virt_lines[i - 1] = { { string.rep(' ', padding) .. line, 'BilayerVirtualText' } }
         end
 
         vim.list_extend(extmark.virt_lines[#display_lines - 1], suffix)
@@ -427,6 +552,7 @@ local function update_preview(ctx)
     ctx.last_pos = api.nvim_win_get_cursor(0)
 
     M.update_candidates(ctx, #display_lines)
+    update_accept_hint(#display_lines)
 end
 
 ---@param ctx? bilayer.VirtualtextSuggestionContext
@@ -470,6 +596,7 @@ function M.update_candidates(ctx, lines)
         max_width = options.max_width,
         blend = options.blend,
         keys = options.keys and config.virtualtext.keymap or nil,
+        exclude = hint.winid,
     }
 
     set_list_keymaps()

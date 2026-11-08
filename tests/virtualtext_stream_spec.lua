@@ -86,7 +86,7 @@ local function setup_stream(overrides)
         after_cursor_filter_length = 0,
         virtualtext = {
             auto_trigger_ft = {},
-            hint = { enable = false },
+            accept_hint = { enable = false },
             trigger = { debounce_ms = 0 },
         },
     }, overrides or {}))
