@@ -1,6 +1,8 @@
 -- A backend that never answers, and the plugin giving up on it.
 local helpers = require 'tests.helpers'
 
+local diagnostic_namespace = vim.api.nvim_create_namespace 'bilayer_unanswered_spec'
+
 ---@class UnansweredBackend
 ---@field requests integer
 ---@field callbacks fun(items: string[]?)[]
@@ -84,6 +86,56 @@ return {
             module.action.dismiss()
             helpers.delete_buffer(bufnr)
             vim.opt.virtualedit = ''
+        end,
+    },
+    {
+        name = 'the repair key works again after a repair that is never answered',
+        run = function()
+            helpers.setup_root_config {
+                unanswered_timeout_ms = 20,
+                recent_edits = { enabled = false },
+                duet = {
+                    provider = 'fake',
+                    repair = { keymap = false },
+                },
+            }
+
+            local requests = 0
+            package.loaded['bilayer.duet.backends.fake'] = {
+                complete = function()
+                    requests = requests + 1
+                end,
+            }
+
+            local duet = helpers.reload 'bilayer.duet'
+            local bufnr = helpers.create_buffer({ 'def add(a, b):', '    ' }, { 2, 4 })
+
+            vim.diagnostic.set(diagnostic_namespace, bufnr, {
+                {
+                    lnum = 1,
+                    col = 0,
+                    end_lnum = 1,
+                    end_col = 1,
+                    severity = vim.diagnostic.severity.ERROR,
+                    message = 'x',
+                },
+            })
+
+            duet.action.repair()
+            helpers.expect_equal(requests, 1, 'the repair should be requested')
+
+            duet.action.repair()
+            helpers.expect_equal(requests, 1, 'a repair already in flight should not be started again')
+
+            -- Once the plugin has given up on the answer, the key repairs again
+            -- instead of staying blocked for the rest of the session.
+            vim.wait(120)
+
+            duet.action.repair()
+            helpers.expect_equal(requests, 2, 'the repair key should work again after giving up')
+
+            helpers.delete_buffer(bufnr)
+            vim.diagnostic.reset(diagnostic_namespace)
         end,
     },
 }
