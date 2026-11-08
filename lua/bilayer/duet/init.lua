@@ -322,19 +322,6 @@ function M.setup()
             })
         end
     end
-    local preview_keymap = config.duet.preview.keymap or {}
-    for _, entry in ipairs {
-        { preview_keymap.apply, 'apply' },
-        { preview_keymap.dismiss, 'dismiss' },
-    } do
-        if entry[1] then
-            for _, mode in ipairs { 'n', 'i' } do
-                vim.keymap.set(mode, entry[1], action[entry[2]], {
-                    desc = 'Bilayer duet ' .. entry[2] .. ' prediction',
-                })
-            end
-        end
-    end
 
     if #config.duet.auto_trigger.auto_trigger_ft > 0 then
         api.nvim_create_autocmd('FileType', {

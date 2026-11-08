@@ -1,4 +1,4 @@
--- The box that names the keys for a duet preview, and the blame it covers.
+-- The box that names the keys for a duet preview, and the keys it binds.
 local helpers = require 'tests.helpers'
 
 local api = vim.api
@@ -11,7 +11,6 @@ local function setup(overrides)
         duet = {
             preview = {
                 cursor = '|',
-                keymap = { apply = '<M-a>', dismiss = '<M-d>' },
             },
         },
     }, overrides or {}))
@@ -52,11 +51,69 @@ local function cursor_screen_row()
     return api.nvim_win_get_position(0)[1] + vim.fn.winline() - 1
 end
 
+---Ask for a prediction and show the answer the test supplies.
+---
+---The virtualtext keymaps are set up the way the plugin does, so tests can see
+---which mapping wins while the preview is up.
+---@param overrides? table
+---@return table duet
+---@return integer bufnr
+local function predict(overrides)
+    setup(vim.tbl_deep_extend('force', {
+        duet = {
+            provider = 'fake',
+            editable_region = {
+                lines_before = 0,
+                lines_after = 0,
+                before_region_filter_length = 3,
+                after_region_filter_length = 3,
+            },
+        },
+    }, overrides or {}))
+
+    local pending
+    package.loaded['bilayer.duet.backends.fake'] = {
+        complete = function(_, callback)
+            pending = callback
+        end,
+    }
+
+    local duet = helpers.reload 'bilayer.duet'
+    duet.setup()
+    require('bilayer.virtualtext').setup()
+
+    local bufnr = helpers.create_buffer({ 'before', 'return 1', 'after' }, { 2, 8 })
+    duet.action.predict()
+
+    pending [[
+<editable_region>
+before
+return 42<cursor_position/>
+after
+</editable_region>
+]]
+
+    helpers.wait_until(function()
+        return duet.action.is_visible()
+    end, 1000, 'the preview should become visible')
+
+    return duet, bufnr
+end
+
+---@param keys string[]
+local function clear_completion_keymaps(keys)
+    for _, key in ipairs(keys) do
+        pcall(vim.keymap.del, 'i', key)
+    end
+end
+
 return {
     {
         name = 'the preview hint names the keys and goes away with the preview',
         run = function()
-            local preview = setup()
+            local preview = setup {
+                duet = { preview = { keymap = { apply = '<M-a>', dismiss = '<M-d>' } } },
+            }
             local bufnr = helpers.create_buffer({ 'alpha' }, { 1, 0 })
             local state = inserted_line_state()
 
@@ -182,20 +239,124 @@ return {
         end,
     },
     {
-        name = 'the configured preview keys are bound in normal and insert mode only when set',
+        name = 'the completion accept key applies a visible preview',
         run = function()
-            setup {
-                duet = { preview = { keymap = { apply = '<M-a>', dismiss = false } } },
+            local duet, bufnr = predict {
+                virtualtext = { keymap = { accept = '<C-y>', dismiss = '<C-x>' } },
+            }
+
+            local box = assert(hint_box(), 'the hint should be drawn')
+            helpers.expect_equal(box.lines, { ' <C-y> apply   <C-x> dismiss' })
+
+            local mapping = vim.fn.maparg('<C-y>', 'i', false, true)
+            helpers.expect_truthy(mapping.buffer, 'the key should be bound to the preview buffer')
+            helpers.expect_truthy(mapping.callback == duet.action.apply, 'the key should apply the preview')
+
+            mapping.callback()
+
+            helpers.expect_equal(api.nvim_buf_get_lines(bufnr, 0, -1, false), { 'before', 'return 42', 'after' })
+            helpers.expect_falsy(duet.action.is_visible(), 'the preview should be gone after applying it')
+
+            local completion = vim.fn.maparg('<C-y>', 'i', false, true)
+            helpers.expect_equal(completion.buffer, 0, 'the completion key should be back')
+            completion.callback()
+            helpers.expect_equal(
+                api.nvim_buf_get_lines(bufnr, 0, -1, false),
+                { 'before', 'return 42', 'after' },
+                'accepting with no suggestion should change nothing'
+            )
+
+            clear_completion_keymaps { '<C-y>', '<C-x>' }
+            helpers.delete_buffer(bufnr)
+        end,
+    },
+    {
+        name = 'the completion dismiss key dismisses a visible preview',
+        run = function()
+            local duet, bufnr = predict {
+                virtualtext = { keymap = { accept = '<C-y>', dismiss = '<C-x>' } },
+            }
+
+            local mapping = vim.fn.maparg('<C-x>', 'i', false, true)
+            helpers.expect_truthy(mapping.buffer, 'the key should be bound to the preview buffer')
+            helpers.expect_truthy(mapping.callback == duet.action.dismiss, 'the key should dismiss the preview')
+
+            mapping.callback()
+
+            helpers.expect_equal(
+                api.nvim_buf_get_lines(bufnr, 0, -1, false),
+                { 'before', 'return 1', 'after' },
+                'dismissing should leave the buffer alone'
+            )
+            helpers.expect_falsy(duet.action.is_visible(), 'the preview should be gone after dismissing it')
+            helpers.expect_equal(
+                vim.fn.maparg('<C-x>', 'i', false, true).buffer,
+                0,
+                'the completion key should be back'
+            )
+
+            clear_completion_keymaps { '<C-y>', '<C-x>' }
+            helpers.delete_buffer(bufnr)
+        end,
+    },
+    {
+        name = 'the preview keys are not bound until a preview is on screen',
+        run = function()
+            local preview = setup {
+                duet = { preview = { keymap = { apply = '<M-a>', dismiss = '<M-d>' } } },
             }
             local duet = helpers.reload 'bilayer.duet'
             duet.setup()
 
-            helpers.expect_truthy(vim.fn.maparg('<M-a>', 'n') ~= '', 'apply should be bound in normal mode')
-            helpers.expect_truthy(vim.fn.maparg('<M-a>', 'i') ~= '', 'apply should be bound in insert mode')
-            helpers.expect_equal(vim.fn.maparg('<M-d>', 'n'), '', 'an unset key should not be bound')
+            helpers.expect_equal(vim.fn.maparg('<M-a>', 'i'), '', 'the apply key should wait for a preview')
+            helpers.expect_equal(vim.fn.maparg('<M-d>', 'n'), '', 'the dismiss key should wait for a preview')
 
-            pcall(vim.keymap.del, 'n', '<M-a>')
-            pcall(vim.keymap.del, 'i', '<M-a>')
+            local bufnr = helpers.create_buffer({ 'alpha' }, { 1, 0 })
+            local state = inserted_line_state()
+
+            preview.render(bufnr, state)
+            helpers.expect_truthy(vim.fn.maparg('<M-a>', 'i', false, true).buffer)
+            helpers.expect_truthy(vim.fn.maparg('<M-d>', 'n', false, true).buffer)
+
+            preview.clear(bufnr, state)
+            helpers.expect_equal(vim.fn.maparg('<M-a>', 'i'), '', 'the apply key should go with the preview')
+            helpers.expect_equal(vim.fn.maparg('<M-d>', 'n'), '', 'the dismiss key should go with the preview')
+
+            helpers.delete_buffer(bufnr)
+        end,
+    },
+    {
+        name = 'an explicitly configured preview key wins over the completion key',
+        run = function()
+            local preview = setup {
+                duet = { preview = { keymap = { apply = '<M-a>' } } },
+                virtualtext = { keymap = { accept = '<C-y>' } },
+            }
+            local duet = helpers.reload 'bilayer.duet'
+            duet.setup()
+            require('bilayer.virtualtext').setup()
+
+            local bufnr = helpers.create_buffer({ 'alpha' }, { 1, 0 })
+            local state = inserted_line_state()
+            preview.render(bufnr, state)
+
+            local mapping = vim.fn.maparg('<M-a>', 'i', false, true)
+            helpers.expect_truthy(mapping.buffer, 'the configured key should be bound')
+            helpers.expect_truthy(mapping.callback == duet.action.apply, 'the configured key should apply the preview')
+            helpers.expect_equal(
+                vim.fn.maparg('<C-y>', 'i', false, true).buffer,
+                0,
+                'the completion key should keep its own mapping'
+            )
+
+            local box = assert(hint_box(), 'the hint should be drawn')
+            helpers.expect_equal(box.lines, { ' <M-a> apply   :Bilayer duet dismiss' })
+
+            preview.clear(bufnr, state)
+            helpers.expect_equal(vim.fn.maparg('<M-a>', 'i'), '', 'the configured key should go with the preview')
+
+            clear_completion_keymaps { '<C-y>' }
+            helpers.delete_buffer(bufnr)
         end,
     },
 }

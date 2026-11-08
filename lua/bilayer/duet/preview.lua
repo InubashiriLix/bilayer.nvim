@@ -228,15 +228,89 @@ local hint = {
     drawn = nil,
 }
 
+---@class bilayer.DuetPreviewKeys
+---@field apply? string
+---@field dismiss? string
+
+---The keys that apply or dismiss a preview.
+---
+---A key set in `duet.preview.keymap` is used as it is. An unset one falls back
+---to the matching key in `virtualtext.keymap`; false binds no key.
+---@return bilayer.DuetPreviewKeys
+function M.keys()
+    local config = require('bilayer').config
+    local preview_keymap = config.duet.preview.keymap or {}
+    local virtualtext_keymap = config.virtualtext.keymap or {}
+
+    local apply = preview_keymap.apply
+    if apply == nil then
+        apply = virtualtext_keymap.accept
+    end
+
+    local dismiss = preview_keymap.dismiss
+    if dismiss == nil then
+        dismiss = virtualtext_keymap.dismiss
+    end
+
+    return { apply = apply or nil, dismiss = dismiss or nil }
+end
+
 ---The keys that apply or discard the preview, written as one line.
 ---@return string
 local function hint_text()
-    local keymap = require('bilayer').config.duet.preview.keymap or {}
+    local keys = M.keys()
 
-    local apply = keymap.apply and (keymap.apply .. ' apply') or ':Bilayer duet apply'
-    local dismiss = keymap.dismiss and (keymap.dismiss .. ' dismiss') or ':Bilayer duet dismiss'
+    local apply = keys.apply and (keys.apply .. ' apply') or ':Bilayer duet apply'
+    local dismiss = keys.dismiss and (keys.dismiss .. ' dismiss') or ':Bilayer duet dismiss'
 
     return ' ' .. apply .. '   ' .. dismiss
+end
+
+---@class bilayer.DuetPreviewBinding
+---@field mode string
+---@field key string
+
+---Remove the preview keys bound for a buffer.
+---@param bufnr integer
+---@param state table
+local function unbind_keys(bufnr, state)
+    for _, binding in ipairs(state.bound_keys or {}) do
+        pcall(vim.keymap.del, binding.mode, binding.key, { buffer = bufnr })
+    end
+
+    state.bound_keys = nil
+end
+
+---Bind the keys that apply and dismiss this preview in its buffer, so they
+---last only as long as the preview.
+---@param bufnr integer
+---@param state table
+local function bind_keys(bufnr, state)
+    unbind_keys(bufnr, state)
+
+    local actions = require('bilayer.duet').action
+    local keys = M.keys()
+
+    ---@type bilayer.DuetPreviewBinding[]
+    local bindings = {}
+
+    for _, entry in ipairs {
+        { keys.apply, actions.apply, 'apply' },
+        { keys.dismiss, actions.dismiss, 'dismiss' },
+    } do
+        local key, action, name = entry[1], entry[2], entry[3]
+        if key then
+            for _, mode in ipairs { 'n', 'i' } do
+                vim.keymap.set(mode, key, action, {
+                    buffer = bufnr,
+                    desc = 'Bilayer duet ' .. name .. ' prediction',
+                })
+                table.insert(bindings, { mode = mode, key = key })
+            end
+        end
+    end
+
+    state.bound_keys = bindings
 end
 
 ---Close the box that names the keys.
@@ -343,6 +417,7 @@ function M.clear(bufnr, state)
 
     state.extmark_ids = nil
 
+    unbind_keys(bufnr, state)
     M.hide_hint()
     require('bilayer.virtualtext').show_current_line_blame('preview:' .. bufnr)
 end
@@ -372,8 +447,10 @@ function M.render(bufnr, state)
         -- The blame sits at the end of the lines the preview writes on, where
         -- the two would run together.
         require('bilayer.virtualtext').hide_current_line_blame('preview:' .. bufnr)
+        bind_keys(bufnr, state)
         update_hint(bufnr, state)
     else
+        unbind_keys(bufnr, state)
         M.hide_hint()
     end
 end

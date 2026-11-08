@@ -275,7 +275,7 @@ end
 
 ---@class bilayer.DuetPreview
 ---@field cursor string
----@field keymap { apply: false|string, dismiss: false|string } keymaps that apply or discard the preview; false shows the commands instead
+---@field keymap { apply: false|string|nil, dismiss: false|string|nil } keys that apply or discard the preview; nil uses the matching `virtualtext.keymap` key, false binds no key
 
 ---@class bilayer.DuetConfig
 ---@field provider string
@@ -359,12 +359,10 @@ local M = {
     markers = vim.deepcopy(default_markers),
     preview = {
         cursor = '\u{f246}',
-        -- Keys that apply or discard the preview. They are bound in normal and
-        -- insert mode when set; false shows the commands in the hint box.
-        keymap = {
-            apply = false,
-            dismiss = false,
-        },
+        -- Keys that apply or discard the preview. An unset key falls back to
+        -- the matching completion key in `virtualtext.keymap`; false keeps the
+        -- command in the hint box instead.
+        keymap = {},
     },
     provider_options = {
         openai = make_openai_options(),
