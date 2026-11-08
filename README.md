@@ -770,6 +770,10 @@ default_config = {
     -- Conversely, with streaming disabled (stream = false), a timeout
     -- occurring before the LLM returns results will yield no completion items.
     request_timeout = 3,
+    -- How long to wait for an answer before giving up on a request, in
+    -- milliseconds. The built-in backends let curl stop a request on its own
+    -- (see request_timeout); this covers a backend that never answers at all.
+    unanswered_timeout_ms = 20000,
     -- Command used to make HTTP requests.
     curl_cmd = 'curl',
     -- Extra arguments passed to curl (list of strings, or a function returning a list of strings).

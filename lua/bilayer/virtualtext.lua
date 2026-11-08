@@ -766,6 +766,17 @@ local function request_candidates(fresh)
     internal.candidates_pending = true
     update_preview(ctx)
 
+    -- A backend that never answers would leave the list saying it is still
+    -- fetching, and the keys that switch answers would never ask again.
+    vim.defer_fn(function()
+        if request_id ~= internal.candidates_request_id or not internal.candidates_pending then
+            return
+        end
+
+        internal.candidates_pending = false
+        update_preview(get_ctx())
+    end, config.unanswered_timeout_ms)
+
     local ok, err = pcall(provider.complete, context, function(data)
         -- A newer request has taken over, and this answer is about code the
         -- list no longer shows.

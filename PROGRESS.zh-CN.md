@@ -6,7 +6,7 @@
 
 ## 一句话现状
 
-在 `feat/lsp-context` 分支上做了 78 个本地提交，做的是三件事：LSP 上下文感知的
+在 `feat/lsp-context` 分支上做了 79 个本地提交，做的是三件事：LSP 上下文感知的
 补全、诊断感知的修复模式，以及补全的客户端行为（不该显示的建议不显示、结果按发出
 请求时的光标位置核对、接受和丢弃的键写出来、把其余答案列在光标处）。插件现在叫
 Bilayer。对照评测台量下来，补全注入上下文没量出收益（功能默认关闭、不作质量承诺）；
@@ -16,7 +16,7 @@ Bilayer。对照评测台量下来，补全注入上下文没量出收益（功�
 ## 代码在哪
 
 - 仓库根：`/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim`
-- 分支：`feat/lsp-context`，比 `origin/main`（`50bf63b`）多 78 个提交
+- 分支：`feat/lsp-context`，比 `origin/main`（`50bf63b`）多 79 个提交
 - 所有提交都在本地，没有推送
 
 ## 改名成 Bilayer
@@ -418,7 +418,6 @@ Supermaven 的接受不是插入，是**范围替换**：`supermaven-nvim` 的 `
 
 ## 还没做的
 
-- 自定义后端如果永远不调用自己的回调，没有 watchdog，请求会一直挂着
 - `bench/report.lua` 的结果结构里少一个 `got` 字段，现在是在 `bench/run.lua` 里绕过去的
 
 ## 文件地图

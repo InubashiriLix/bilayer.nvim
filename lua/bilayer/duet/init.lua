@@ -215,9 +215,26 @@ local function repair()
     internal.repair_in_flight = true
     api.nvim_echo({ { 'Bilayer: repairing diagnostics…', 'WarningMsg' } }, false, {})
 
+    -- A backend that never answers would keep the echo on screen and leave the
+    -- repair key ignored for the rest of the session.
+    local unanswered = vim.defer_fn(function()
+        if not internal.repair_in_flight then
+            return
+        end
+
+        internal.repair_in_flight = false
+        api.nvim_echo({ { '' } }, false, {})
+        utils.notify('Bilayer duet stopped waiting for an answer', 'warn', vim.log.levels.WARN)
+    end, require('bilayer').config.unanswered_timeout_ms)
+
     predict {
         diagnostic = target,
         on_done = function()
+            if unanswered and not unanswered:is_closing() then
+                unanswered:stop()
+                unanswered:close()
+            end
+
             internal.repair_in_flight = false
             api.nvim_echo({ { '' } }, false, {})
         end,
