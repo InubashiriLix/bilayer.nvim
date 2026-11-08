@@ -182,6 +182,9 @@ return {
             helpers.expect_equal(request.stream, false)
 
             -- While the answers are on their way the list says so.
+            -- Ctrl+n and Ctrl+p switch answers while the list is on screen.
+            helpers.expect_truthy(vim.fn.maparg('<C-n>', 'i', false, true).buffer, 'Ctrl+n should switch answers')
+
             local lines = assert(open_lines(candidates))
             helpers.expect_equal(#lines, 3)
             helpers.expect_match(lines[2], 'fetching')
@@ -277,6 +280,7 @@ return {
             module.action.dismiss()
 
             helpers.expect_falsy(candidates.winid(), 'dismissing the suggestion should close the list')
+            helpers.expect_equal(vim.fn.maparg('<C-n>', 'i'), '', 'Ctrl+n should go back to what it was')
 
             teardown(module, bufnr)
         end,
@@ -295,7 +299,7 @@ return {
             local lines = assert(open_lines(candidates))
             for _, line in ipairs(lines) do
                 helpers.expect_truthy(
-                    vim.fn.strdisplaywidth(line) <= 60,
+                    vim.fn.strdisplaywidth(line) <= 80,
                     ('a row of %d cells is too wide'):format(vim.fn.strdisplaywidth(line))
                 )
             end

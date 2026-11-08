@@ -215,9 +215,28 @@ local function stop_timer()
     end
 end
 
+local function set_list_keymaps()
+    for key, action in pairs { ['<C-n>'] = 'next', ['<C-p>'] = 'prev' } do
+        vim.keymap.set('i', key, function()
+            require('minuet.virtualtext').action[action]()
+        end, { buffer = true, desc = '[minuet.virtualtext] switch answer' })
+    end
+end
+
+local function clear_list_keymaps()
+    for _, key in ipairs { '<C-n>', '<C-p>' } do
+        pcall(vim.keymap.del, 'i', key, { buffer = true })
+    end
+end
+
+local function hide_candidates()
+    candidates.hide()
+    clear_list_keymaps()
+end
+
 local function clear_preview()
     api.nvim_buf_del_extmark(0, internal.ns_id, internal.extmark_id)
-    candidates.hide()
+    hide_candidates()
 end
 
 -- Stop reading an answer that is still arriving. Whatever comes next was
@@ -287,7 +306,7 @@ local function update_preview(ctx)
     local show_on_completion_menu = require('minuet').config.virtualtext.show_on_completion_menu
 
     if not suggestion or #display_lines == 0 or (not show_on_completion_menu and utils.completion_menu_visible()) then
-        candidates.hide()
+        hide_candidates()
         return
     end
 
@@ -295,14 +314,14 @@ local function update_preview(ctx)
     local typed_text = typed and table.concat(typed, '\n') or ''
 
     if not M.should_display(suggestion, get_text_after_cursor(#display_lines), typed_text) then
-        candidates.hide()
+        hide_candidates()
         return
     end
 
     -- This exact suggestion was dismissed here, and nothing has changed since.
     local dismissed = ctx.dismissed
     if dismissed and dismissed.text == suggestion and dismissed.key == position_key(api.nvim_get_current_buf()) then
-        candidates.hide()
+        hide_candidates()
         return
     end
 
@@ -380,12 +399,12 @@ function M.update_candidates(ctx, lines)
     local options = config.virtualtext.candidates
 
     if not options or not options.enable or not ctx.suggestions then
-        candidates.hide()
+        hide_candidates()
         return
     end
 
     if #ctx.suggestions <= 1 and not ctx.panel_open then
-        candidates.hide()
+        hide_candidates()
         return
     end
 
@@ -395,8 +414,11 @@ function M.update_candidates(ctx, lines)
         more = internal.candidates_pending and 1 or 0,
         below = lines,
         max_width = options.max_width,
+        blend = options.blend,
         keys = options.keys and config.virtualtext.keymap or nil,
     }
+
+    set_list_keymaps()
 end
 
 local advance

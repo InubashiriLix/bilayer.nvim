@@ -303,7 +303,9 @@ local M = {
             -- How many answers to keep at most.
             max = 4,
             -- Longest the list may get, in cells.
-            max_width = 60,
+            max_width = 80,
+            -- How much of what is under the list shows through, from 0 to 100.
+            blend = 20,
             -- Show the keys that switch and take an answer at the bottom of
             -- the list.
             keys = true,

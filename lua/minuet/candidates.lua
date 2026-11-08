@@ -65,13 +65,14 @@ local function first_line(suggestion)
 end
 
 ---@param keys? { next?: string, prev?: string, accept?: string }
+---@param count string
 ---@return string?
-local function footer_for(keys)
+local function footer_for(keys, count)
     if not keys then
         return nil
     end
 
-    local parts = {}
+    local parts = { count }
     if keys.next then
         table.insert(parts, keys.next .. ' next')
     end
@@ -95,6 +96,7 @@ end
 ---@field more? integer      How many candidates are still being fetched.
 ---@field below? integer     How many screen lines the suggestion takes.
 ---@field max_width? integer Longest the window may get, in cells.
+---@field blend? integer How much of what is under it shows through, 0 to 100.
 ---@field keys? { next?: string, prev?: string, accept?: string }
 
 ---@param view minuet.CandidatesView
@@ -118,7 +120,8 @@ local function compose(view)
     end
 
     local footer_row = nil
-    local footer = footer_for(view.keys)
+    local count = ('%d/%d'):format(view.selected or 1, #view.items + (view.more or 0))
+    local footer = footer_for(view.keys, count)
     if footer then
         footer_row = #lines
         table.insert(lines, footer)
@@ -163,8 +166,7 @@ function M.show(view)
     define_highlights()
 
     local lines, selected_row, footer_row = compose(view)
-    local max_width = view.max_width or 60
-    local total = #view.items + (view.more or 0)
+    local max_width = math.min(view.max_width or 80, vim.o.columns - 4)
 
     -- Fit every row to the window, then let the longest decide the width.
     local width = 0
@@ -215,9 +217,7 @@ function M.show(view)
         height = height,
         anchor = anchor,
         style = 'minimal',
-        border = 'rounded',
-        title = (' %d/%d '):format(view.selected or 1, total),
-        title_pos = 'center',
+        border = 'none',
         focusable = false,
         noautocmd = true,
         zindex = 60,
@@ -251,7 +251,8 @@ function M.show(view)
         winid = state.winid
     end
 
-    vim.wo[winid].winhl = 'Normal:MinuetCandidates,FloatBorder:MinuetCandidatesBorder'
+    vim.wo[winid].winhl = 'Normal:MinuetCandidates'
+    vim.wo[winid].winblend = view.blend or 20
 
     state.drawn = signature
 
