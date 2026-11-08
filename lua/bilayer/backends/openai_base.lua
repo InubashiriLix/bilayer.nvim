@@ -2,6 +2,9 @@ local M = {}
 local common = require 'bilayer.backends.common'
 local utils = require 'bilayer.utils'
 
+---Whether one request can bring several answers.
+M.returns_multiple = true
+
 function M.openai_get_text_fn_no_stream(json)
     return json.choices[1].message.content
 end
@@ -59,6 +62,7 @@ function M.complete_openai_base(options, context, callback)
     local data_file = utils.make_tmp_file(transformed_data.body)
 
     if data_file == nil then
+        callback()
         return
     end
 
@@ -190,6 +194,7 @@ function M.complete_openai_fim_base(options, get_text_fn, context, callback)
     local data_file = utils.make_tmp_file(transformed_data.body)
 
     if data_file == nil then
+        callback {}
         return
     end
 

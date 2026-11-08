@@ -2,6 +2,7 @@
 local M = {}
 local utils = require 'bilayer.utils'
 local candidates = require 'bilayer.candidates'
+local common = require 'bilayer.backends.common'
 local api = vim.api
 local uv = vim.uv or vim.loop
 
@@ -32,6 +33,10 @@ local internal = {
     hint_shown = false,
     streaming = false,
     candidates_pending = false,
+    candidates_request_id = 0,
+    -- Where the answer on screen or on its way was asked for.
+    ---@type { bufnr: integer, row: integer }?
+    request_position = nil,
 }
 
 -- Whether the editor is taking insert input right now, which is the only time
@@ -197,6 +202,7 @@ end
 ---@field dismissed? { text: string, key: string }
 ---@field panel_open? boolean
 ---@field want_next? boolean
+---@field candidates_notice_at? string Position where the user was last told there is nothing more to ask for.
 
 ---@param ctx bilayer.VirtualtextSuggestionContext
 local function reset_ctx(ctx)
@@ -207,6 +213,7 @@ local function reset_ctx(ctx)
     ctx.last_pos = nil
     ctx.panel_open = nil
     ctx.want_next = nil
+    ctx.candidates_notice_at = nil
 end
 
 local function stop_timer()
@@ -237,19 +244,26 @@ local function hide_candidates()
 end
 
 local function clear_preview()
+    -- A batch still on its way belongs to the suggestion that is going away.
+    internal.candidates_request_id = internal.candidates_request_id + 1
+    internal.candidates_pending = false
+
     api.nvim_buf_del_extmark(0, internal.ns_id, internal.extmark_id)
     hide_candidates()
 end
 
--- Stop reading an answer that is still arriving. Whatever comes next was
--- written for a buffer that no longer looks the way it did.
+-- Stop the request the plugin is waiting for. Nothing it still delivers can
+-- be used, and the process behind it is killed.
 local function abort_stream()
-    if not internal.streaming then
-        return
-    end
-
     internal.streaming = false
     internal.current_completion_timestamp = 0
+    internal.candidates_pending = false
+    internal.request_position = nil
+
+    -- A batch still on its way belongs to the answer that is going away.
+    internal.candidates_request_id = internal.candidates_request_id + 1
+
+    common.terminate_all_jobs()
 end
 
 ---@param ctx? bilayer.VirtualtextSuggestionContext
@@ -419,6 +433,11 @@ end
 local function cleanup(ctx)
     ctx = ctx or get_ctx()
     stop_timer()
+
+    -- The suggestion is going away for good, so the request behind it is
+    -- stopped and its late answers are ignored.
+    abort_stream()
+
     reset_ctx(ctx)
     clear_preview()
 end
@@ -486,6 +505,21 @@ local function request_candidates(fresh)
 
     local bufnr = api.nvim_get_current_buf()
     local row, col = unpack(api.nvim_win_get_cursor(0))
+    internal.request_position = { bufnr = bufnr, row = row }
+
+    local provider = require('bilayer.backends.' .. config.provider)
+
+    -- A backend that leaves this out is asked as before. One that can only
+    -- answer with a single suggestion per request sets it to false.
+    if provider.returns_multiple == false then
+        ctx.want_next = nil
+        local key = position_key(bufnr)
+        if ctx.candidates_notice_at ~= key then
+            ctx.candidates_notice_at = key
+            utils.notify('Bilayer: this provider returns one answer at a time', 'warn', vim.log.levels.INFO)
+        end
+        return
+    end
 
     local context = utils.get_context(utils.make_cmp_context())
     context.request = {
@@ -496,12 +530,18 @@ local function request_candidates(fresh)
         },
     }
 
+    local request_id = internal.candidates_request_id + 1
+    internal.candidates_request_id = request_id
     internal.candidates_pending = true
     update_preview(ctx)
 
-    local provider = require('bilayer.backends.' .. config.provider)
+    local ok, err = pcall(provider.complete, context, function(data)
+        -- A newer request has taken over, and this answer is about code the
+        -- list no longer shows.
+        if request_id ~= internal.candidates_request_id then
+            return
+        end
 
-    provider.complete(context, function(data)
         internal.candidates_pending = false
 
         local cursor = api.nvim_win_get_cursor(0)
@@ -528,10 +568,19 @@ local function request_candidates(fresh)
             end
         end
 
+        -- With an answer still to move to, another batch follows at once, so
+        -- the user is only told when there is nothing else coming.
+        if #found == 0 and (fresh or not now.want_next) then
+            local key = position_key(bufnr)
+            if now.candidates_notice_at ~= key then
+                now.candidates_notice_at = key
+                utils.notify('Bilayer: no other answer at this position', 'warn', vim.log.levels.INFO)
+            end
+        end
+
         -- Replacing answers that were all seen is only worth it when there is
         -- something new to replace them with.
         if fresh and #found == 0 then
-            utils.notify('Bilayer: no other answer at this position', 'verbose', vim.log.levels.INFO)
             update_preview(now)
             return
         end
@@ -558,6 +607,15 @@ local function request_candidates(fresh)
             update_preview(now)
         end
     end)
+
+    if not ok then
+        if request_id == internal.candidates_request_id then
+            internal.candidates_request_id = request_id + 1
+            internal.candidates_pending = false
+        end
+        utils.notify('Bilayer: could not ask for more answers: ' .. tostring(err), 'error', vim.log.levels.ERROR)
+        update_preview(ctx)
+    end
 end
 
 ---@param ctx bilayer.VirtualtextSuggestionContext
@@ -619,6 +677,11 @@ local function trigger(bufnr)
         return
     end
 
+    -- The answers being read now were written for the buffer this request
+    -- replaces, and the new request stops the job that is reading them.
+    internal.candidates_request_id = internal.candidates_request_id + 1
+    internal.candidates_pending = false
+
     utils.notify('Bilayer virtual text started', 'verbose')
 
     local config = require('bilayer').config
@@ -630,6 +693,7 @@ local function trigger(bufnr)
     internal.current_completion_timestamp = timestamp
 
     local start_row, start_col = unpack(api.nvim_win_get_cursor(0))
+    internal.request_position = { bufnr = bufnr, row = start_row }
     start_row = start_row - 1
 
     provider.complete(context, function(data, request_opts)
@@ -984,7 +1048,6 @@ function action.dismiss()
         ctx.dismissed = { text = suggestion, key = position_key(api.nvim_get_current_buf()) }
     end
 
-    abort_stream()
     cleanup(ctx)
 end
 
@@ -1019,8 +1082,11 @@ function autocmd.on_insert_leave()
 end
 
 function autocmd.on_buf_leave()
+    -- The answer was asked for in the buffer that is being left.
     if vim.fn.mode():match '^[iR]' then
         autocmd.on_insert_leave()
+    else
+        abort_stream()
     end
 end
 
@@ -1054,10 +1120,16 @@ function autocmd.on_cursor_moved_i()
         end
     end
 
+    -- The answer was written for the line the request was made at. A different
+    -- line or buffer holds different code, so the answer goes with the old
+    -- position.
+    local requested = internal.request_position
+    local cursor = api.nvim_win_get_cursor(0)
+    local left_position = requested and (api.nvim_get_current_buf() ~= requested.bufnr or cursor[1] ~= requested.row)
+
     -- Typing makes the rest of an answer that is still arriving wrong: it was
     -- written for the text the buffer held when the request was sent.
-    if internal.streaming then
-        abort_stream()
+    if internal.streaming or left_position then
         cleanup(ctx)
     end
 

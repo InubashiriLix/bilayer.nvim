@@ -3,6 +3,9 @@ local common = require 'bilayer.backends.common'
 
 local M = {}
 
+---Whether one request can bring several answers.
+M.returns_multiple = false
+
 M.is_available = function()
     local config = require('bilayer').config
     return utils.get_api_key(config.provider_options.gemini.api_key) and true or false

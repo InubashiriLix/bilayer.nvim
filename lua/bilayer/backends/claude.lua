@@ -3,6 +3,9 @@ local common = require 'bilayer.backends.common'
 
 local M = {}
 
+---Whether one request can bring several answers.
+M.returns_multiple = false
+
 M.is_available = function()
     local config = require('bilayer').config
     return utils.get_api_key(config.provider_options.claude.api_key) and true or false
@@ -61,6 +64,7 @@ M.complete = function(context, callback)
     local data_file = utils.make_tmp_file(transformed_data.body)
 
     if data_file == nil then
+        callback()
         return
     end
 

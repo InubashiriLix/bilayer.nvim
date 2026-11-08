@@ -155,6 +155,81 @@ function M.hide()
     state.drawn = nil
 end
 
+---The last display row below the cursor line that an open completion menu
+---covers.
+---
+---The row just below the cursor line is one, and zero means no menu covers a
+---row there. A completion menu starts at the cursor, so a float that starts
+---above the cursor line or further down is not taken for one.
+---@return integer
+function M.menu_rows_below_cursor()
+    local cursor_row = api.nvim_win_get_position(0)[1] + vim.fn.winline() - 1
+    local occupied = 0
+
+    if vim.fn.pumvisible() == 1 then
+        local pos = vim.fn.pum_getpos()
+        local row = pos.row or 0
+        local height = pos.height or 0
+
+        if row > 0 and height > 0 then
+            local top = row - cursor_row
+            if top >= 0 then
+                occupied = top + height - 1
+            end
+        else
+            -- A session without a screen may not report where the menu is.
+            -- Count the items it would show instead.
+            local items = vim.fn.complete_info({ 'items' }).items or {}
+            local count = #items
+            local limit = vim.o.pumheight
+            if limit > 0 and count > limit then
+                count = limit
+            end
+            occupied = count
+        end
+    end
+
+    for _, win in ipairs(api.nvim_list_wins()) do
+        -- The list itself is a float under the cursor, and it must not make
+        -- room for itself on every redraw.
+        if win ~= state.winid then
+            local config = api.nvim_win_get_config(win)
+            local top = api.nvim_win_get_position(win)[1] - cursor_row
+            local border_rows = config.border and config.border ~= 'none' and config.border ~= '' and 2 or 0
+
+            if config.relative and config.relative ~= '' and not config.external and top >= 0 and top <= 1 then
+                local bottom = top + api.nvim_win_get_height(win) + border_rows - 1
+                if bottom > occupied then
+                    occupied = bottom
+                end
+            end
+        end
+    end
+
+    return occupied
+end
+
+---Where the list is drawn, as a row offset from the cursor line and an anchor.
+---@param occupied integer Last row below the cursor line a completion menu covers.
+---@param below integer Rows the suggestion takes, counting its own cursor line.
+---@param height integer Rows in the list.
+---@param room integer Rows in the window below the cursor line.
+---@return integer row Offset from the cursor line.
+---@return string anchor 'NW' draws downwards, 'SW' draws upwards.
+function M.place(occupied, below, height, room)
+    -- Keep below the suggestion, and below a menu that sits under it.
+    local top = below
+    if occupied > 0 then
+        top = math.max(below, occupied + 1)
+    end
+
+    if room >= top + height then
+        return top, 'NW'
+    end
+
+    return -below - 1, 'SW'
+end
+
 ---@param view bilayer.CandidatesView
 ---@return boolean shown
 function M.show(view)
@@ -183,8 +258,14 @@ function M.show(view)
     width = math.max(width, 12)
     width = math.min(width, math.max(max_width, 12))
 
+    local height = #lines
+    local below = view.below or 0
+    local room = api.nvim_win_get_height(0) - vim.fn.winline()
+    local row, anchor = M.place(M.menu_rows_below_cursor(), below, height, room)
+
     local signature = table.concat(lines, '\n')
     signature = signature .. '|' .. tostring(selected_row) .. '|' .. tostring(width)
+    signature = signature .. '|' .. tostring(row) .. '|' .. anchor
 
     local bufnr = ensure_buffer()
     local winid = state.winid
@@ -193,20 +274,6 @@ function M.show(view)
     -- it flicker.
     if M.is_open() and state.drawn == signature then
         return true
-    end
-
-    local height = #lines
-    local below = view.below or 0
-    local row, anchor
-
-    -- Below the suggestion when it fits there, above the cursor line
-    -- otherwise, so that the list never sits on the code it explains.
-    if api.nvim_win_get_height(0) - vim.fn.winline() >= height + below then
-        row = below
-        anchor = 'NW'
-    else
-        row = -below - 1
-        anchor = 'SW'
     end
 
     local config = {
