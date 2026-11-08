@@ -3,6 +3,8 @@ local base = require 'bilayer.backends.openai_base'
 
 local M = {}
 
+M.returns_multiple = true
+
 M.is_available = function()
     local config = require('bilayer').config
     return utils.get_api_key(config.provider_options.codestral.api_key) and true or false

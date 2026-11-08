@@ -3,6 +3,8 @@ local utils = require 'bilayer.utils'
 
 local M = {}
 
+M.returns_multiple = true
+
 local notified_on_using_chat_endpoint = false
 
 M.is_available = function()
