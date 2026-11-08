@@ -261,7 +261,7 @@ local M = {
             accept_n_lines = nil,
             -- Switch to the next answer, asking for more answers when the
             -- ones that are known have run out.
-            next = '<M-]>',
+            next = '<C-]>',
             -- Switch to the previous answer.
             prev = nil,
             dismiss = nil,
