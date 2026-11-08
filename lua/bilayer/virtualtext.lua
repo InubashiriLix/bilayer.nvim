@@ -355,7 +355,7 @@ local function accept_hint_text()
     return ' ' .. table.concat(parts, '   ')
 end
 
-local function hide_accept_hint()
+function M.hide_accept_hint()
     if hint.winid and api.nvim_win_is_valid(hint.winid) then
         api.nvim_win_close(hint.winid, true)
     end
@@ -364,23 +364,38 @@ local function hide_accept_hint()
     hint.drawn = nil
 end
 
+---Whether a repair preview is already naming its keys on screen.
+---
+---The duet module is only loaded when duet is in use, and without it no
+---preview can be on screen.
+---@return boolean
+local function repair_keys_shown()
+    local preview = package.loaded['bilayer.duet.preview']
+    if type(preview) ~= 'table' or type(preview.key_box_visible) ~= 'function' then
+        return false
+    end
+
+    return preview.key_box_visible() == true
+end
+
 ---Draw the keys for the suggestion in a small box under it.
 ---
 ---The list of answers names the same keys in its footer, so the box is left
----out while the list is open.
+---out while the list is open. A repair preview names its own keys, so the box
+---stands down while one is on screen.
 ---@param lines integer How many screen lines the suggestion takes.
 local function update_accept_hint(lines)
     local config = require('bilayer').config
     local options = config.virtualtext.accept_hint
 
-    if not options or not options.enable or candidates.is_open() then
-        hide_accept_hint()
+    if not options or not options.enable or candidates.is_open() or repair_keys_shown() then
+        M.hide_accept_hint()
         return
     end
 
     local text = accept_hint_text()
     if not text then
-        hide_accept_hint()
+        M.hide_accept_hint()
         return
     end
 
@@ -391,7 +406,7 @@ local function update_accept_hint(lines)
     -- where the box cannot measure it. Leave the box out instead of covering
     -- the menu.
     if anchor == 'SW' and utils.completion_menu_visible() then
-        hide_accept_hint()
+        M.hide_accept_hint()
         return
     end
 
@@ -451,7 +466,7 @@ local function clear_preview()
     api.nvim_buf_del_extmark(0, internal.ns_id, internal.extmark_id)
     M.show_current_line_blame 'suggestion'
     hide_candidates()
-    hide_accept_hint()
+    M.hide_accept_hint()
 end
 
 -- Stop the request the plugin is waiting for. Nothing it still delivers can
@@ -550,7 +565,7 @@ local function update_preview(ctx)
     if not suggestion or #display_lines == 0 or (not show_on_completion_menu and utils.completion_menu_visible()) then
         M.show_current_line_blame 'suggestion'
         hide_candidates()
-        hide_accept_hint()
+        M.hide_accept_hint()
         return
     end
 
@@ -560,7 +575,7 @@ local function update_preview(ctx)
     if not M.should_display(suggestion, get_text_after_cursor(#display_lines), typed_text) then
         M.show_current_line_blame 'suggestion'
         hide_candidates()
-        hide_accept_hint()
+        M.hide_accept_hint()
         return
     end
 
@@ -569,7 +584,7 @@ local function update_preview(ctx)
     if dismissed and dismissed.text == suggestion and dismissed.key == position_key(api.nvim_get_current_buf()) then
         M.show_current_line_blame 'suggestion'
         hide_candidates()
-        hide_accept_hint()
+        M.hide_accept_hint()
         return
     end
 

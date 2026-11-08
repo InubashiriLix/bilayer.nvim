@@ -323,6 +323,12 @@ function M.hide_hint()
     hint.drawn = nil
 end
 
+---Whether the box that names the preview keys is on screen.
+---@return boolean
+function M.key_box_visible()
+    return hint.winid ~= nil and api.nvim_win_is_valid(hint.winid)
+end
+
 ---How many screen lines the preview takes below the cursor line, counting it.
 ---@param bufnr integer
 ---@return integer
@@ -444,9 +450,16 @@ function M.render(bufnr, state)
     end
 
     if M.is_visible(bufnr, state) then
+        local virtualtext = require 'bilayer.virtualtext'
+
         -- The blame sits at the end of the lines the preview writes on, where
         -- the two would run together.
-        require('bilayer.virtualtext').hide_current_line_blame('preview:' .. bufnr)
+        virtualtext.hide_current_line_blame('preview:' .. bufnr)
+
+        -- Only one box names the keys at a time, and while a preview is up
+        -- they are the preview's keys.
+        virtualtext.hide_accept_hint()
+
         bind_keys(bufnr, state)
         update_hint(bufnr, state)
     else

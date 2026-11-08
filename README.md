@@ -721,7 +721,8 @@ default_config = {
         -- that take it or throw it away.
         accept_hint = {
             -- Draw the box while a suggestion is shown. It goes under the
-            -- completion menu and stays away while the answer list is open.
+            -- completion menu, and stays away while the answer list or a
+            -- repair preview names the same keys.
             enable = true,
         },
         -- A list of the other answers the model can give at the cursor.

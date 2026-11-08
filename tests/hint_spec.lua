@@ -119,6 +119,37 @@ local function open_menu()
     })
 end
 
+---The text of every key box on screen.
+---@param candidates table
+---@return string[]
+local function key_box_texts(candidates)
+    local texts = {}
+    local list_winid = candidates.winid()
+
+    for _, winid in ipairs(vim.api.nvim_list_wins()) do
+        if winid ~= vim.api.nvim_get_current_win() and winid ~= list_winid then
+            local config = vim.api.nvim_win_get_config(winid)
+            if config.focusable == false then
+                local bufnr = vim.api.nvim_win_get_buf(winid)
+                table.insert(texts, table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), '\n'))
+            end
+        end
+    end
+
+    return texts
+end
+
+---A preview that adds one line under the line it starts at.
+---@return table
+local function preview_state()
+    return {
+        range = { start_row = 0, end_row = 1 },
+        original_lines = { 'def add(a, b):' },
+        proposed_lines = { 'def add(a, b):', '    return a + b' },
+        proposed_cursor = { row_offset = 1, col = 4 },
+    }
+end
+
 ---@param module table
 ---@param bufnr integer
 ---@param winids? integer[]
@@ -284,6 +315,27 @@ return {
 
             helpers.expect_falsy(hint_box(candidates), 'the box should go with the suggestion')
 
+            teardown(module, bufnr)
+        end,
+    },
+    {
+        name = 'the box stands down while a repair preview names its own keys',
+        run = function()
+            local module, backend, candidates = setup()
+            local preview = helpers.reload 'bilayer.duet.preview'
+            local bufnr = helpers.create_buffer({ 'def add(a, b):' }, { 1, 14 })
+
+            deliver_suggestion(module, backend, 'return a + b')
+            helpers.expect_truthy(hint_box(candidates), 'the box should be drawn first')
+
+            local state = preview_state()
+            preview.render(bufnr, state)
+
+            local texts = key_box_texts(candidates)
+            helpers.expect_equal(#texts, 1, 'only the repair box should name keys')
+            helpers.expect_truthy(texts[1]:find 'apply', 'the box left should be the repair one')
+
+            preview.clear(bufnr, state)
             teardown(module, bufnr)
         end,
     },
