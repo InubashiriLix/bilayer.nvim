@@ -7,14 +7,34 @@ local MAX_HOVER_CHARS = 200
 local MAX_DIAGNOSTIC_CHARS = 160
 local MAX_SIGNATURE_LINES = 10
 
----@type table<string, string>
+--- How long a snapshot stays reusable for the same editor state, in
+--- milliseconds.
+local CACHE_TTL_MS = 1000
+
+---@class bilayer.context.lsp.Snapshot
+---@field key string
+---@field text string
+---@field time integer
+
+---@class bilayer.context.lsp.Signature
+---@field text string
+---@field time integer
+
+---@class bilayer.context.lsp.Block
+---@field header string?
+---@field lines string[]
+
+--- One snapshot per buffer.
+---@type table<integer, bilayer.context.lsp.Snapshot>
 local cache = {}
----@type string[]
+---@type integer[]
 local cache_order = {}
----@type table<string, string|false>
-local workspace_cache = {}
+
+--- Signatures by buffer uri, called name and cursor line.
+---@type table<string, bilayer.context.lsp.Signature>
+local signature_cache = {}
 ---@type string[]
-local workspace_order = {}
+local signature_order = {}
 
 --- Return the result of the first successful language server response.
 ---@param response table<integer, table>?
@@ -209,6 +229,123 @@ local function add_symbols(symbols, lines, names)
     end
 end
 
+--- Words that are followed by `(` but do not name a call.
+local NOT_CALLS = {
+    ['if'] = true,
+    ['while'] = true,
+    ['for'] = true,
+    ['switch'] = true,
+    ['catch'] = true,
+    ['return'] = true,
+    ['match'] = true,
+    ['when'] = true,
+    ['unless'] = true,
+    ['sizeof'] = true,
+    ['typeof'] = true,
+    ['elseif'] = true,
+    ['function'] = true,
+}
+
+--- Return the byte column of the `)` that closes the `(` at `open_col` on the
+--- same line, or nil when the line ends first. Quoted text is skipped, so a
+--- parenthesis inside a string does not count.
+---@param line string
+---@param open_col integer One-based byte column of the opening parenthesis.
+---@return integer?
+local function closing_paren(line, open_col)
+    local depth = 0
+    local col = open_col
+    while col <= #line do
+        local char = line:sub(col, col)
+        if char == '"' or char == "'" or char == '`' then
+            col = col + 1
+            local escaped = false
+            while col <= #line do
+                local inner = line:sub(col, col)
+                if escaped then
+                    escaped = false
+                elseif inner == '\\' then
+                    escaped = true
+                elseif inner == char then
+                    break
+                end
+                col = col + 1
+            end
+        elseif char == '(' then
+            depth = depth + 1
+        elseif char == ')' then
+            depth = depth - 1
+            if depth == 0 then
+                return col
+            end
+        end
+        col = col + 1
+    end
+end
+
+--- Return the name and byte column of the call whose argument list holds the
+--- cursor, or of the call opened just before it while the closing parenthesis
+--- has not been typed yet.
+---@param line string
+---@param col integer Zero-based byte column of the cursor.
+---@return string? name
+---@return integer? name_col One-based byte column where the name starts.
+local function call_at(line, col)
+    local cursor_col = col + 1
+    local inside_name, inside_col, inside_open
+    local nearest_name, nearest_col, nearest_open
+    local init = 1
+    while true do
+        local _, _, name_col, name, open_col = line:find('()([%a_][%w_]*)%s*()%(', init)
+        if not name then
+            break
+        end
+        init = open_col + 1
+        if not NOT_CALLS[name] and open_col < cursor_col then
+            local close_col = closing_paren(line, open_col)
+            if close_col and cursor_col <= close_col and (not inside_open or open_col > inside_open) then
+                inside_name, inside_col, inside_open = name, name_col, open_col
+            end
+            if not nearest_open or open_col > nearest_open then
+                nearest_name, nearest_col, nearest_open = name, name_col, open_col
+            end
+        end
+    end
+    if inside_name then
+        return inside_name, inside_col
+    end
+    return nearest_name, nearest_col
+end
+
+--- Describe the editor state a snapshot depends on besides the buffer text and
+--- the cursor position: diagnostics, attached language servers and settings.
+---@param bufnr integer
+---@param config bilayer.LspContextProvider
+---@return string
+local function state_revision(bufnr, config)
+    local revision = {}
+    for _, diagnostic in ipairs(vim.diagnostic.get(bufnr)) do
+        revision[#revision + 1] = ('%d:%d:%s'):format(
+            diagnostic.lnum or -1,
+            diagnostic.severity or 0,
+            diagnostic.message or ''
+        )
+    end
+    for _, client in ipairs(vim.lsp.get_clients { bufnr = bufnr }) do
+        revision[#revision + 1] = 'server:' .. client.id
+    end
+    revision[#revision + 1] = table.concat({
+        tostring(config.symbols),
+        tostring(config.hover),
+        tostring(config.call_signature),
+        tostring(config.async_workspace),
+        tostring(config.max_diagnostics),
+        tostring(config.max_chars),
+        tostring(config.timeout_ms),
+    }, ',')
+    return table.concat(revision, ';')
+end
+
 --- Collect editor context from the syntax tree and the attached language servers.
 ---@param bufnr integer
 ---@param row integer Zero-based cursor line.
@@ -218,7 +355,19 @@ end
 local function collect_context(bufnr, row, col, config)
     local uri = vim.uri_from_bufnr(bufnr)
 
-    local parts = { '<editor_context>' }
+    ---@type bilayer.context.lsp.Block[]
+    local blocks = {}
+    ---@type table<string, bilayer.context.lsp.Block>
+    local named = {}
+
+    ---@param name string
+    ---@param header string?
+    ---@param lines string[]
+    local function add_block(name, header, lines)
+        local block = { header = header, lines = lines }
+        blocks[#blocks + 1] = block
+        named[name] = block
+    end
 
     local parser = vim.treesitter.get_parser(bufnr, nil, { error = false })
     if parser then
@@ -234,7 +383,7 @@ local function collect_context(bufnr, row, col, config)
             then
                 local start_row = node:range()
                 local first_line = vim.api.nvim_buf_get_lines(bufnr, start_row, start_row + 1, false)[1] or ''
-                table.insert(parts, 'enclosing: ' .. vim.trim(first_line))
+                add_block('enclosing', nil, { 'enclosing: ' .. vim.trim(first_line) })
                 break
             end
             node = node:parent()
@@ -253,8 +402,7 @@ local function collect_context(bufnr, row, col, config)
         end
     end
     if #symbol_lines > 0 then
-        table.insert(parts, 'symbols:')
-        vim.list_extend(parts, symbol_lines)
+        add_block('symbols', 'symbols:', symbol_lines)
     end
 
     if config.hover then
@@ -263,23 +411,27 @@ local function collect_context(bufnr, row, col, config)
             position = { line = row, character = col },
         }, config.timeout_ms)))
         if text then
-            table.insert(parts, 'hover: ' .. text)
+            add_block('hover', nil, { 'hover: ' .. text })
         end
     end
 
     if config.call_signature then
         local cursor_line = vim.api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ''
-        local name_start, called_name = cursor_line:match '()([%a_][%w_]*)%s*%('
+        local called_name, name_col = call_at(cursor_line, col)
         if called_name then
-            ---@type string|false|nil
-            local signature = workspace_cache[called_name]
-            if signature == nil then
-                signature = false
+            local key = ('%d|%s|%d'):format(bufnr, called_name, row)
+            local cached = signature_cache[key]
+            local now = vim.uv.now()
+            ---@type string|nil
+            local signature
+            if cached and now - cached.time <= CACHE_TTL_MS then
+                signature = cached.text
+            else
                 -- The cursor sits in the argument list, so ask about the called
                 -- name itself. The definition site carries the doc comment and
                 -- the full parameter list; the hover text is the fallback when
                 -- it cannot be read.
-                local position = { line = row, character = name_start - 1 }
+                local position = { line = row, character = name_col - 1 }
                 signature = definition_text(first_result(vim.lsp.buf_request_sync(bufnr, 'textDocument/definition', {
                     textDocument = { uri = uri },
                     position = position,
@@ -290,7 +442,6 @@ local function collect_context(bufnr, row, col, config)
                         position = position,
                     }, config.timeout_ms)))
                 end
-                signature = signature or false
 
                 if not signature and config.async_workspace and not symbol_names[called_name] then
                     local symbols = first_result(vim.lsp.buf_request_sync(bufnr, 'workspace/symbol', {
@@ -307,26 +458,32 @@ local function collect_context(bufnr, row, col, config)
                         local location = match.location
                         local target_bufnr = vim.uri_to_bufnr(location.uri)
                         vim.fn.bufload(target_bufnr)
-                        signature = hover_text(
-                            first_result(vim.lsp.buf_request_sync(target_bufnr, 'textDocument/hover', {
+                        signature =
+                            hover_text(first_result(vim.lsp.buf_request_sync(target_bufnr, 'textDocument/hover', {
                                 textDocument = { uri = location.uri },
                                 position = {
                                     line = location.range.start.line,
                                     character = location.range.start.character,
                                 },
-                            }, config.timeout_ms))
-                        ) or false
+                            }, config.timeout_ms)))
                     end
                 end
 
-                workspace_cache[called_name] = signature
-                table.insert(workspace_order, called_name)
-                if #workspace_order > MAX_CACHE_ENTRIES then
-                    workspace_cache[table.remove(workspace_order, 1)] = nil
+                -- Only successful lookups are cached: a name that has no
+                -- definition yet may gain one as soon as the files around it
+                -- change.
+                if signature then
+                    if not cached then
+                        table.insert(signature_order, key)
+                        while #signature_order > MAX_CACHE_ENTRIES do
+                            signature_cache[table.remove(signature_order, 1)] = nil
+                        end
+                    end
+                    signature_cache[key] = { text = signature, time = now }
                 end
             end
             if signature then
-                table.insert(parts, 'call_signature: ' .. signature)
+                add_block('call_signature', nil, { 'call_signature: ' .. signature })
             end
         end
     end
@@ -348,21 +505,40 @@ local function collect_context(bufnr, row, col, config)
         end
     end
     if #diagnostic_lines > 0 then
-        table.insert(parts, 'diagnostics:')
-        vim.list_extend(parts, diagnostic_lines)
+        add_block('diagnostics', 'diagnostics:', diagnostic_lines)
     end
 
-    if #parts == 1 then
+    if #blocks == 0 then
         return nil
     end
 
-    table.insert(parts, '</editor_context>')
-    local text = table.concat(parts, '\n')
+    local function render()
+        local lines = { '<editor_context>' }
+        for _, block in ipairs(blocks) do
+            if block.header and #block.lines > 0 then
+                lines[#lines + 1] = block.header
+            end
+            vim.list_extend(lines, block.lines)
+        end
+        lines[#lines + 1] = '</editor_context>'
+        return table.concat(lines, '\n')
+    end
+
+    -- Drop whole lines while the text is too long, the least useful block
+    -- first. Diagnostics go last: they are what the edit has to satisfy.
+    local text = render()
+    for _, name in ipairs { 'symbols', 'call_signature', 'hover', 'enclosing', 'diagnostics' } do
+        local block = named[name]
+        while block and #block.lines > 0 and vim.fn.strchars(text) > config.max_chars do
+            table.remove(block.lines)
+            text = render()
+        end
+    end
+
     if vim.fn.strchars(text) > config.max_chars then
         local closing = '\n</editor_context>'
         local budget = math.max(config.max_chars - vim.fn.strchars(closing), 0)
         local truncated = vim.fn.strcharpart(text, 0, budget)
-        -- Drop the partial last line so the text never ends in half a symbol.
         text = (truncated:match '^(.*)\n[^\n]*$' or truncated) .. closing
     end
     return text
@@ -377,25 +553,32 @@ function M.collect(bufnr)
             bufnr = vim.api.nvim_get_current_buf()
         end
 
-        local changedtick = vim.api.nvim_buf_get_changedtick(bufnr)
+        local config = require('bilayer').config.context_providers.lsp
         local winid = vim.fn.bufwinid(bufnr)
         local cursor = winid ~= -1 and vim.api.nvim_win_get_cursor(winid) or { 1, 0 }
-        local cache_key = bufnr .. ':' .. changedtick .. ':' .. cursor[1] .. ':' .. cursor[2]
-        if cache[cache_key] then
-            return cache[cache_key]
+        local key = ('%d:%d:%d:%d'):format(bufnr, vim.api.nvim_buf_get_changedtick(bufnr), cursor[1], cursor[2])
+            .. '|'
+            .. state_revision(bufnr, config)
+
+        local now = vim.uv.now()
+        local snapshot = cache[bufnr]
+        if snapshot and snapshot.key == key and now - snapshot.time <= CACHE_TTL_MS then
+            return snapshot.text
         end
 
-        local config = require('bilayer').config.context_providers.lsp
         local collected = collect_context(bufnr, cursor[1] - 1, cursor[2], config)
         if not collected then
+            cache[bufnr] = nil
             return nil
         end
 
-        cache[cache_key] = collected
-        table.insert(cache_order, cache_key)
-        if #cache_order > MAX_CACHE_ENTRIES then
-            cache[table.remove(cache_order, 1)] = nil
+        if not snapshot then
+            table.insert(cache_order, bufnr)
+            while #cache_order > MAX_CACHE_ENTRIES do
+                cache[table.remove(cache_order, 1)] = nil
+            end
         end
+        cache[bufnr] = { key = key, text = collected, time = now }
         return collected
     end)
     if not ok then

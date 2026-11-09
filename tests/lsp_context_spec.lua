@@ -264,7 +264,7 @@ return {
                 },
             }
 
-            local bufnr = helpers.create_buffer({ 'local x = fake_symbol(1)' }, { 1, 0 })
+            local bufnr = helpers.create_buffer({ 'local x = fake_symbol(1)' }, { 1, 22 })
             local lsp = helpers.reload 'bilayer.context.lsp'
 
             local original_parser = vim.treesitter.get_parser
@@ -333,7 +333,7 @@ return {
                 },
             }
 
-            local bufnr = helpers.create_buffer({ 'local x = fake_symbol(1)' }, { 1, 0 })
+            local bufnr = helpers.create_buffer({ 'local x = fake_symbol(1)' }, { 1, 22 })
             local lsp = helpers.reload 'bilayer.context.lsp'
 
             local target_bufnr = vim.api.nvim_create_buf(true, true)
@@ -404,6 +404,294 @@ return {
                 'call_signature: /// Adds one to the value%.\n///\n/// The value must fit in the result%.\n'
                     .. 'pub fn fake_symbol%(x: integer, %) %-> integer {'
             )
+        end,
+    },
+    {
+        name = 'bilayer.context.lsp.collect picks up diagnostics that arrive after the first read',
+        run = function()
+            helpers.setup_root_config {
+                context_providers = {
+                    lsp = {
+                        enable = true,
+                        symbols = false,
+                        hover = false,
+                        call_signature = false,
+                    },
+                },
+            }
+
+            local bufnr = helpers.create_buffer({ 'local x = 1' }, { 1, 0 })
+            local lsp = helpers.reload 'bilayer.context.lsp'
+
+            local original_diagnostic = vim.diagnostic.get
+            local diagnostics = {}
+
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.diagnostic.get = function()
+                return diagnostics
+            end
+
+            local ok, first, second = pcall(function()
+                local first_text = lsp.collect(bufnr)
+                diagnostics = {
+                    { lnum = 0, severity = vim.diagnostic.severity.ERROR, message = 'late diagnostic' },
+                }
+                local second_text = lsp.collect(bufnr)
+                return first_text, second_text
+            end)
+
+            vim.diagnostic.get = original_diagnostic
+            helpers.delete_buffer(bufnr)
+            if not ok then
+                error(first, 0)
+            end
+
+            helpers.expect_falsy(first)
+            helpers.expect_match(second, 'line 1: late diagnostic')
+        end,
+    },
+    {
+        name = 'bilayer.context.lsp.collect reads the call the cursor is in, not the first call on the line',
+        run = function()
+            helpers.setup_root_config {
+                context_providers = {
+                    lsp = {
+                        enable = true,
+                        symbols = false,
+                    },
+                },
+            }
+
+            local bufnr = helpers.create_buffer({ 'local x = outer(inner(1))' }, { 1, 22 })
+            local lsp = helpers.reload 'bilayer.context.lsp'
+
+            local original_parser = vim.treesitter.get_parser
+            local original_request = vim.lsp.buf_request_sync
+            local original_diagnostic = vim.diagnostic.get
+            local definition_positions = {}
+
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.treesitter.get_parser = function()
+                return nil
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.diagnostic.get = function()
+                return {}
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.lsp.buf_request_sync = function(_, method, params)
+                if method == 'textDocument/definition' then
+                    table.insert(definition_positions, params.position.character)
+                end
+                return nil
+            end
+
+            local ok, text = pcall(lsp.collect, bufnr)
+
+            vim.treesitter.get_parser = original_parser
+            vim.lsp.buf_request_sync = original_request
+            vim.diagnostic.get = original_diagnostic
+            helpers.delete_buffer(bufnr)
+            if not ok then
+                error(text, 0)
+            end
+
+            helpers.expect_equal(#definition_positions, 1)
+            helpers.expect_equal(definition_positions[1], 16)
+        end,
+    },
+    {
+        name = 'bilayer.context.lsp.collect asks again for the same call name in another buffer',
+        run = function()
+            helpers.setup_root_config {
+                context_providers = {
+                    lsp = {
+                        enable = true,
+                        symbols = false,
+                        hover = false,
+                    },
+                },
+            }
+
+            local first_bufnr = helpers.create_buffer({ 'local x = helper(1)' }, { 1, 17 })
+            local lsp = helpers.reload 'bilayer.context.lsp'
+
+            local original_parser = vim.treesitter.get_parser
+            local original_request = vim.lsp.buf_request_sync
+            local original_diagnostic = vim.diagnostic.get
+            local definition_requests = 0
+
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.treesitter.get_parser = function()
+                return nil
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.diagnostic.get = function()
+                return {}
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.lsp.buf_request_sync = function(_, method)
+                if method == 'textDocument/definition' then
+                    definition_requests = definition_requests + 1
+                    return nil
+                end
+                if method == 'textDocument/hover' then
+                    return {
+                        [1] = {
+                            result = {
+                                contents = { kind = 'markdown', value = 'fn helper(x: integer)' },
+                            },
+                        },
+                    }
+                end
+                return nil
+            end
+
+            local ok, first, second = pcall(function()
+                local first_text = lsp.collect(first_bufnr)
+                local second_bufnr = helpers.create_buffer({ 'local y = helper(2)' }, { 1, 17 })
+                local second_text = lsp.collect(second_bufnr)
+                return first_text, second_text, second_bufnr
+            end)
+
+            vim.treesitter.get_parser = original_parser
+            vim.lsp.buf_request_sync = original_request
+            vim.diagnostic.get = original_diagnostic
+            helpers.delete_buffer(first_bufnr)
+            if not ok then
+                error(first, 0)
+            end
+
+            helpers.expect_match(first, 'call_signature: fn helper%(x: integer%)')
+            helpers.expect_match(second, 'call_signature: fn helper%(x: integer%)')
+            helpers.expect_equal(definition_requests, 2)
+        end,
+    },
+    {
+        name = 'bilayer.context.lsp.collect keeps the diagnostics when the text is too long',
+        run = function()
+            helpers.setup_root_config {
+                context_providers = {
+                    lsp = {
+                        enable = true,
+                        symbols = true,
+                        hover = false,
+                        call_signature = false,
+                        max_chars = 220,
+                        max_diagnostics = 3,
+                    },
+                },
+            }
+
+            local bufnr = helpers.create_buffer({ 'local x = 1' }, { 1, 0 })
+            local lsp = helpers.reload 'bilayer.context.lsp'
+
+            local original_request = vim.lsp.buf_request_sync
+            local original_diagnostic = vim.diagnostic.get
+
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.lsp.buf_request_sync = function(_, method)
+                if method == 'textDocument/documentSymbol' then
+                    local symbols = {}
+                    for index = 1, 20 do
+                        symbols[index] = {
+                            name = ('a_rather_long_symbol_name_%d'):format(index),
+                            kind = 12,
+                            detail = 'fn() -> integer',
+                        }
+                    end
+                    return { [1] = { result = symbols } }
+                end
+                return nil
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.diagnostic.get = function()
+                return {
+                    { lnum = 0, severity = vim.diagnostic.severity.ERROR, message = 'keep me this diagnostic' },
+                }
+            end
+
+            local ok, text = pcall(lsp.collect, bufnr)
+
+            vim.lsp.buf_request_sync = original_request
+            vim.diagnostic.get = original_diagnostic
+            helpers.delete_buffer(bufnr)
+            if not ok then
+                error(text, 0)
+            end
+
+            helpers.expect_truthy(vim.fn.strchars(text) <= 220)
+            helpers.expect_match(text, 'symbols:')
+            helpers.expect_match(text, 'diagnostics:')
+            helpers.expect_match(text, 'keep me this diagnostic')
+            helpers.expect_match(text, '</editor_context>$')
+        end,
+    },
+    {
+        name = 'bilayer.context.lsp.collect tries a call name again after a failed lookup',
+        run = function()
+            helpers.setup_root_config {
+                context_providers = {
+                    lsp = {
+                        enable = true,
+                        symbols = false,
+                        hover = false,
+                    },
+                },
+            }
+
+            local bufnr = helpers.create_buffer({ 'local x = helper(1, 2)' }, { 1, 17 })
+            local lsp = helpers.reload 'bilayer.context.lsp'
+
+            local original_parser = vim.treesitter.get_parser
+            local original_request = vim.lsp.buf_request_sync
+            local original_diagnostic = vim.diagnostic.get
+            local definition_requests = 0
+
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.treesitter.get_parser = function()
+                return nil
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.diagnostic.get = function()
+                return {}
+            end
+            ---@diagnostic disable-next-line: duplicate-set-field
+            vim.lsp.buf_request_sync = function(_, method)
+                if method == 'textDocument/definition' then
+                    definition_requests = definition_requests + 1
+                    return nil
+                end
+                if method == 'textDocument/hover' and definition_requests >= 2 then
+                    return {
+                        [1] = {
+                            result = {
+                                contents = { kind = 'markdown', value = 'fn helper(a: integer, b: integer)' },
+                            },
+                        },
+                    }
+                end
+                return nil
+            end
+
+            local ok, first, second = pcall(function()
+                local first_text = lsp.collect(bufnr)
+                vim.api.nvim_win_set_cursor(0, { 1, 20 })
+                local second_text = lsp.collect(bufnr)
+                return first_text, second_text
+            end)
+
+            vim.treesitter.get_parser = original_parser
+            vim.lsp.buf_request_sync = original_request
+            vim.diagnostic.get = original_diagnostic
+            helpers.delete_buffer(bufnr)
+            if not ok then
+                error(first, 0)
+            end
+
+            helpers.expect_equal(definition_requests, 2)
+            helpers.expect_falsy(first ~= nil and first:find('call_signature:', 1, true))
+            helpers.expect_match(second, 'call_signature: fn helper%(a: integer, b: integer%)')
         end,
     },
 }
