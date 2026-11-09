@@ -11,21 +11,24 @@
 请求时的光标位置核对、接受和丢弃的键写出来、把其余答案列在光标处）。插件现在叫
 Bilayer。对照评测台量下来，补全注入上下文没量出收益（功能默认关闭、不作质量承诺）；
 修复那边诊断块确实有用，但模型越强增量越小：小模型多修 37 到 42 点，DeepSeek-V3.2
-多修 30 点，到 gpt-5.6-sol 两臂全过、增量归零。所有提交都在本地，没有推送。
+多修 30 点，到 gpt-5.6-sol 两臂全过、增量归零。提交现在都放在 `InubashiriLix/bilayer.nvim` 上。
 
 ## 代码在哪
 
-- 仓库根：`/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim`
-- 分支：`feat/lsp-context`，比 `origin/main`（`50bf63b`）多 80 来个提交
-- 所有提交都在本地，没有推送
+- 仓库根：`/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim`（目录名还没改）
+- 远端：`origin` 是 `https://github.com/InubashiriLix/bilayer.nvim`，本地的
+  `feat/lsp-context` 推成它的 `main`
+- 上游是 `milanglacier/minuet-ai.nvim`（GPL-3.0），本仓库从它的 `50bf63b` 往后改
+- 原来那个 fork `InubashiriLix/minuet-ai.nvim` 不再用于发布
 
 ## 改名成 Bilayer
 
 模块路径从 `lua/minuet` 改成 `lua/bilayer`，命令是 `:Bilayer`，高亮组是
 `BilayerVirtualText` / `BilayerVirtualTextHint`（候选列表和修复预览也各有自己的
 `BilayerCandidates*`、`BilayerDuet*` 组），buffer 变量是
-`bilayer_virtual_text_auto_trigger`。本地 checkout 目录和上游仓库地址没动，所以下面
-所有路径还是 `minuet-ai.nvim`，安装说明也仍然指向上游仓库。
+`bilayer_virtual_text_auto_trigger`。本地 checkout 目录还没改名，所以下面所有路径仍然写着
+`minuet-ai.nvim`；安装说明指的已经是 `InubashiriLix/bilayer.nvim`，许可证保持上游的
+GPL-3.0。
 
 ## 做了什么
 
