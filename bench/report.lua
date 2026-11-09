@@ -2,13 +2,15 @@
 local M = {}
 
 local budget = require 'budget'
+local pairing = require 'pairing'
 
 local RESULTS_DIR = vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2)) .. '/results'
 
 ---@class bench.Result
 ---@field expected string
 ---@field output string?
----@field match boolean
+---@field match boolean Exact match.
+---@field call_closed boolean The call is closed, with a missing final `)` tolerated.
 ---@field error string?
 ---@field context_chars integer
 ---@field ms number
@@ -39,11 +41,12 @@ local function mean(results, key)
 end
 
 ---@param results bench.Result[]
+---@param key 'match'|'call_closed'
 ---@return integer
-local function matched(results)
+local function counted(results, key)
     local n = 0
     for _, r in ipairs(results) do
-        if r.match then
+        if r[key] then
             n = n + 1
         end
     end
@@ -77,27 +80,84 @@ local function latency(results)
     return budget.summarize(timings, comfort_s and comfort_s * 1000 or nil)
 end
 
---- Summary of a previous run of the other context arm, if one is recorded.
+---@class bench.RunHashes
+---@field pair_id string
+---@field case_manifest_hash string
+---@field settings_hash string
+---@field plugin_version string
+
+--- The case manifest and the settings that change the result of a run. The
+--- context arm is left out, because the two arms of one pair differ only in it.
+---@param meta table
+---@return bench.RunHashes
+function M.run_hashes(meta)
+    local case_manifest_hash = pairing.case_manifest_hash(meta.cases or {})
+    local settings_hash = pairing.settings_hash {
+        experiment = meta.experiment,
+        model = meta.model or '',
+        provider = meta.provider or 'fim',
+        max_tokens = meta.max_tokens or 0,
+        temperature = meta.temperature or 0,
+        after_filter = meta.after_filter or 0,
+        -- A missing or false value hashes the same as an explicit 0.
+        no_suffix = meta.no_suffix and 1 or 0,
+        plugin_version = meta.plugin_version or 'unknown',
+    }
+    return {
+        pair_id = pairing.pair_id(case_manifest_hash, settings_hash),
+        case_manifest_hash = case_manifest_hash,
+        settings_hash = settings_hash,
+        plugin_version = meta.plugin_version or 'unknown',
+    }
+end
+
+--- Summary of the recorded run of the other context arm that measured the same
+--- cases with the same settings. Returns nothing when none or several recorded
+--- runs match, and says which case it is.
 ---@param meta table
 ---@param context_on boolean
----@return table?
+---@return table? peer
+---@return string? message
 function M.find_peer(meta, context_on)
     local dir = meta.results_dir or RESULTS_DIR
+    local pair_id = M.run_hashes(meta).pair_id
     local files = vim.fn.glob(dir .. '/*.json', true, true)
+    local peers = {}
     for _, path in ipairs(files) do
         local ok, json = pcall(vim.json.decode, table.concat(vim.fn.readfile(path), '\n'))
         if
             ok
             and type(json) == 'table'
             and json.experiment == meta.experiment
-            and (json.provider or 'fim') == (meta.provider or 'fim')
-            and json.project == meta.project
-            and json.n_cases == meta.n_cases
             and json.context_on ~= context_on
+            and json.pair_id == pair_id
         then
-            return json
+            peers[#peers + 1] = { path = path, json = json }
         end
     end
+
+    local message
+    if #peers == 0 then
+        message = ('delta: not computed, no recorded run of the other context arm has pair_id %s'):format(
+            pair_id:sub(1, 12)
+        )
+        print(message)
+        return nil, message
+    end
+    if #peers > 1 then
+        local paths = {}
+        for _, peer in ipairs(peers) do
+            paths[#paths + 1] = peer.path
+        end
+        message = ('delta: not computed, %d recorded runs have pair_id %s: %s'):format(
+            #peers,
+            pair_id:sub(1, 12),
+            table.concat(paths, ', ')
+        )
+        print(message)
+        return nil, message
+    end
+    return peers[1].json
 end
 
 ---@param meta table
@@ -116,7 +176,9 @@ function M.write(meta, context_on, results, wall_s)
         meta.n_cases,
         stamp
     )
-    local n_matched = matched(results)
+    local hashes = M.run_hashes(meta)
+    local n_matched = counted(results, 'match')
+    local n_closed = counted(results, 'call_closed')
     local lines_ok, lines_total = block_lines(results)
     local run_latency = latency(results)
     local payload = {
@@ -127,14 +189,25 @@ function M.write(meta, context_on, results, wall_s)
         n_cases = meta.n_cases,
         matched = n_matched,
         rate = #results > 0 and n_matched / #results or 0,
+        -- The call_closed outcome only differs from the exact outcome on the
+        -- args experiment, where the model has to write the closing `)`.
+        call_closed = n_closed,
+        call_closed_rate = #results > 0 and n_closed / #results or 0,
         lines_ok = lines_ok,
         lines_total = lines_total,
         wall_s = wall_s,
         model = meta.model,
         max_tokens = meta.max_tokens,
-        temperature = 0,
+        temperature = meta.temperature or 0,
+        after_filter = meta.after_filter or 0,
+        no_suffix = meta.no_suffix == true,
         concurrency = meta.concurrency,
         lsp_settle_ms = meta.lsp_settle_ms,
+        request_failures = meta.request_failures or 0,
+        pair_id = hashes.pair_id,
+        case_manifest_hash = hashes.case_manifest_hash,
+        settings_hash = hashes.settings_hash,
+        plugin_version = hashes.plugin_version,
         mean_request_ms = mean(results, 'ms'),
         median_request_ms = run_latency.median_ms,
         p90_request_ms = run_latency.p90_ms,
@@ -153,34 +226,50 @@ end
 ---@param wall_s number
 ---@param path string
 function M.print_table(meta, context_on, results, wall_s, path)
-    local n_matched = matched(results)
+    local n_matched = counted(results, 'match')
+    local n_closed = counted(results, 'call_closed')
     local run_latency = latency(results)
     print(
-        ('%-5s %-7s %6s %8s %8s %9s %7s %7s %9s'):format(
+        ('%-5s %-7s %6s %8s %8s %9s %8s %7s %7s %9s'):format(
             'exp',
             'context',
             'cases',
             'matched',
             'rate',
             'mean_ms',
+            'closed',
             'p50_ms',
             'p90_ms',
             'wall_s'
         )
     )
     print(
-        ('%-5s %-7s %6d %8d %8s %9.0f %7.0f %7.0f %9.1f'):format(
+        ('%-5s %-7s %6d %8d %8s %9.0f %8d %7.0f %7.0f %9.1f'):format(
             meta.experiment,
             context_on and 'on' or 'off',
             #results,
             n_matched,
             pct(n_matched, #results),
             mean(results, 'ms'),
+            n_closed,
             run_latency.median_ms,
             run_latency.p90_ms,
             wall_s
         )
     )
+    print(
+        ('exact: %d/%d (%s), call_closed: %d/%d (%s)'):format(
+            n_matched,
+            #results,
+            pct(n_matched, #results),
+            n_closed,
+            #results,
+            pct(n_closed, #results)
+        )
+    )
+    if meta.request_failures and meta.request_failures > 0 then
+        print(('request failures: %d of %d cases'):format(meta.request_failures, #results))
+    end
     if run_latency.over then
         print(('over the %.0f ms budget: %d of %d'):format(run_latency.budget_ms, run_latency.over, #results))
     end
@@ -190,14 +279,14 @@ function M.print_table(meta, context_on, results, wall_s, path)
         print(('lines: %d/%d matched (%s)'):format(lines_ok, lines_total, pct(lines_ok, lines_total)))
     end
     if peer then
-        print(('delta vs ctx-%s: %+.1f pp (%s -> %s)'):format(
-            peer.context_on and 'on' or 'off',
-            100 * (n_matched / math.max(#results, 1) - peer.rate),
-            pct(peer.matched, peer.n_cases),
-            pct(n_matched, #results)
-        ))
-    else
-        print('delta: not computed, the other context arm has no recorded run yet')
+        print(
+            ('delta vs ctx-%s: %+.1f pp (%s -> %s)'):format(
+                peer.context_on and 'on' or 'off',
+                100 * (n_matched / math.max(#results, 1) - peer.rate),
+                pct(peer.matched, peer.n_cases),
+                pct(n_matched, #results)
+            )
+        )
     end
     print('results: ' .. path)
 end

@@ -136,7 +136,7 @@ vim.opt.runtimepath:append(vim.fn.expand '~/.local/share/nvim/site')
 vim.opt.runtimepath:append(repo_dir)
 vim.opt.swapfile = false
 vim.cmd 'filetype plugin indent on'
-log('runtime path set, loading the plugin')
+log 'runtime path set, loading the plugin'
 
 local bilayer = require 'bilayer'
 local config = require 'bilayer.config'
@@ -151,7 +151,8 @@ local common = require 'bilayer.backends.common'
 local cases_mod = require 'cases'
 local provider = require 'provider'
 local report = require 'report'
-log('plugin and bench modules loaded')
+local scoring = require 'scoring'
+log 'plugin and bench modules loaded'
 
 local template = config.provider_options.openai_fim_compatible.template
 log('building %s cases from %s', experiment, project)
@@ -186,10 +187,10 @@ if context_on then
         if result and result.token == 'rustAnalyzer/cachePriming' and type(value) == 'table' then
             if value.kind == 'begin' then
                 index_state.started = true
-                log('rust-analyzer started priming its caches')
+                log 'rust-analyzer started priming its caches'
             elseif value.kind == 'end' then
                 index_state.done = true
-                log('rust-analyzer finished priming its caches')
+                log 'rust-analyzer finished priming its caches'
             end
         end
         if base_progress then
@@ -212,9 +213,11 @@ if context_on then
     end
     ---@cast client_id integer
     local client = vim.lsp.get_client_by_id(client_id)
-    if not vim.wait(init_timeout_s * 1000, function()
-        return client ~= nil and client.initialized == true
-    end, 20) then
+    if
+        not vim.wait(init_timeout_s * 1000, function()
+            return client ~= nil and client.initialized == true
+        end, 20)
+    then
         fail('language server initialize', ('client %d not initialized after %d s'):format(client_id, init_timeout_s))
     end
     ---@cast client vim.lsp.Client
@@ -282,6 +285,10 @@ local function cut_lines(case)
     else
         for i, line in ipairs(lines) do
             if i == case.row + 1 then
+                -- The model writes the arguments and the `)` that closes the
+                -- call, so both are cut out of the line. The expected text is
+                -- the arguments plus that `)`; a missing `)` scores as
+                -- call_closed instead of exact.
                 out[#out + 1] = line:sub(1, case.col) .. line:sub(case.close_col + 1)
             else
                 out[#out + 1] = line
@@ -360,10 +367,7 @@ local function build_fim_body()
     if lsp_context and lsp_context ~= '' then
         prompt = lsp_context .. '\n\n' .. prompt
     end
-    local suffix = not no_suffix
-        and template.suffix
-        and template.suffix(ctx.lines_before, ctx.lines_after, opts)
-        or nil
+    local suffix = not no_suffix and template.suffix and template.suffix(ctx.lines_before, ctx.lines_after, opts) or nil
     return {
         model = model,
         prompt = prompt,
@@ -371,10 +375,13 @@ local function build_fim_body()
         max_tokens = max_tokens,
         temperature = 0,
         stream = false,
-    }, lsp_context and #lsp_context or 0, lsp_context, {
-        lines_before = ctx.lines_before,
-        lines_after = ctx.lines_after,
-    }
+    },
+        lsp_context and #lsp_context or 0,
+        lsp_context,
+        {
+            lines_before = ctx.lines_before,
+            lines_after = ctx.lines_after,
+        }
 end
 
 --- Build the request body the same way `complete_openai_base` does. The chat
@@ -398,10 +405,13 @@ local function build_chat_body()
     body = vim.tbl_deep_extend('force', body, options.optional or {})
     body.max_tokens = max_tokens
     body.temperature = 0
-    return body, lsp_context and #lsp_context or 0, lsp_context, {
-        lines_before = ctx.lines_before,
-        lines_after = ctx.lines_after,
-    }
+    return body,
+        lsp_context and #lsp_context or 0,
+        lsp_context,
+        {
+            lines_before = ctx.lines_before,
+            lines_after = ctx.lines_after,
+        }
 end
 
 local build_body = build_fim_body
@@ -409,90 +419,44 @@ if provider_name == 'chat' then
     build_body = build_chat_body
 end
 
---- First non-empty line of the generated text.
----@param text string
----@return string?
-local function first_line(text)
-    for line in text:gmatch '[^\n]*' do
-        if line:find '%S' then
-            return line
-        end
-    end
-end
-
---- The argument text a model wrote, ending at the `)` that closes the call the
---- cut point opened, so nested calls such as `Foo::new()` stay intact.
----@param output string
----@return string
-local function argument_text(output)
-    local depth = 0
-    for i = 1, #output do
-        local ch = output:sub(i, i)
-        if ch == '(' then
-            depth = depth + 1
-        elseif ch == ')' then
-            if depth == 0 then
-                return vim.trim(output:sub(1, i - 1))
-            end
-            depth = depth - 1
-        end
-    end
-    return vim.trim(output)
-end
-
---- Lines of a block with the indentation and the blank edges removed, so a
---- completion that re-indents the code still matches.
----@param text string
----@return string[]
-local function block_lines(text)
-    local out = {}
-    for line in (text .. '\n'):gmatch '([^\n]*)\n' do
-        out[#out + 1] = vim.trim(line)
-    end
-    while out[1] == '' do
-        table.remove(out, 1)
-    end
-    while #out > 0 and out[#out] == '' do
-        out[#out] = nil
-    end
-    return out
-end
-
 ---@param case bench.Case
 ---@param output string?
----@return boolean match
+---@return boolean match Exact match.
 ---@return string? got
 ---@return integer? lines_ok Lines of the block that matched, for block cases.
 ---@return integer? lines_total Lines the block has, for block cases.
+---@return boolean call_closed The call is closed, with a missing final `)` tolerated.
 local function score(case, output)
     if not output then
-        return false
+        return false, nil, nil, nil, false
     end
     local text = output:gsub('\r', '')
     if experiment == 'line' then
-        local line = vim.trim(first_line(text) or '')
-        return line == vim.trim(case.expected), line
+        local line = vim.trim(scoring.first_line(text) or '')
+        local match = line == vim.trim(case.expected)
+        return match, line, nil, nil, match
     end
     if experiment == 'block' then
-        local want = block_lines(case.expected)
-        local got = block_lines(text)
+        local want = scoring.block_lines(case.expected)
+        local got = scoring.block_lines(text)
         local lines_ok = 0
         for i = 1, math.min(#want, #got) do
             if want[i] == got[i] then
                 lines_ok = lines_ok + 1
             end
         end
-        return #got == #want and lines_ok == #want, table.concat(got, '\n'), lines_ok, #want
+        local match = #got == #want and lines_ok == #want
+        return match, table.concat(got, '\n'), lines_ok, #want, match
     end
-    local got = argument_text(text)
-    return got == vim.trim(case.expected), got
+    local outcome = scoring.args(text, case.expected)
+    return outcome.match, outcome.got, nil, nil, outcome.call_closed
 end
 
---- A result plus the text the model wrote, for the debug output.
 ---@class bench.ScoredResult : bench.Result
 ---@field got string?
 ---@field lines_ok? integer
 ---@field lines_total? integer
+---@field call_closed boolean The call is closed, with a missing final `)` tolerated.
 ---@field raw_output? string? The model answer before filtering.
 ---@field trimmed_chars? integer Characters the filter removed.
 
@@ -503,9 +467,9 @@ end
 ---@param context_chars integer
 ---@return bench.ScoredResult
 local function make_result(case, text, err, ms, context_chars)
-    local match, got, lines_ok, lines_total = false, nil, nil, nil
+    local match, got, lines_ok, lines_total, call_closed = false, nil, nil, nil, false
     if not err then
-        match, got, lines_ok, lines_total = score(case, text)
+        match, got, lines_ok, lines_total, call_closed = score(case, text)
     end
     return {
         file = case.file,
@@ -514,6 +478,7 @@ local function make_result(case, text, err, ms, context_chars)
         output = text,
         got = got,
         match = match,
+        call_closed = call_closed,
         lines_ok = lines_ok,
         lines_total = lines_total,
         error = err,
@@ -565,7 +530,7 @@ local function reserve_tokens(tokens)
         end
     end
     if announced then
-        log('token budget has room again')
+        log 'token budget has room again'
     end
     window_tokens = window_tokens + tokens
 end
@@ -598,7 +563,12 @@ local function request(index, case, body, context_chars, filter_context)
         attempts = attempts + 1
         if index == 1 and attempts == 1 then
             if body.messages then
-                log('first request sent: %d messages, %d chars, about %d tokens', #body.messages, prompt_chars, estimate)
+                log(
+                    'first request sent: %d messages, %d chars, about %d tokens',
+                    #body.messages,
+                    prompt_chars,
+                    estimate
+                )
             else
                 log(
                     'first request sent: prompt=%d chars, suffix=%d chars, about %d tokens',
@@ -707,33 +677,37 @@ for index, case in ipairs(cases) do
     local body, context_chars, lsp_context, filter_context = build_body()
     if index <= debug_cases then
         if body.messages then
-            print(('case %d: %s:%d ctx=%d messages=%d prep=%.0fms'):format(
-                index,
-                case.file,
-                case.row + 1,
-                context_chars,
-                #body.messages,
-                (vim.uv.hrtime() - prep_start) / 1e6
-            ))
+            print(
+                ('case %d: %s:%d ctx=%d messages=%d prep=%.0fms'):format(
+                    index,
+                    case.file,
+                    case.row + 1,
+                    context_chars,
+                    #body.messages,
+                    (vim.uv.hrtime() - prep_start) / 1e6
+                )
+            )
             if index == 1 then
                 local last = body.messages[#body.messages]
-                print('--- last chat message (first 600 chars) ---')
+                print '--- last chat message (first 600 chars) ---'
                 print(last.content:sub(1, 600))
                 print '--- end ---'
             end
         else
-            print(('case %d: %s:%d ctx=%d prompt=%d suffix=%d prep=%.0fms'):format(
-                index,
-                case.file,
-                case.row + 1,
-                context_chars,
-                #body.prompt,
-                body.suffix and #body.suffix or 0,
-                (vim.uv.hrtime() - prep_start) / 1e6
-            ))
+            print(
+                ('case %d: %s:%d ctx=%d prompt=%d suffix=%d prep=%.0fms'):format(
+                    index,
+                    case.file,
+                    case.row + 1,
+                    context_chars,
+                    #body.prompt,
+                    body.suffix and #body.suffix or 0,
+                    (vim.uv.hrtime() - prep_start) / 1e6
+                )
+            )
         end
         if lsp_context and index == 1 then
-            print('--- editor_context (first 600 chars) ---')
+            print '--- editor_context (first 600 chars) ---'
             print(lsp_context:sub(1, 600))
             print '--- end ---'
         end
@@ -771,9 +745,14 @@ for _, result in ipairs(results) do
     end
 end
 if n_errors > 0 then
-    -- A failed request scored as a miss would make the rate wrong, so a run with
-    -- failures writes no result file and exits with an error.
-    fail('requests', ('%d of %d requests failed, first error: %s'):format(n_errors, #results, first_error))
+    -- The failed cases score as misses, and the run still writes its results
+    -- and exits non-zero so the failures cannot go unnoticed.
+    log(
+        '%d of %d requests failed and were scored as misses, first error: %s',
+        n_errors,
+        #results,
+        tostring(first_error)
+    )
 end
 
 log('all %d requests finished in %.1f s, writing the result', #cases, wall_s)
@@ -788,6 +767,14 @@ for _, result in ipairs(results) do
 end
 log('after-cursor filter changed %d of %d completions, %d characters trimmed', trimmed_cases, #results, trimmed_chars)
 
+local function plugin_version()
+    local result = vim.system({ 'git', '-C', repo_dir, 'rev-parse', 'HEAD' }, { text = true }):wait()
+    if result.code == 0 and result.stdout then
+        return (result.stdout:gsub('%s+$', ''))
+    end
+    return 'unknown'
+end
+
 local meta = {
     experiment = experiment,
     provider = provider_name,
@@ -795,8 +782,14 @@ local meta = {
     n_cases = #cases,
     model = model,
     max_tokens = max_tokens,
+    temperature = 0,
+    after_filter = after_filter,
+    no_suffix = no_suffix,
     concurrency = concurrency,
     lsp_settle_ms = settle_ms,
+    plugin_version = plugin_version(),
+    request_failures = n_errors,
+    cases = cases,
     results_dir = vim.env.BENCH_RESULTS,
 }
 local path = report.write(meta, context_on, results, wall_s)
@@ -807,17 +800,21 @@ if debug_cases > 0 then
     for _, result in ipairs(results) do
         if not result.match and shown < 5 then
             shown = shown + 1
-            print(('miss %s:%d\n  want %q\n  got  %q%s'):format(
-                result.file,
-                result.row + 1,
-                vim.trim(result.expected),
-                result.got or '',
-                result.error and ('\n  err  ' .. result.error) or ''
-            ))
+            print(
+                ('miss %s:%d\n  want %q\n  got  %q%s'):format(
+                    result.file,
+                    result.row + 1,
+                    vim.trim(result.expected),
+                    result.got or '',
+                    result.error and ('\n  err  ' .. result.error) or ''
+                )
+            )
         end
     end
 end
 
 io.stdout:flush()
 log('results written to %s', path)
-os.exit(0)
+-- Only request failures make the run exit non-zero; they are already in the
+-- result file and in the printed summary.
+os.exit(n_errors > 0 and 1 or 0)

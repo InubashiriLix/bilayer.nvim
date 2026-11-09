@@ -606,6 +606,8 @@ end
 ---@field crate_errors integer
 ---@field new_errors string[]
 ---@field changed boolean
+---@field verify_exit integer The exit code of the `cargo check` that verified this arm.
+---@field request_error? string
 
 --- Apply one parsed response to the buffer and verify the scratch copy.
 ---@param prepared table
@@ -626,6 +628,7 @@ local function score_arm(prepared, arm, response)
         crate_errors = -1,
         new_errors = {},
         changed = false,
+        verify_exit = -1,
     }
     if debug_run then
         log('first output of the %s arm (%d chars):\n%s', arm, #response.text, response.text:sub(1, 1200))
@@ -650,10 +653,11 @@ local function score_arm(prepared, arm, response)
     write_lines(repaired, prepared.candidate.file)
     local check = cargo_check(scratch_project)
     result.verify_ms = check.ms
+    result.verify_exit = check.code
     local errors = errors_in_file(check, prepared.candidate.relative)
     result.file_errors = #errors
     result.crate_errors = #check.errors
-    result.pass = #check.errors == 0
+    result.pass = check.code == 0
     for _, error in ipairs(errors) do
         table.insert(result.new_errors, error.message)
     end
@@ -672,12 +676,14 @@ for _, arm in ipairs { 'repair', 'control' } do
         request_ms = 0,
         verify_ms = 0,
         prompt_chars = 0,
+        request_failures = 0,
     }
 end
 
 local cases = {}
 local skipped = {}
 local case_index = 0
+local request_failures = 0
 for _, candidate in ipairs(candidates) do
     if #cases >= n_cases then
         break
@@ -717,17 +723,26 @@ for _, candidate in ipairs(candidates) do
             local response, request_error, request_ms = request_sync(body)
             responses[arm] = { response = response, error = request_error, ms = request_ms }
             if request_error then
-                fail('request', ('case %d %s arm: %s'):format(case_index, arm, request_error))
+                request_failures = request_failures + 1
+                log(
+                    'case %d/%d %s: request failed after %.0f ms: %s',
+                    case_index,
+                    n_cases,
+                    arm,
+                    request_ms,
+                    request_error
+                )
+            else
+                log(
+                    'case %d/%d %s: request done in %.0f ms, prompt %d chars, output %d chars',
+                    case_index,
+                    n_cases,
+                    arm,
+                    request_ms,
+                    #prepared.prompts[arm],
+                    #(response and response.text or '')
+                )
             end
-            log(
-                'case %d/%d %s: request done in %.0f ms, prompt %d chars, output %d chars',
-                case_index,
-                n_cases,
-                arm,
-                request_ms,
-                #prepared.prompts[arm],
-                #(response and response.text or '')
-            )
         end
 
         local record = {
@@ -742,8 +757,29 @@ for _, candidate in ipairs(candidates) do
             arms = {},
         }
         for _, arm in ipairs(order) do
-            local result = score_arm(prepared, arm, responses[arm].response)
-            result.request_ms = responses[arm].ms
+            local answer = responses[arm]
+            local result
+            if answer.error then
+                -- A failed request cannot be verified, so the arm fails and the
+                -- case keeps the error next to its row in the result file.
+                result = {
+                    pass = false,
+                    request_error = answer.error,
+                    request_ms = answer.ms,
+                    verify_ms = 0,
+                    prompt_chars = #prepared.prompts[arm],
+                    output_chars = 0,
+                    usage = {},
+                    file_errors = -1,
+                    crate_errors = -1,
+                    new_errors = {},
+                    changed = false,
+                    verify_exit = -1,
+                }
+            else
+                result = score_arm(prepared, arm, answer.response)
+                result.request_ms = answer.ms
+            end
             record.arms[arm] = result
             write_lines(pristine, prepared.candidate.file)
             log(
@@ -775,9 +811,14 @@ for _, candidate in ipairs(candidates) do
                 prompt_chars = result.prompt_chars,
                 output_chars = result.output_chars,
                 usage = result.usage,
+                verify_exit = result.verify_exit,
+                request_error = result.request_error,
             }
             if result.pass then
                 summary.passed = summary.passed + 1
+            end
+            if result.request_error then
+                summary.request_failures = summary.request_failures + 1
             end
             summary.request_ms = summary.request_ms + result.request_ms
             summary.verify_ms = summary.verify_ms + result.verify_ms
@@ -849,6 +890,7 @@ local payload = {
     control_rate = control_rate,
     delta_pp = delta,
     gate_passed = repair_rate >= GATE,
+    request_failures = request_failures,
     wall_s = wall_s,
     skipped = skipped,
     arms = {
@@ -864,6 +906,7 @@ local payload = {
             median_case_ms = latencies.repair.median_ms,
             p90_case_ms = latencies.repair.p90_ms,
             over_budget = latencies.repair.over,
+            request_failures = arms.repair.request_failures,
             cases = arms.repair.cases,
         },
         control = {
@@ -878,6 +921,7 @@ local payload = {
             median_case_ms = latencies.control.median_ms,
             p90_case_ms = latencies.control.p90_ms,
             over_budget = latencies.control.over,
+            request_failures = arms.control.request_failures,
             cases = arms.control.cases,
         },
     },
@@ -931,7 +975,20 @@ print(
         (arms.repair.verify_ms + arms.control.verify_ms) / (2 * n)
     )
 )
+print(('request failures: %d of %d requests'):format(request_failures, 2 * n))
+print 'verify exits: case file:line repair control'
+for case_number, record in ipairs(cases) do
+    print(
+        ('  %d %s:%d %d %d'):format(
+            case_number,
+            record.file,
+            record.line,
+            record.arms.repair.verify_exit,
+            record.arms.control.verify_exit
+        )
+    )
+end
 print(('wall: %.1f s, results: %s'):format(wall_s, result_path))
 
 io.stdout:flush()
-os.exit(0)
+os.exit(request_failures > 0 and 1 or 0)

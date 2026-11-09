@@ -43,10 +43,18 @@ from `BENCH_MAX_TOKENS`, and the reply is scored the same way.
   model the text before and after it, and ask it to write the line back.
   Exact match is the first non-empty output line, trimmed, against the line.
 - `args` — find `name(` calls whose arguments and closing `)` are on the same
-  line, remove the argument text between the parens and keep the `)` in the
-  suffix, and ask the model to write the arguments. Exact match is the output up
-  to the `)` that closes the call (balanced, so nested calls survive) against
-  the removed text.
+  line, remove the argument text and the `)` that closes the call, and ask the
+  model to write both. The expected text is the removed argument text followed
+  by the closing `)`. Two outcomes are recorded for every case:
+  - `exact` — the output, up to the `)` that closes the call (balanced, so
+    nested calls survive), equals the expected text including the closing `)`.
+  - `call_closed` — the output is exact, or it stops after the argument text
+    without the closing `)`. A model that leaves the call open therefore scores
+    `call_closed` but not `exact`.
+
+  The two counts and rates are reported apart, so the gap between them is how
+  often a model wrote the arguments but did not finish the call. Text after the
+  closing `)` is not scored.
 - `block` — remove a run of consecutive indented lines (`BENCH_BLOCK_LINES`,
   default 3) that starts a statement and ends on a statement boundary, and ask
   the model to write the run back. Exact match is every line of the run,
@@ -128,18 +136,44 @@ file in `bench/results/`, the delta is printed too.
 Progress goes to stderr and is flushed after every line, so a run whose output is
 piped still shows the stage it reached and how each request finished. When a
 stage exceeds its budget the run exits with status 2 and names that stage. When
-any request still fails after its retries the run writes no result file and
-exits with status 2, because a failed request scored as a miss would make the
-rate wrong.
+requests fail after their retries the run still writes its result file, records
+the failure on the case and the `request_failures` count in the JSON, prints the
+count, and exits with status 1. Failed cases score as misses and stay out of the
+exact and `call_closed` counts.
 
 ## Output
 
 The printed table has one row per run: experiment, context arm, cases, exact
-matches, rate, mean request time and wall-clock seconds. A `block` run prints a
-second line with the number of block lines that matched, and both numbers are in
-the JSON. Each run also writes
+matches, exact rate, mean request time, `call_closed` matches, median and p90
+request time and wall-clock seconds, followed by a line with both the exact and
+the `call_closed` counts and rates. A `block` run prints a line with the number
+of block lines that matched. Each run also writes
 `bench/results/<experiment>_ctx-<on|off>_n<count>_<timestamp>.json` with the
 per-case expected and generated text.
+
+The JSON keeps the fields earlier scripts used: `matched` and `rate` are the
+exact counts, and `cases[].match` is the exact outcome. The new fields are:
+
+| field | meaning |
+| --- | --- |
+| `call_closed` | cases whose call is closed, a missing final `)` tolerated |
+| `call_closed_rate` | `call_closed / n_cases` |
+| `cases[].call_closed` | the `call_closed` outcome for that case |
+| `cases[].got` | the output up to the `)` that closes the call |
+| `request_failures` | cases whose request failed after its retries |
+| `pair_id` | identifies the cases and the settings that change results |
+| `case_manifest_hash` | hash of the cases the run measured |
+| `settings_hash` | hash of model, provider, token budget, temperature, filters and plugin version |
+| `plugin_version` | the commit the plugin was loaded from |
+| `after_filter`, `no_suffix`, `temperature` | the settings the run used |
+
+`pair_id` pairs a run with the run of the other context arm only when the case
+manifest and the settings that change results match: model, provider,
+`max_tokens`, temperature, `after_filter`, `no_suffix` and the plugin version.
+The context arm is left out, because it is the only difference inside a pair.
+The delta is printed only when exactly one recorded run of the other context arm
+has the same `pair_id`; when none or several do, the harness prints that and
+does not compute a delta.
 
 ## Notes
 
@@ -195,8 +229,10 @@ The harness copies the project to `BENCH_SCRATCH/project` and uses
 `BENCH_SCRATCH/target` as `CARGO_TARGET_DIR`, so the original project is never
 built or modified. For each case it applies the break, builds the context with
 the diagnostic, sends both prompts, applies each answer at the context range
-and runs `cargo check` again. An arm passes when the crate compiles after its
-answer.
+and runs `cargo check` again. An arm passes only when `cargo check` exits with
+code 0 after its answer, so a check that reports errors without a zero exit code
+cannot pass. The exit code is stored as `verify_exit` for every case and arm in
+both the JSON and the printed summary.
 
 ### Running
 
@@ -232,20 +268,29 @@ nvim --headless --clean -u NONE -c "luafile bench/repair.lua" -c "qa!"
 | `BENCH_COLD_TARGET` | 0 | 1 skips copying the project `target` directory |
 
 Requests are sent one at a time. A request that keeps failing after its retries
-stops the run with status 2 instead of being scored as a failed repair.
+marks that arm's case as failed and is counted in `request_failures`; the run
+still writes its result file, prints the failures and exits with status 1.
 
 ### Output
 
 The printed table has one row per arm with cases, passes, pass rate, prompt
 tokens and completion tokens. The run also prints the delta in percentage
-points, the 60% gate verdict for the repair arm, the mean cost per case and the
+points, the 60% gate verdict for the repair arm, the mean cost per case, the
+request failure count, the `cargo check` exit code of every case and arm, and the
 wall-clock time. Each run writes
-`bench/results/repair_n<count>_<timestamp>.json` with both arms, every case and
-the skipped candidates.
+`bench/results/repair_n<count>_<timestamp>.json` with both arms, every case, the
+`verify_exit` of both arms, and the skipped candidates.
 
 ## Recorded results
 
-These are the runs on this machine. The completion runs use
+These are the runs on this machine. The completion rows were scored before the
+exact and `call_closed` outcomes were recorded, so they are not directly
+comparable to new `args` runs: the old `args` rows counted a model that left the
+call open as a match. The repair rows were scored before the pass rule required
+a zero `cargo check` exit code, although every recorded run checked the exit
+code of the baseline check.
+
+The completion runs use
 `Qwen/Qwen3-Coder-30B-A3B-Instruct` with `temperature = 0`, except the rows marked
 chat, which use `deepseek-ai/DeepSeek-V3.2`. Each number is exact
 matches out of the cases of one arm, and the JSON file is in `bench/results/`
