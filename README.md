@@ -71,6 +71,11 @@ Bilayer: Dance with Intelligence in Your Code 💃.
 `Bilayer` brings the grace and harmony of a bilayer to your coding process.
 Just as dancers move during a bilayer.
 
+Bilayer started from [minuet-ai.nvim](https://github.com/milanglacier/minuet-ai.nvim)
+by [milanglacier](https://github.com/milanglacier) and has been modified since
+2026. It is distributed under the GNU General Public License v3.0, like the
+original; see [LICENSE](LICENSE).
+
 # Features
 
 - AI-powered code completion with dual modes:
@@ -132,7 +137,7 @@ https://github.com/user-attachments/assets/b98699d5-b81d-4061-a1b3-d6f581c6b9b0
 ```lua
 specs = {
     {
-        'milanglacier/minuet-ai.nvim',
+        'InubashiriLix/bilayer.nvim',
         config = function()
             require('bilayer').setup {
                 -- Your configuration options here
@@ -147,9 +152,10 @@ specs = {
 }
 ```
 
-**Rocks.nvim**:
+**Other plugin managers**:
 
-`Bilayer` is available on luarocks.org. Simply run `Rocks install minuet-ai.nvim` to install it like any other luarocks package.
+Install it from this repository like any other Neovim plugin. It is not
+published on luarocks.org.
 
 # Quick Start
 
@@ -1895,7 +1901,7 @@ require('bilayer').setup {
 
 ## Virtual Text
 
-`minuet-ai.nvim` offers the following functions to customize your key mappings:
+`Bilayer` offers the following functions to customize your key mappings:
 
 ```lua
 {
@@ -2233,7 +2239,7 @@ opts.mapping = {
 
 ```lua
 {
-    'milanglacier/minuet-ai.nvim',
+    'InubashiriLix/bilayer.nvim',
     config = function()
         require('bilayer').setup {
             -- Your configuration options here
@@ -2274,7 +2280,7 @@ opts.mapping = {
 vim.g.lazyvim_blink_main = true
 
 {
-    'milanglacier/minuet-ai.nvim',
+    'InubashiriLix/bilayer.nvim',
     config = function()
         require('bilayer').setup {
             -- Your configuration options here
@@ -2355,6 +2361,9 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 # Acknowledgement
 
+- [minuet-ai.nvim](https://github.com/milanglacier/minuet-ai.nvim): The project
+  Bilayer started from; most of its code, prompts, and documentation still come
+  from there.
 - [cmp-ai](https://github.com/tzachar/cmp-ai): Reference for the integration with `nvim-cmp`.
 - [continue.dev](https://www.continue.dev): not a neovim plugin, but I find a lot LLM models from here.
 - [copilot.lua](https://github.com/zbirenbaum/copilot.lua): Reference for the virtual text frontend.
