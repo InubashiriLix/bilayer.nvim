@@ -214,6 +214,47 @@ still unavailable: it is a test failure, and the allowed check is
 `cargo fetch --locked` populated the local registry cache; after that, every
 proof and re-proof runs `cargo check --offline --locked`.
 
+## Stage 2 case bank
+
+`bench/bank/stage2` is a wider bank built from committed source of two Rust
+projects with `python3 bench/build_stage2.py`; the bank itself is generated and
+not committed. It holds 448 cases: 308 from `codex-auth-switcher` and 140 from
+`babel`. They cover 14 labelled groups — struct fields, match arms, import
+lines, error propagation, trait impls, await and channel use, iterator chains,
+closures, attributes, test assertions, doc comment first lines, type
+annotations, macro arguments and module or visibility lines — with 269 line
+cuts, 129 argument cuts and 50 three-line cuts, split 276 development and 172
+held-out.
+
+The loader binds a bank to one project root, so each project has its own bank
+directory: run `BENCH_BANK=$PWD/bench/bank/stage2` with
+`BENCH_PROJECT=/home/inubashiri/proj/codex-auth-switcher`, and
+`BENCH_BANK=$PWD/bench/bank/stage2/babel` with
+`BENCH_PROJECT=/home/inubashiri/proj/babel`. A case file names its group in its
+id (`field-001`, `async_await-014`), so a bank can label groups however it
+likes.
+
+The generator only reads files that are clean in git, so every pristine hash
+points at committed text. It skips blank lines, closing braces, repeated lines
+and imports of a prelude that is already used, and prints what it skipped per
+reason. Every case was checked with `bank_check.check_case`, and three
+consecutive builds produced byte-identical trees.
+
+`bench/bank_answerability.lua` counts, for one split, how many cases have an
+answer whose identifiers are already visible in the file with the cut removed.
+Those cases can be settled by copying, so they cannot show whether editor
+context helps. It compares against the whole visible file and does not model
+the prompt window:
+
+```sh
+BENCH_BANK=$PWD/bench/bank/stage2 \
+BENCH_PROJECT=/home/inubashiri/proj/codex-auth-switcher \
+BENCH_SPLIT=dev \
+nvim --headless -u NONE -i NONE -n \
+  --cmd "lua package.path = vim.fn.getcwd()..'/bench/?.lua;'..package.path" \
+  -c "lua require('bank_answerability').main()" -c "qa!"
+```
+
 ## Experiments
 
 - `line` — cut a whole code line out of the file (a line at least 20 lines into
