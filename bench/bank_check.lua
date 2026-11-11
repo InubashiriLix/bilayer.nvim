@@ -82,8 +82,11 @@ end
 ---@param case table
 local function check_shape(case)
     assert(case.schema == 'bilayer.case/2', 'unexpected case schema: ' .. tostring(case.id))
-    assert(type(case.id) == 'string' and case.id:match '^[CR][1-5]%-%d%d%d$', 'invalid case id: ' .. tostring(case.id))
-    assert(case.group == case.id:sub(1, 2), 'case group does not match its id: ' .. case.id)
+    -- An id is its group name, a dash and three digits, so a bank can label its
+    -- groups however it likes and the group can be read off the id.
+    local label = type(case.id) == 'string' and case.id:match '^([%a][%w_]*)%-%d%d%d$'
+    assert(label, 'invalid case id: ' .. tostring(case.id))
+    assert(case.group == label, 'case group does not match its id: ' .. case.id)
     assert(case.split == 'dev' or case.split == 'heldout', 'invalid case split: ' .. tostring(case.split))
     assert(
         case.experiment == 'line'
