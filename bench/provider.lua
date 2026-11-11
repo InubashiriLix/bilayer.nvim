@@ -12,7 +12,7 @@ local body_dir
 local request_id = 0
 
 ---@return string
-local function get_api_key()
+function M.get_api_key()
     if not api_key then
         local key = vim.fn.readfile(vim.fn.expand(KEY_PATH))[1]
         if type(key) ~= 'string' or key == '' then
@@ -38,23 +38,33 @@ end
 ---@param end_point string
 ---@param body table
 ---@param timeout_s number
+---@param headers table<string, string>?
 ---@return string[] cmd
 ---@return string config
 ---@return string body_path
-local function make_request(end_point, body, timeout_s)
+local function make_request(end_point, body, timeout_s, headers)
     request_id = request_id + 1
     local body_path = ('%s/body-%d.json'):format(get_body_dir(), request_id)
     vim.fn.writefile({ vim.json.encode(body) }, body_path)
-    local config = table.concat({
-        'url = "' .. end_point .. '"',
-        'header = "Content-Type: application/json"',
-        'header = "Authorization: Bearer ' .. get_api_key() .. '"',
+    headers = headers
+        or {
+            ['Content-Type'] = 'application/json',
+            ['Authorization'] = 'Bearer ' .. M.get_api_key(),
+        }
+    local lines = {
+        'url = ' .. vim.json.encode(end_point),
+    }
+    for name, value in pairs(headers) do
+        table.insert(lines, 'header = ' .. vim.json.encode(name .. ': ' .. value))
+    end
+    vim.list_extend(lines, {
         'data = "@' .. body_path .. '"',
         'silent',
         'show-error',
         'max-time = "' .. tostring(timeout_s) .. '"',
         'write-out = "\\n%{http_code}"',
-    }, '\n')
+    })
+    local config = table.concat(lines, '\n')
     return { 'curl', '--config', '-' }, config, body_path
 end
 
@@ -64,8 +74,9 @@ end
 ---@param timeout_s number
 ---@param field 'text'|'message' Where the generated text is in the choice.
 ---@param callback fun(text: string?, err: string?, ms: number)
-local function send(end_point, body, timeout_s, field, callback)
-    local cmd, config, body_path = make_request(end_point, body, timeout_s)
+---@param headers table<string, string>?
+local function send(end_point, body, timeout_s, field, callback, headers)
+    local cmd, config, body_path = make_request(end_point, body, timeout_s, headers)
     local started = vim.uv.hrtime()
 
     vim.system(cmd, { stdin = config, text = true, timeout = (timeout_s + 5) * 1000 }, function(result)
@@ -106,6 +117,15 @@ local function send(end_point, body, timeout_s, field, callback)
             callback(text, nil, ms)
         end)
     end)
+end
+
+--- Send a request assembled by the production backend.
+---@param request bilayer.OpenAIRequest
+---@param timeout_s number
+---@param field 'text'|'message'
+---@param callback fun(text: string?, err: string?, ms: number)
+function M.complete_request(request, timeout_s, field, callback)
+    send(request.end_point, request.body, timeout_s, field, callback, request.headers)
 end
 
 --- Send one fill-in-the-middle request.

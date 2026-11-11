@@ -24,13 +24,13 @@ return {
         run = function()
             local exact = scoring.args('bar)\n', 'bar')
             helpers.expect_equal(exact.match, true)
-            helpers.expect_equal(exact.call_closed, true)
+            helpers.expect_equal(exact.arguments_match, true)
             helpers.expect_equal(exact.got, 'bar)')
             helpers.expect_equal(exact.closed, true)
 
             local open = scoring.args('bar', 'bar')
             helpers.expect_equal(open.match, false)
-            helpers.expect_equal(open.call_closed, true)
+            helpers.expect_equal(open.arguments_match, true)
             helpers.expect_equal(open.closed, false)
         end,
     },
@@ -39,11 +39,11 @@ return {
         run = function()
             local exact = scoring.args('Foo::new())\n', 'Foo::new()')
             helpers.expect_equal(exact.match, true)
-            helpers.expect_equal(exact.call_closed, true)
+            helpers.expect_equal(exact.arguments_match, true)
 
             local open = scoring.args('Foo::new()', 'Foo::new()')
             helpers.expect_equal(open.match, false)
-            helpers.expect_equal(open.call_closed, true)
+            helpers.expect_equal(open.arguments_match, true)
         end,
     },
     {
@@ -54,11 +54,11 @@ return {
 
             local wrong = scoring.args('baz)', 'bar')
             helpers.expect_equal(wrong.match, false)
-            helpers.expect_equal(wrong.call_closed, false)
+            helpers.expect_equal(wrong.arguments_match, false)
 
             local extra_open = scoring.args('(bar)', 'bar')
             helpers.expect_equal(extra_open.match, false)
-            helpers.expect_equal(extra_open.call_closed, false)
+            helpers.expect_equal(extra_open.arguments_match, false)
         end,
     },
     {
@@ -66,7 +66,7 @@ return {
         run = function()
             local exact = scoring.args('"a)")', '"a)"')
             helpers.expect_equal(exact.match, true)
-            helpers.expect_equal(exact.call_closed, true)
+            helpers.expect_equal(exact.arguments_match, true)
         end,
     },
 }

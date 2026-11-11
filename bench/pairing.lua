@@ -14,14 +14,18 @@ end
 function M.case_manifest_hash(cases)
     local rows = {}
     for _, case in ipairs(cases) do
-        rows[#rows + 1] = table.concat({
-            case.file,
-            tostring(case.row),
-            tostring(case.col),
-            tostring(case.close_col or ''),
-            tostring(case.nrows or 1),
-            case.expected,
-        }, '\t')
+        if case.case_id and case.case_hash then
+            rows[#rows + 1] = case.case_id .. '\t' .. case.case_hash
+        else
+            rows[#rows + 1] = table.concat({
+                case.file,
+                tostring(case.row),
+                tostring(case.col),
+                tostring(case.close_col or ''),
+                tostring(case.nrows or 1),
+                case.expected,
+            }, '\t')
+        end
     end
     table.sort(rows)
     return M.hash(table.concat(rows, '\n'))

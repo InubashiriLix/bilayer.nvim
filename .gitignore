@@ -5,3 +5,6 @@
 .nvim.log
 /.codex
 nvim.log
+
+# generated offline benchmark bank (rebuildable, not committed)
+/bench/bank/stage1/

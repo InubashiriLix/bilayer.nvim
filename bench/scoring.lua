@@ -32,7 +32,7 @@ end
 
 ---@class bench.ArgsOutcome
 ---@field match boolean The text through the closing `)` equals the expected call text.
----@field call_closed boolean The arguments match, whether or not the output closes the call.
+---@field arguments_match boolean The arguments match, whether or not the output closes the call.
 ---@field got string The output text up to the `)` that closes the call.
 ---@field closed boolean The output contains the `)` that closes the call.
 
@@ -77,10 +77,10 @@ function M.args(output, expected)
 
     local got = vim.trim(close_at and output:sub(1, close_at) or output)
     local match = close_at ~= nil and got == vim.trim(expected .. ')')
-    local call_closed = match or got == vim.trim(expected)
+    local arguments_match = match or got == vim.trim(expected)
     return {
         match = match,
-        call_closed = call_closed,
+        arguments_match = arguments_match,
         got = got,
         closed = close_at ~= nil,
     }

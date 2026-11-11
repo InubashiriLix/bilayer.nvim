@@ -10,6 +10,8 @@
 --   BENCH_PROJECT          path of the Rust project            (required)
 --   BENCH_SCRATCH          scratch directory outside the repo  (default /tmp/bilayer-repair-bench)
 --   BENCH_CASES            number of cases                    (default 24)
+--   BENCH_BANK             case bank directory                (default: unset, build from BENCH_PROJECT)
+--   BENCH_SPLIT            dev | heldout                      (default: dev; heldout needs an explicit value)
 --   BENCH_MODEL            model name                         (default Qwen/Qwen3-Coder-30B-A3B-Instruct)
 --   BENCH_MAX_TOKENS       completion budget                  (default 4096)
 --   BENCH_TEMPERATURE      sampling temperature               (default 0)
@@ -129,7 +131,18 @@ local duet_context = require 'bilayer.duet.context'
 local duet_utils = require 'bilayer.duet.utils'
 local budget = require 'budget'
 local repair_cases = require 'repair_cases'
+local bank_cases = require 'bank_cases'
 local chat_options = config.duet.provider_options.openai_compatible
+
+local bank_candidates
+if vim.env.BENCH_BANK and vim.env.BENCH_BANK ~= '' then
+    local ok, result = pcall(bank_cases.repair, vim.env, project)
+    if not ok then
+        fail('case bank', tostring(result))
+    end
+    bank_candidates = result
+    n_cases = math.min(n_cases, #bank_candidates)
+end
 
 log(
     'start: model=%s, cases=%d, temperature=%s, max_tokens=%d, scratch=%s',
@@ -179,6 +192,10 @@ vim.fn.mkdir(target_dir, 'p')
 
 --------------------------------------------------------------------- cargo check
 
+--- The one cargo command this harness runs. `--offline` forbids downloads and
+--- `--locked` forbids lockfile updates, so a check never reaches the network.
+local CARGO_CHECK_ARGS = { 'cargo', 'check', '--offline', '--locked', '--message-format=json' }
+
 ---@class bench.CargoError
 ---@field file string
 ---@field line integer
@@ -190,7 +207,7 @@ vim.fn.mkdir(target_dir, 'p')
 local function cargo_check(cwd)
     local started = vim.uv.hrtime()
     local finished, result = false, nil
-    local job = vim.system({ 'cargo', 'check', '--message-format=json' }, {
+    local job = vim.system(CARGO_CHECK_ARGS, {
         cwd = cwd,
         env = { CARGO_TARGET_DIR = target_dir },
         clear_env = false,
@@ -240,9 +257,19 @@ local function cargo_check(cwd)
             end
         end
     end
+    local code = result and result.code or -1
+    -- A check that cannot build offline (dependencies missing, lockfile out of
+    -- date) exits nonzero without compiler diagnostics. Stop with that reason
+    -- instead of scoring it as a wrong repair.
+    if code ~= 0 and #errors == 0 then
+        local stderr = ((result and result.stderr) or ''):gsub('%s+', ' '):sub(1, 400)
+        local message = ('%s exited %d without compiler errors'):format(table.concat(CARGO_CHECK_ARGS, ' '), code)
+        message = message .. '; the check is offline and needs the dependencies already vendored or in the cargo cache'
+        fail('cargo check', message .. ': ' .. (stderr ~= '' and stderr or '(no stderr)'))
+    end
     return {
         errors = errors,
-        code = result and result.code or -1,
+        code = code,
         ms = (vim.uv.hrtime() - started) / 1e6,
         stderr = result and result.stderr or '',
     }
@@ -464,8 +491,28 @@ end
 
 vim.opt.swapfile = false
 local diag_ns = vim.api.nvim_create_namespace 'bilayer_repair_bench'
-local candidates = repair_cases.candidates(scratch_project)
-log('built %d break candidates', #candidates)
+local candidates
+if bank_candidates then
+    candidates = {}
+    for _, record in ipairs(bank_candidates) do
+        candidates[#candidates + 1] = {
+            file = scratch_project .. '/' .. record.relative,
+            relative = record.relative,
+            kind = record.kind,
+            line = record.line,
+            find = record.find,
+            replace = record.replace,
+            expected = record.expected,
+            note = record.note,
+            case_id = record.case_id,
+            case_hash = record.case_hash,
+        }
+    end
+    log('loaded %d repair cases from the bank', #candidates)
+else
+    candidates = repair_cases.candidates(scratch_project)
+    log('built %d break candidates', #candidates)
+end
 local file_lines = {}
 
 ---@param path string
@@ -746,6 +793,8 @@ for _, candidate in ipairs(candidates) do
         end
 
         local record = {
+            case_id = candidate.case_id,
+            case_hash = candidate.case_hash,
             kind = candidate.kind,
             file = candidate.relative,
             line = candidate.line,
