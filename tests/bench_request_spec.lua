@@ -179,7 +179,7 @@ local function check_builder(kind)
         else
             helpers.expect_equal(
                 assembled.body.prompt,
-                'template:' .. ctx.lines_before .. '|' .. ctx.lines_after .. '\n\n' .. editor_context
+                editor_context .. '\n\n' .. 'template:' .. ctx.lines_before .. '|' .. ctx.lines_after
             )
             helpers.expect_equal(assembled.body.suffix, 'suffix:' .. ctx.lines_after)
             for _, absent in ipairs { false, '' } do
@@ -216,7 +216,7 @@ end
 ---@param experiment string?
 ---@param failed boolean?
 ---@param identity_change string?
----@param extra? { edits_on?: boolean, seed_edits?: string, context?: string }
+---@param extra? { edits_on?: boolean, seed_edits?: string, context?: string, placement?: string }
 ---@return table
 local function benchmark_request(kind, context_on, no_suffix, experiment, failed, identity_change, extra)
     extra = extra or {}
@@ -381,6 +381,7 @@ local function benchmark_request(kind, context_on, no_suffix, experiment, failed
                 BENCH_PROVIDER = kind,
                 BENCH_MODEL = 'bench-model',
                 BENCH_CONTEXT = context_on and 'on' or 'off',
+                BENCH_LSP_PLACEMENT = extra.placement or 'top',
                 BENCH_CASES = '1',
                 BENCH_LSP_SETTLE_MS = '0',
                 BENCH_MAX_TOKENS = '17',
@@ -535,7 +536,7 @@ return {
             local on = benchmark_request('fim', true)
             helpers.expect_equal(off.context_chars, 0)
             helpers.expect_equal(on.context_chars, #editor_context)
-            helpers.expect_equal(on.body.prompt, off.body.prompt .. '\n\n' .. editor_context)
+            helpers.expect_equal(on.body.prompt, editor_context .. '\n\n' .. off.body.prompt)
             on.body.prompt = off.body.prompt
             helpers.expect_equal(on.body, off.body)
             helpers.expect_equal(on.end_point, off.end_point)
@@ -551,7 +552,11 @@ return {
             helpers.expect_equal(off.suffix_chars, #off.body.suffix)
             helpers.expect_equal(on.suffix_chars, #on.body.suffix)
             helpers.expect_equal(off.context_offset, 0)
-            helpers.expect_equal(on.context_offset, #off.body.prompt + 3)
+            helpers.expect_equal(on.context_offset, 1)
+
+            local before_cursor =
+                benchmark_request('fim', true, false, 'line', false, nil, { placement = 'before_cursor' })
+            helpers.expect_equal(before_cursor.context_offset, #off.body.prompt + 3)
             helpers.expect_equal(off.recent_edits_chars, 0)
             helpers.expect_equal(on.recent_edits_chars, 0)
         end,

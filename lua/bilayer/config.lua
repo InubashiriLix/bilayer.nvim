@@ -134,6 +134,7 @@ end
 ---@field is_incomplete_before boolean
 ---@field is_incomplete_after boolean
 ---@field lsp_context string? Editor context collected from language servers.
+---@field lsp_placement 'top'|'top_comment'|'before_cursor'|'before_cursor_comment'? Where the FIM prompt puts the editor context; defaults to 'top'.
 ---@field lsp_stats bilayer.context.lsp.Stats? Collection timing and source character counts.
 
 ---@class bilayer.LspContextProvider

@@ -4,12 +4,25 @@ local api_key_env = 'MINUET_TEST_FIM_API_KEY'
 local prefix = 'local x = 1\n'
 local lsp_context = '<editor_context>\nsymbols:\nfunction fake_symbol()\n</editor_context>'
 
+--- The comment leader the buffer's commentstring asks for.
+---@param bufnr integer
+---@return string
+local function comment_leader(bufnr)
+    local leader = vim.bo[bufnr].commentstring:match '^(.-)%%s'
+    leader = leader and leader:gsub('%s+$', '') or '//'
+    if leader == '' then
+        leader = '//'
+    end
+    return leader
+end
+
 --- Send one fim request through the mock transport and return the request body.
 ---@param text string? Editor context attached to the request.
+---@param placement string? Where the prompt builder puts the editor context.
 ---@return table body
 ---@return table options
 ---@return table context
-local function request_body(text)
+local function request_body(text, placement)
     helpers.setup_root_config {
         curl_cmd = vim.fn.getcwd() .. '/tests/scripts/mock_openai_stream.sh',
         n_completions = 1,
@@ -40,6 +53,7 @@ local function request_body(text)
             is_incomplete_before = false,
             is_incomplete_after = false,
             lsp_context = text,
+            lsp_placement = placement,
         },
     }
 
@@ -92,7 +106,7 @@ return {
         end,
     },
     {
-        name = 'openai fim puts the collected editor context after the code prefix',
+        name = 'openai fim puts the collected editor context before the code prefix by default',
         run = function()
             local original_api_key = vim.env[api_key_env]
             local bufnr
@@ -104,13 +118,76 @@ return {
                 local body, options, context = request_body(lsp_context)
                 local expected_prompt = options.template.prompt(context.lines_before, context.lines_after, context.opts)
 
+                helpers.expect_equal(body.prompt, lsp_context .. '\n\n' .. expected_prompt)
+                helpers.expect_match(body.prompt, '^<editor_context>')
+                helpers.expect_truthy(
+                    body.prompt:find(lsp_context, 1, true) < body.prompt:find(prefix, 1, true),
+                    'the context must stay before the code prefix'
+                )
+            end, debug.traceback)
+
+            vim.env[api_key_env] = original_api_key
+            helpers.delete_buffer(bufnr)
+            if not ok then
+                error(err, 0)
+            end
+        end,
+    },
+    {
+        name = 'openai fim keeps the collected editor context after the code prefix when asked',
+        run = function()
+            local original_api_key = vim.env[api_key_env]
+            local bufnr
+            local ok, err = xpcall(function()
+                vim.env[api_key_env] = 'test-key'
+                bufnr = helpers.create_buffer({ 'local x = 1' }, { 1, 9 })
+                vim.bo[bufnr].filetype = 'lua'
+
+                local body, options, context = request_body(lsp_context, 'before_cursor')
+                local expected_prompt = options.template.prompt(context.lines_before, context.lines_after, context.opts)
+
                 helpers.expect_equal(body.prompt, expected_prompt .. '\n\n' .. lsp_context)
                 helpers.expect_match(body.prompt, '</editor_context>$')
-                helpers.expect_truthy(body.prompt:find(prefix, 1, true), 'original prefix must stay in the prompt')
                 helpers.expect_truthy(
                     body.prompt:find(prefix, 1, true) < body.prompt:find(lsp_context, 1, true),
                     'the code prefix must stay before the context'
                 )
+            end, debug.traceback)
+
+            vim.env[api_key_env] = original_api_key
+            helpers.delete_buffer(bufnr)
+            if not ok then
+                error(err, 0)
+            end
+        end,
+    },
+    {
+        name = 'openai fim comments out every context line when asked for the top comment placement',
+        run = function()
+            local original_api_key = vim.env[api_key_env]
+            local bufnr
+            local ok, err = xpcall(function()
+                vim.env[api_key_env] = 'test-key'
+                bufnr = helpers.create_buffer({ 'local x = 1' }, { 1, 9 })
+                vim.bo[bufnr].filetype = 'lua'
+
+                local body, options, context = request_body(lsp_context, 'top_comment')
+                local expected_prompt = options.template.prompt(context.lines_before, context.lines_after, context.opts)
+                local leader = comment_leader(bufnr)
+                local commented = {}
+                for line in (lsp_context .. '\n'):gmatch '([^\n]*)\n' do
+                    commented[#commented + 1] = leader .. ' ' .. line
+                end
+
+                helpers.expect_equal(body.prompt, table.concat(commented, '\n') .. '\n\n' .. expected_prompt)
+                local prompt_lines = vim.split(body.prompt, '\n', { plain = true })
+                for index = 1, #commented do
+                    helpers.expect_equal(
+                        prompt_lines[index]:sub(1, #leader + 1),
+                        leader .. ' ',
+                        'every context line must start with the comment leader'
+                    )
+                end
             end, debug.traceback)
 
             vim.env[api_key_env] = original_api_key

@@ -163,6 +163,40 @@ function M.complete_openai_base(options, context, callback)
     })
 end
 
+--- Prefix every line of the collected context with the buffer's comment leader.
+---@param context string
+---@return string
+local function comment_context(context)
+    local leader = vim.bo.commentstring:match '^(.-)%%s'
+    leader = leader and leader:gsub('%s+$', '') or '//'
+    if leader == '' then
+        leader = '//'
+    end
+
+    local lines = {}
+    for line in (context .. '\n'):gmatch '([^\n]*)\n' do
+        lines[#lines + 1] = line == '' and leader or leader .. ' ' .. line
+    end
+    return table.concat(lines, '\n')
+end
+
+--- Place the rendered prompt and the collected context in the order each name asks for.
+---@type table<string, fun(prompt: string, context: string): string>
+local fim_placements = {
+    top = function(prompt, context)
+        return context .. '\n\n' .. prompt
+    end,
+    top_comment = function(prompt, context)
+        return comment_context(context) .. '\n\n' .. prompt
+    end,
+    before_cursor = function(prompt, context)
+        return prompt .. '\n\n' .. context
+    end,
+    before_cursor_comment = function(prompt, context)
+        return prompt .. '\n\n' .. comment_context(context)
+    end,
+}
+
 --- Build a fill-in-the-middle request, including provider transforms.
 ---@param options table
 ---@param context table
@@ -192,7 +226,10 @@ function M.build_fim_request(options, context)
     ---@type string?
     local lsp_context = opts and opts.lsp_context
     if lsp_context and lsp_context ~= '' then
-        data.prompt = data.prompt .. '\n\n' .. lsp_context
+        ---@type string
+        local placement = (opts and opts.lsp_placement) or 'top'
+        local place = fim_placements[placement] or fim_placements.top
+        data.prompt = place(data.prompt, lsp_context)
     end
     data.suffix = options.template.suffix and options.template.suffix(context_before_cursor, context_after_cursor, opts)
         or nil

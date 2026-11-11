@@ -9,6 +9,7 @@
 --   BENCH_BANK             case bank directory           (default: unset, build from BENCH_PROJECT)
 --   BENCH_SPLIT            dev | heldout                 (default: dev; heldout needs an explicit value)
 --   BENCH_CONTEXT          on | off                      (default: on)
+--   BENCH_LSP_PLACEMENT    top | top_comment | before_cursor | before_cursor_comment (default: top)
 --   BENCH_AFTER_FILTER     after_cursor_filter_length    (default: 0)
 --   BENCH_CONCURRENCY      parallel requests              (default: 2)
 --   BENCH_MAX_TOKENS       completion budget              (default: 96 line, 40 args, 128 block)
@@ -23,6 +24,8 @@
 --   BENCH_NO_SUFFIX        1 leaves the suffix out of the FIM body (default: 0)
 --   BENCH_CONTEXT_EDITS    1 seeds a recent edit for every case (default: 0)
 --   BENCH_SEED_EDITS       JSON {"path","line","text"} to seed instead (default: unset)
+--   BENCH_CASE_IDS         comma-separated case ids to run (default: unset, run the whole split)
+--   BENCH_CONTEXT_MAX_CHARS character budget of the collected context (default: the plugin's own value)
 --   BENCH_COMFORT_BUDGET_S latency that still feels fine, for the report (default: unset)
 --
 -- The answer is scored after the plugin's own `utils.filter_text` has been
@@ -98,6 +101,16 @@ if vim.fn.isdirectory(project) == 0 then
 end
 
 local context_on = (vim.env.BENCH_CONTEXT or 'on') ~= 'off'
+local lsp_placement = vim.env.BENCH_LSP_PLACEMENT or 'top'
+local lsp_placements = {
+    top = true,
+    top_comment = true,
+    before_cursor = true,
+    before_cursor_comment = true,
+}
+if not lsp_placements[lsp_placement] then
+    fail('config', 'BENCH_LSP_PLACEMENT must be "top", "top_comment", "before_cursor" or "before_cursor_comment"')
+end
 local after_filter = env_number('BENCH_AFTER_FILTER', 0)
 local block_rows = env_number('BENCH_BLOCK_LINES', 3)
 local n_cases = env_number('BENCH_CASES', experiment == 'line' and 200 or experiment == 'block' and 60 or 50)
@@ -157,6 +170,8 @@ log 'runtime path set, loading the plugin'
 local bilayer = require 'bilayer'
 local config = require 'bilayer.config'
 config.context_providers.lsp.enable = context_on
+local context_max_chars = env_number('BENCH_CONTEXT_MAX_CHARS', config.context_providers.lsp.max_chars)
+config.context_providers.lsp.max_chars = context_max_chars
 config.after_cursor_filter_length = after_filter
 -- The bench asks for and scores one completion per case.
 config.n_completions = 1
@@ -211,6 +226,25 @@ if #cases == 0 then
 end
 log('loaded %d cases in %.0f ms', #cases, (vim.uv.hrtime() - build_start) / 1e6)
 
+local case_ids_env = vim.env.BENCH_CASE_IDS
+if case_ids_env and case_ids_env ~= '' then
+    local wanted = {}
+    for id in case_ids_env:gmatch '[^,%s]+' do
+        wanted[id] = true
+    end
+    local kept = {}
+    for _, case in ipairs(cases) do
+        if wanted[case.case_id] then
+            kept[#kept + 1] = case
+        end
+    end
+    if #kept == 0 then
+        fail('config', 'BENCH_CASE_IDS names no case from this split')
+    end
+    cases = kept
+    log('kept %d cases named by BENCH_CASE_IDS', #kept)
+end
+
 -- Cases may live in several crates; rust-analyzer has to run from the crate
 -- that owns each file, so group the files by their Cargo.toml directory.
 local lsp_roots = runtime.roots(cases, project)
@@ -237,9 +271,13 @@ local identity_settings = {
     max_tokens = max_tokens,
     temperature = 0,
     edits_on = edits_on,
+    lsp_placement = lsp_placement,
+    seed_kind = seed_edit and 'explicit' or (edits_on and 'next_line' or 'none'),
     definition_body_lines = config.context_providers.lsp.definition_body_lines,
     timeout_ms = config.context_providers.lsp.timeout_ms,
+    context_max_chars = context_max_chars,
     no_suffix = vim.env.BENCH_NO_SUFFIX == '1',
+    case_ids = vim.env.BENCH_CASE_IDS,
     concurrency = concurrency,
     settle_ms = settle_ms,
     request_budget_ms = request_budget_ms,
@@ -495,6 +533,7 @@ local build_request = provider_name == 'chat' and openai_base.build_chat_request
 ---@return bilayer.context.lsp.Stats? collection_stats
 local function build_case_request()
     local ctx = utils.get_context(utils.make_cmp_context())
+    ctx.opts.lsp_placement = lsp_placement
     ctx.request = {
         stream = false,
         body = { model = model, max_tokens = max_tokens, temperature = 0, stream = false },
@@ -856,7 +895,9 @@ for index, case in ipairs(cases) do
         if seed_edit then
             edits.seed(seed_edit.path, seed_edit.line, seed_edit.text)
         else
-            edits.seed(case.file, case.row + 2, lines_for(case.file)[case.row + 1] or case.expected)
+            -- The record must not carry the answer, so seed the line below the
+            -- cut rather than the removed line.
+            edits.seed(case.file, case.row + 2, lines_for(case.file)[case.row + 2] or '')
         end
     end
 
@@ -1013,6 +1054,7 @@ local meta = {
     edits_on = edits_on,
     definition_body_lines = config.context_providers.lsp.definition_body_lines,
     timeout_ms = config.context_providers.lsp.timeout_ms,
+    context_max_chars = context_max_chars,
     temperature = 0,
     after_filter = after_filter,
     no_suffix = no_suffix,

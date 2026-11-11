@@ -295,6 +295,7 @@ other context arm.
 | `BENCH_PROVIDER` | `fim` | `fim` sends the fill-in-the-middle request, `chat` sends the plugin's chat request |
 | `BENCH_MODEL` | `Qwen/Qwen3-Coder-30B-A3B-Instruct` | model name |
 | `BENCH_CONTEXT` | `on` | `on` or `off` |
+| `BENCH_LSP_PLACEMENT` | `top` | where the collected editor context goes in the FIM prompt: `top`, `top_comment`, `before_cursor` or `before_cursor_comment`; the comment placements prefix every context line with the buffer's comment leader |
 | `BENCH_AFTER_FILTER` | 0 | the plugin's `after_cursor_filter_length` applied to the answer before scoring; 0 leaves it unfiltered (the harness did not filter at all before this knob existed) |
 | `BENCH_CASES` | 200 / 50 / 60 | number of cases |
 | `BENCH_BANK` | unset | case bank directory; without it the run builds cases from `BENCH_PROJECT` |
@@ -316,8 +317,10 @@ other context arm.
 | `BENCH_REQUEST_BUDGET_S` | 180 | budget for one case, retries included |
 | `BENCH_DEADLINE_S` | 1800 | budget for the whole run |
 | `BENCH_NO_SUFFIX` | 0 | 1 leaves the suffix out of the FIM body |
-| `BENCH_CONTEXT_EDITS` | 0 | 1 seeds one synthetic recent edit per case before collecting context, to compare the arms with edit history on and off; a seeded edit is simulated, not a real user edit |
-| `BENCH_SEED_EDITS` | unset | JSON `{"path","line","text"}` seeded as the recent edit instead of the synthesized one |
+| `BENCH_CONTEXT_EDITS` | 0 | 1 seeds one synthetic recent edit per case before collecting context, to compare the arms with edit history on and off; the seeded record is a neighbouring line and never the answer, and a seeded edit is simulated, not a real user edit |
+| `BENCH_SEED_EDITS` | unset | JSON `{"path","line","text"}` seeded as the recent edit instead of the synthesized neighbouring line; this overrides the default record with an explicit one |
+| `BENCH_CASE_IDS` | unset | comma-separated case ids to run, so one case or a few decisive cases can be repeated without the rest of the split |
+| `BENCH_CONTEXT_MAX_CHARS` | the plugin's value | character budget of the collected context, for asking whether a smaller context keeps its information while adding less noise to the prompt |
 | `BENCH_COMFORT_BUDGET_S` | unset | adds the count of cases over that wait |
 
 Progress goes to stderr and is flushed after every line, so a run whose output is
