@@ -311,11 +311,12 @@ function M.get_context(cmp_context)
 
     local lsp_provider = config.context_providers and config.context_providers.lsp
     if lsp_provider and lsp_provider.enable then
-        local ok, lsp_context = pcall(function()
+        local ok, lsp_context, lsp_stats = pcall(function()
             return require('bilayer.context.lsp').collect(0)
         end)
-        if ok and lsp_context then
+        if ok then
             opts.lsp_context = lsp_context
+            opts.lsp_stats = lsp_stats
         end
     end
 

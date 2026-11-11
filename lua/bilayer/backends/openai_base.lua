@@ -21,11 +21,18 @@ local function prepare_fim_items(items, context)
     return non_empty_items
 end
 
-function M.complete_openai_base(options, context, callback)
+---@class bilayer.OpenAIRequest
+---@field end_point string
+---@field headers table<string, string>
+---@field body table
+
+--- Build a chat request, including provider transforms.
+---@param options table
+---@param context table
+---@return bilayer.OpenAIRequest
+---@return boolean? stream Response decoding mode before body overrides and transforms.
+function M.build_chat_request(options, context)
     local config = require('bilayer').config
-
-    common.terminate_all_jobs()
-
     local ctx = utils.make_chat_llm_shot(context, options.chat_input)
     ctx = common.create_chat_messages_from_list(ctx)
 
@@ -57,8 +64,16 @@ function M.complete_openai_base(options, context, callback)
         ['Content-Type'] = 'application/json',
         ['Authorization'] = 'Bearer ' .. utils.get_api_key(options.api_key),
     }
-    local transformed_data = common.apply_transforms(options.transform, options.end_point, headers, data)
+    return common.apply_transforms(options.transform, options.end_point, headers, data), stream
+end
 
+function M.complete_openai_base(options, context, callback)
+    local config = require('bilayer').config
+
+    common.terminate_all_jobs()
+
+    local transformed_data, stream = M.build_chat_request(options, context)
+    local request = context.request or {}
     local data_file = utils.make_tmp_file(transformed_data.body)
 
     if data_file == nil then
@@ -148,12 +163,12 @@ function M.complete_openai_base(options, context, callback)
     })
 end
 
----@param callback fun(items: string[]?, opts: { partial: boolean }?)
-function M.complete_openai_fim_base(options, get_text_fn, context, callback)
-    local config = require('bilayer').config
-
-    common.terminate_all_jobs()
-
+--- Build a fill-in-the-middle request, including provider transforms.
+---@param options table
+---@param context table
+---@return bilayer.OpenAIRequest
+---@return boolean? stream Response decoding mode before body overrides and transforms.
+function M.build_fim_request(options, context)
     -- Fields that apply to this request only, such as asking for several
     -- answers at once.
     local request = context.request or {}
@@ -189,8 +204,17 @@ function M.complete_openai_fim_base(options, get_text_fn, context, callback)
         ['Authorization'] = 'Bearer ' .. utils.get_api_key(options.api_key),
     }
 
-    local transformed_data = common.apply_transforms(options.transform, end_point, headers, data)
+    return common.apply_transforms(options.transform, end_point, headers, data), stream
+end
 
+---@param callback fun(items: string[]?, opts: { partial: boolean }?)
+function M.complete_openai_fim_base(options, get_text_fn, context, callback)
+    local config = require('bilayer').config
+
+    common.terminate_all_jobs()
+
+    local transformed_data, stream = M.build_fim_request(options, context)
+    local request = context.request or {}
     local data_file = utils.make_tmp_file(transformed_data.body)
 
     if data_file == nil then
