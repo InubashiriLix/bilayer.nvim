@@ -181,7 +181,6 @@ return {
             local edits = fresh_edits()
             edits.seed('/project/one.lua', 1, string.rep('x', 500))
             helpers.expect_equal(vim.fn.strchars(edits.recent()[1].text), 300)
-            vim.uv.update_time()
         end,
     },
 }

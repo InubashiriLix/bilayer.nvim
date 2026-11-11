@@ -35,25 +35,39 @@ local M = {}
 
 function M.run()
     local failures = {}
+    local skipped = 0
 
     writeln(('running %d test(s)'):format(#cases))
 
     for _, case in ipairs(cases) do
-        local ok, err = xpcall(case.run, debug.traceback)
-        if ok then
-            writeln(('PASS %s'):format(case.name))
+        local reason = type(case.skip) == 'function' and case.skip() or nil
+        if reason then
+            skipped = skipped + 1
+            writeln(('SKIP %s: %s'):format(case.name, reason))
         else
-            writeln(('FAIL %s'):format(case.name), { err = true })
-            table.insert(failures, {
-                name = case.name,
-                file = case.file,
-                err = err,
-            })
+            -- A timer scheduled by an earlier test can fire on a stale loop
+            -- clock, so refresh the cached time before each test runs.
+            vim.uv.update_time()
+            local ok, err = xpcall(case.run, debug.traceback)
+            if ok then
+                writeln(('PASS %s'):format(case.name))
+            else
+                writeln(('FAIL %s'):format(case.name), { err = true })
+                table.insert(failures, {
+                    name = case.name,
+                    file = case.file,
+                    err = err,
+                })
+            end
         end
     end
 
     if #failures == 0 then
-        writeln 'all tests passed'
+        if skipped > 0 then
+            writeln(('all tests passed (%d skipped)'):format(skipped))
+        else
+            writeln 'all tests passed'
+        end
         vim.cmd 'qa!'
         return
     end

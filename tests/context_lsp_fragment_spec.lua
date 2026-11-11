@@ -139,7 +139,6 @@ return {
                 collected_signature(text),
                 '/// Adds one.\npub fn helper(value: i32, ) -> i32 {\n    value'
             )
-            vim.uv.update_time()
         end,
     },
 }
