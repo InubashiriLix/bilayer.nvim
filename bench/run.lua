@@ -136,8 +136,11 @@ local request_budget_ms = env_number('BENCH_REQUEST_BUDGET_S', 180) * 1000
 local deadline_s = env_number('BENCH_DEADLINE_S', 1800)
 local deadline = run_start + deadline_s * 1e9
 -- SiliconFlow rejects requests over a tokens-per-minute limit, so keep a
--- one-minute token budget and lower it whenever a 429 still comes back.
-local tpm_limit = env_number('BENCH_TPM', 200000)
+-- one-minute token budget and lower it whenever a 429 still comes back. Only
+-- the starting value describes the configuration; the lowered value tracks how
+-- the run was paced and stays out of the identity.
+local tpm_limit_start = env_number('BENCH_TPM', 200000)
+local tpm_limit = tpm_limit_start
 local window_start = vim.uv.hrtime()
 local window_tokens = 0
 
@@ -283,7 +286,7 @@ local identity_settings = {
     request_budget_ms = request_budget_ms,
     retry_delays_ms = RETRY_DELAYS_MS,
     request_timeout_s = MAX_TIMEOUT_S,
-    tpm_limit = tpm_limit,
+    tpm_limit = tpm_limit_start,
     init_timeout_s = init_timeout_s,
     index_timeout_s = index_timeout_s,
     deadline_s = deadline_s,
