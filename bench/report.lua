@@ -3,16 +3,19 @@ local M = {}
 
 local budget = require 'budget'
 local pairing = require 'pairing'
+local runtime = require 'runtime'
 
 local RESULTS_DIR = vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2)) .. '/results'
 
 ---@class bench.Result
 ---@field expected string
 ---@field output string?
+---@field got string?
 ---@field match boolean Exact match.
----@field call_closed boolean The call is closed, with a missing final `)` tolerated.
+---@field arguments_match boolean The arguments match, with a missing final `)` tolerated.
 ---@field error string?
 ---@field context_chars integer
+---@field collection_stats? bilayer.context.lsp.Stats Collection timing and source character counts.
 ---@field ms number
 ---@field file string
 ---@field row integer
@@ -41,7 +44,7 @@ local function mean(results, key)
 end
 
 ---@param results bench.Result[]
----@param key 'match'|'call_closed'
+---@param key 'match'|'arguments_match'
 ---@return integer
 local function counted(results, key)
     local n = 0
@@ -91,7 +94,7 @@ end
 ---@param meta table
 ---@return bench.RunHashes
 function M.run_hashes(meta)
-    local case_manifest_hash = pairing.case_manifest_hash(meta.cases or {})
+    local case_manifest_hash = pairing.case_manifest_hash(meta.case_manifest or meta.cases or {})
     local settings_hash = pairing.settings_hash {
         experiment = meta.experiment,
         model = meta.model or '',
@@ -102,6 +105,11 @@ function M.run_hashes(meta)
         -- A missing or false value hashes the same as an explicit 0.
         no_suffix = meta.no_suffix and 1 or 0,
         plugin_version = meta.plugin_version or 'unknown',
+        input_manifest_hash = meta.input_manifest_hash or '',
+        context_config_hash = meta.context_config_hash or '',
+        implementation_hash = meta.implementation_hash or '',
+        runtime_manifest_hash = meta.runtime_manifest_hash or '',
+        lsp_settle_ms = meta.lsp_settle_ms or 0,
     }
     return {
         pair_id = pairing.pair_id(case_manifest_hash, settings_hash),
@@ -119,6 +127,29 @@ end
 ---@return table? peer
 ---@return string? message
 function M.find_peer(meta, context_on)
+    if meta.identity_errors and #meta.identity_errors > 0 then
+        local message = 'delta: not computed, ' .. table.concat(meta.identity_errors, '; ')
+        print(message)
+        return nil, message
+    end
+    for _, field in ipairs {
+        'input_manifest_hash',
+        'context_config_hash',
+        'implementation_hash',
+        'runtime_manifest_hash',
+    } do
+        if type(meta[field]) ~= 'string' or meta[field] == '' then
+            local message = 'delta: not computed, run identity is incomplete: missing ' .. field
+            print(message)
+            return nil, message
+        end
+    end
+    local valid, runtime_error = runtime.validate(meta, context_on)
+    if not valid then
+        local message = 'delta: not computed, ' .. runtime_error
+        print(message)
+        return nil, message
+    end
     local dir = meta.results_dir or RESULTS_DIR
     local pair_id = M.run_hashes(meta).pair_id
     local files = vim.fn.glob(dir .. '/*.json', true, true)
@@ -129,10 +160,29 @@ function M.find_peer(meta, context_on)
             ok
             and type(json) == 'table'
             and json.experiment == meta.experiment
+            and type(json.context_on) == 'boolean'
             and json.context_on ~= context_on
+            and (json.identity_errors == nil or (type(json.identity_errors) == 'table' and #json.identity_errors == 0))
             and json.pair_id == pair_id
+            and type(json.case_manifest) == 'table'
+            and type(json.input_manifest_hash) == 'string'
+            and json.input_manifest_hash ~= ''
+            and type(json.context_config_hash) == 'string'
+            and json.context_config_hash ~= ''
+            and type(json.implementation_hash) == 'string'
+            and json.implementation_hash ~= ''
+            and runtime.validate(json, json.context_on)
         then
-            peers[#peers + 1] = { path = path, json = json }
+            local hash_ok, hashes = pcall(M.run_hashes, json)
+            if
+                hash_ok
+                and hashes.pair_id == pair_id
+                and hashes.pair_id == json.pair_id
+                and hashes.settings_hash == json.settings_hash
+                and hashes.case_manifest_hash == json.case_manifest_hash
+            then
+                peers[#peers + 1] = { path = path, json = json }
+            end
         end
     end
 
@@ -178,7 +228,7 @@ function M.write(meta, context_on, results, wall_s)
     )
     local hashes = M.run_hashes(meta)
     local n_matched = counted(results, 'match')
-    local n_closed = counted(results, 'call_closed')
+    local n_arguments = counted(results, 'arguments_match')
     local lines_ok, lines_total = block_lines(results)
     local run_latency = latency(results)
     local payload = {
@@ -189,15 +239,18 @@ function M.write(meta, context_on, results, wall_s)
         n_cases = meta.n_cases,
         matched = n_matched,
         rate = #results > 0 and n_matched / #results or 0,
-        -- The call_closed outcome only differs from the exact outcome on the
+        -- The arguments_match outcome only differs from the exact outcome on the
         -- args experiment, where the model has to write the closing `)`.
-        call_closed = n_closed,
-        call_closed_rate = #results > 0 and n_closed / #results or 0,
+        arguments_match = n_arguments,
+        arguments_match_rate = #results > 0 and n_arguments / #results or 0,
         lines_ok = lines_ok,
         lines_total = lines_total,
         wall_s = wall_s,
         model = meta.model,
         max_tokens = meta.max_tokens,
+        edits_on = meta.edits_on == true,
+        definition_body_lines = meta.definition_body_lines or 0,
+        timeout_ms = meta.timeout_ms or 0,
         temperature = meta.temperature or 0,
         after_filter = meta.after_filter or 0,
         no_suffix = meta.no_suffix == true,
@@ -208,6 +261,14 @@ function M.write(meta, context_on, results, wall_s)
         case_manifest_hash = hashes.case_manifest_hash,
         settings_hash = hashes.settings_hash,
         plugin_version = hashes.plugin_version,
+        input_manifest_hash = meta.input_manifest_hash,
+        context_config_hash = meta.context_config_hash,
+        implementation_hash = meta.implementation_hash,
+        runtime_manifest = meta.runtime_manifest,
+        runtime_manifest_hash = meta.runtime_manifest_hash,
+        runtime_observation = meta.runtime_observation,
+        identity_errors = meta.identity_errors,
+        case_manifest = meta.cases,
         mean_request_ms = mean(results, 'ms'),
         median_request_ms = run_latency.median_ms,
         p90_request_ms = run_latency.p90_ms,
@@ -227,7 +288,7 @@ end
 ---@param path string
 function M.print_table(meta, context_on, results, wall_s, path)
     local n_matched = counted(results, 'match')
-    local n_closed = counted(results, 'call_closed')
+    local n_arguments = counted(results, 'arguments_match')
     local run_latency = latency(results)
     print(
         ('%-5s %-7s %6s %8s %8s %9s %8s %7s %7s %9s'):format(
@@ -237,7 +298,7 @@ function M.print_table(meta, context_on, results, wall_s, path)
             'matched',
             'rate',
             'mean_ms',
-            'closed',
+            'args_ok',
             'p50_ms',
             'p90_ms',
             'wall_s'
@@ -251,20 +312,20 @@ function M.print_table(meta, context_on, results, wall_s, path)
             n_matched,
             pct(n_matched, #results),
             mean(results, 'ms'),
-            n_closed,
+            n_arguments,
             run_latency.median_ms,
             run_latency.p90_ms,
             wall_s
         )
     )
     print(
-        ('exact: %d/%d (%s), call_closed: %d/%d (%s)'):format(
+        ('exact: %d/%d (%s), arguments_match: %d/%d (%s)'):format(
             n_matched,
             #results,
             pct(n_matched, #results),
-            n_closed,
+            n_arguments,
             #results,
-            pct(n_closed, #results)
+            pct(n_arguments, #results)
         )
     )
     if meta.request_failures and meta.request_failures > 0 then

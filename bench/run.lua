@@ -6,10 +6,12 @@
 --   BENCH_PROVIDER         fim | chat                    (default: fim)
 --   BENCH_MODEL            model name                    (default: Qwen/Qwen3-Coder-30B-A3B-Instruct)
 --   BENCH_CASES            number of cases               (default: 200 line, 50 args, 60 block)
+--   BENCH_BANK             case bank directory           (default: unset, build from BENCH_PROJECT)
+--   BENCH_SPLIT            dev | heldout                 (default: dev; heldout needs an explicit value)
 --   BENCH_CONTEXT          on | off                      (default: on)
 --   BENCH_AFTER_FILTER     after_cursor_filter_length    (default: 0)
 --   BENCH_CONCURRENCY      parallel requests              (default: 2)
---   BENCH_MAX_TOKENS       completion budget              (default: 24 line, 40 args, 128 block)
+--   BENCH_MAX_TOKENS       completion budget              (default: 96 line, 40 args, 128 block)
 --   BENCH_BLOCK_LINES      lines per block case           (default: 3)
 --   BENCH_LSP_SETTLE_MS    diagnostics settle time        (default: 120)
 --   BENCH_RESULTS          results directory              (default: bench/results)
@@ -19,6 +21,8 @@
 --   BENCH_REQUEST_BUDGET_S budget for one case, retries included (default: 180)
 --   BENCH_DEADLINE_S       whole run budget               (default: 1800)
 --   BENCH_NO_SUFFIX        1 leaves the suffix out of the FIM body (default: 0)
+--   BENCH_CONTEXT_EDITS    1 seeds a recent edit for every case (default: 0)
+--   BENCH_SEED_EDITS       JSON {"path","line","text"} to seed instead (default: unset)
 --   BENCH_COMFORT_BUDGET_S latency that still feels fine, for the report (default: unset)
 --
 -- The answer is scored after the plugin's own `utils.filter_text` has been
@@ -98,8 +102,20 @@ local after_filter = env_number('BENCH_AFTER_FILTER', 0)
 local block_rows = env_number('BENCH_BLOCK_LINES', 3)
 local n_cases = env_number('BENCH_CASES', experiment == 'line' and 200 or experiment == 'block' and 60 or 50)
 local concurrency = math.max(env_number('BENCH_CONCURRENCY', 2), 1)
-local max_tokens = env_number('BENCH_MAX_TOKENS', experiment == 'line' and 24 or experiment == 'block' and 128 or 40)
+local max_tokens = env_number('BENCH_MAX_TOKENS', experiment == 'line' and 96 or experiment == 'block' and 128 or 40)
 local settle_ms = env_number('BENCH_LSP_SETTLE_MS', 120)
+local edits_on = vim.env.BENCH_CONTEXT_EDITS == '1'
+---@type { path: string, line: integer, text: string }?
+local seed_edit
+local seed_edits = vim.env.BENCH_SEED_EDITS
+if seed_edits and seed_edits ~= '' then
+    local ok, decoded = pcall(vim.json.decode, seed_edits)
+    if not ok or type(decoded) ~= 'table' or type(decoded.path) ~= 'string' or type(decoded.text) ~= 'string' then
+        fail('config', 'BENCH_SEED_EDITS must be a JSON object with path, line and text')
+    end
+    seed_edit = { path = decoded.path, line = tonumber(decoded.line) or 1, text = decoded.text }
+    edits_on = true
+end
 local debug_cases = env_number('BENCH_DEBUG', 0)
 local init_timeout_s = env_number('BENCH_INIT_TIMEOUT_S', 60)
 local index_timeout_s = env_number('BENCH_INDEX_TIMEOUT_S', 300)
@@ -144,39 +160,136 @@ config.context_providers.lsp.enable = context_on
 config.after_cursor_filter_length = after_filter
 -- The bench asks for and scores one completion per case.
 config.n_completions = 1
+config.provider = provider_name == 'chat' and 'openai_compatible' or 'openai_fim_compatible'
 bilayer.config = config
 
 local utils = require 'bilayer.utils'
 local common = require 'bilayer.backends.common'
-local cases_mod = require 'cases'
+local bank_cases = require 'bank_cases'
 local provider = require 'provider'
 local report = require 'report'
 local scoring = require 'scoring'
 log 'plugin and bench modules loaded'
 
-local template = config.provider_options.openai_fim_compatible.template
-log('building %s cases from %s', experiment, project)
+local options = config.provider_options[config.provider]
+options.model = model
+options.name = 'SiliconFlow'
+options.end_point = 'https://api.siliconflow.cn/v1/'
+    .. (provider_name == 'chat' and 'chat/completions' or 'completions')
+options.api_key = provider.get_api_key
+options.stream = false
+local runtime = require 'runtime'
+local runtime_plan, runtime_errors = runtime.resolve(project)
+if not runtime_plan then
+    fail('runtime resolve', table.concat(runtime_errors, '; '))
+end
+local run_runtime = runtime.capture(runtime_plan)
+if not run_runtime.runtime_manifest_hash then
+    fail('runtime capture', table.concat(run_runtime.identity_errors, '; '))
+end
+-- The runtime resolver loads this exact parser before case parsing or collection.
+if runtime_plan.parser_path then
+    local loaded = vim.treesitter.language.add('rust', { path = runtime_plan.parser_path })
+    if not loaded then
+        fail('runtime parser', 'RUNTIME_PARSER: pinned parser could not load')
+    end
+end
+local bank_dir = vim.env.BENCH_BANK
+if bank_dir and bank_dir ~= '' then
+    log('loading %s cases from bank %s (split %s)', experiment, bank_dir, vim.env.BENCH_SPLIT or 'dev')
+else
+    log('building %s cases from %s', experiment, project)
+end
 local build_start = vim.uv.hrtime()
-local cases = cases_mod[experiment](project, n_cases, block_rows)
+local ok_cases, cases = pcall(bank_cases.load, vim.env, project, experiment, n_cases, block_rows)
+if not ok_cases then
+    fail('case building', tostring(cases))
+end
+---@cast cases table[]
 if #cases == 0 then
     fail('case building', 'no cases found in ' .. project)
 end
-log('built %d cases in %.0f ms', #cases, (vim.uv.hrtime() - build_start) / 1e6)
+log('loaded %d cases in %.0f ms', #cases, (vim.uv.hrtime() - build_start) / 1e6)
+
+-- Cases may live in several crates; rust-analyzer has to run from the crate
+-- that owns each file, so group the files by their Cargo.toml directory.
+local lsp_roots = runtime.roots(cases, project)
+log('language server roots: %s', table.concat(lsp_roots, ', '))
+local roots_by_file = {} ---@type table<string, string>
+
+--- The LSP root that owns a case file.
+---@param file string
+---@return string
+local function case_root(file)
+    local root = roots_by_file[file]
+    if not root then
+        root = runtime.lsp_root(file, project)
+        roots_by_file[file] = root
+    end
+    return root
+end
+
+local identity = require 'identity'
+local results_dir = vim.fs.normalize(vim.fn.fnamemodify(vim.env.BENCH_RESULTS or (bench_dir .. '/results'), ':p'))
+local identity_exclude = { [results_dir] = true }
+local identity_settings = {
+    experiment = experiment,
+    max_tokens = max_tokens,
+    temperature = 0,
+    edits_on = edits_on,
+    definition_body_lines = config.context_providers.lsp.definition_body_lines,
+    timeout_ms = config.context_providers.lsp.timeout_ms,
+    no_suffix = vim.env.BENCH_NO_SUFFIX == '1',
+    concurrency = concurrency,
+    settle_ms = settle_ms,
+    request_budget_ms = request_budget_ms,
+    retry_delays_ms = RETRY_DELAYS_MS,
+    request_timeout_s = MAX_TIMEOUT_S,
+    tpm_limit = tpm_limit,
+    init_timeout_s = init_timeout_s,
+    index_timeout_s = index_timeout_s,
+    deadline_s = deadline_s,
+    nvim = tostring(vim.version()),
+    expandtab = vim.o.expandtab,
+    shiftwidth = vim.o.shiftwidth,
+    tabstop = vim.o.tabstop,
+}
+log 'capturing source and configuration identities without network access'
+local run_identity = identity.capture(project, repo_dir, config, options, identity_settings, identity_exclude)
 
 --------------------------------------------------------------------- language server
 
-local client_id ---@type integer?
-local diag_namespace ---@type integer?
+local client_ids = {} ---@type table<string, integer>
+local diag_namespaces = {} ---@type table<string, integer>
 local diag_version = {} ---@type table<integer, integer>
 -- rust-analyzer primes its caches after the initialize handshake. Requests that
 -- need the index are queued behind it, so this flag reports the real readiness.
-local index_state = { started = false, done = false }
+-- It is kept per client because every root has its own server.
+local index_state = {} ---@type table<integer, { started: boolean, done: boolean }>
+
+---@param id integer
+---@return { started: boolean, done: boolean }
+local function index_state_for(id)
+    local state = index_state[id]
+    if not state then
+        state = { started = false, done = false }
+        index_state[id] = state
+    end
+    return state
+end
 
 if context_on then
     local base_handler = vim.lsp.handlers['textDocument/publishDiagnostics']
     vim.lsp.handlers['textDocument/publishDiagnostics'] = function(err, result, ctx, conf)
         if type(result) == 'table' and type(result.version) == 'number' then
-            diag_version[ctx.bufnr] = math.max(diag_version[ctx.bufnr] or 0, result.version)
+            -- Server-initiated pushes carry no buffer, only a URI.
+            local bufnr = ctx.bufnr
+            if not bufnr and type(result.uri) == 'string' then
+                bufnr = vim.uri_to_bufnr(result.uri)
+            end
+            if bufnr then
+                diag_version[bufnr] = math.max(diag_version[bufnr] or 0, result.version)
+            end
         end
         return base_handler(err, result, ctx, conf)
     end
@@ -185,12 +298,13 @@ if context_on then
     vim.lsp.handlers['$/progress'] = function(err, result, ctx, conf)
         local value = result and result.value
         if result and result.token == 'rustAnalyzer/cachePriming' and type(value) == 'table' then
+            local state = index_state_for(ctx.client_id or 0)
             if value.kind == 'begin' then
-                index_state.started = true
-                log 'rust-analyzer started priming its caches'
+                state.started = true
+                log('rust-analyzer client %d started priming its caches', ctx.client_id or 0)
             elseif value.kind == 'end' then
-                index_state.done = true
-                log 'rust-analyzer finished priming its caches'
+                state.done = true
+                log('rust-analyzer client %d finished priming its caches', ctx.client_id or 0)
             end
         end
         if base_progress then
@@ -198,36 +312,49 @@ if context_on then
         end
     end
 
-    log('starting rust-analyzer in %s', project)
-    client_id = vim.lsp.start {
-        name = 'rust_analyzer',
-        cmd = { 'rust-analyzer' },
-        root_dir = project,
-        flags = { debounce_text_changes = 0 },
-        on_exit = function(code, signal)
-            log('rust-analyzer exited: code=%s signal=%s', tostring(code), tostring(signal))
-        end,
-    }
-    if not client_id then
-        fail('language server start', 'vim.lsp.start returned no client id')
+    for _, root in ipairs(lsp_roots) do
+        log('starting rust-analyzer in %s', root)
+        local id = vim.lsp.start {
+            name = 'rust_analyzer',
+            cmd = { runtime_plan.commands.rust_analyzer[1] },
+            cmd_env = {
+                RUSTC = runtime_plan.commands.rustc[1],
+                CARGO = runtime_plan.commands.cargo[1],
+                RUSTUP_AUTO_INSTALL = '0',
+                RUSTUP_NO_UPDATE_CHECK = '1',
+                CARGO_NET_OFFLINE = 'true',
+            },
+            root_dir = root,
+            flags = { debounce_text_changes = 0 },
+            on_exit = function(code, signal)
+                log('rust-analyzer in %s exited: code=%s signal=%s', root, tostring(code), tostring(signal))
+            end,
+        }
+        if not id then
+            fail('language server start', ('vim.lsp.start returned no client id for %s'):format(root))
+        end
+        local client = vim.lsp.get_client_by_id(id)
+        if
+            not vim.wait(init_timeout_s * 1000, function()
+                return client ~= nil and client.initialized == true
+            end, 20)
+        then
+            fail(
+                'language server initialize',
+                ('client %d (%s) not initialized after %d s'):format(id, root, init_timeout_s)
+            )
+        end
+        ---@cast client vim.lsp.Client
+        client_ids[root] = id
+        diag_namespaces[root] = vim.lsp.diagnostic.get_namespace(id)
+        log(
+            'rust-analyzer client %d initialized in %s (%s), diagnostics namespace %d',
+            id,
+            root,
+            client.server_info and (client.server_info.name or 'unknown') or 'unknown',
+            diag_namespaces[root]
+        )
     end
-    ---@cast client_id integer
-    local client = vim.lsp.get_client_by_id(client_id)
-    if
-        not vim.wait(init_timeout_s * 1000, function()
-            return client ~= nil and client.initialized == true
-        end, 20)
-    then
-        fail('language server initialize', ('client %d not initialized after %d s'):format(client_id, init_timeout_s))
-    end
-    ---@cast client vim.lsp.Client
-    diag_namespace = vim.lsp.diagnostic.get_namespace(client_id)
-    log(
-        'rust-analyzer client %d initialized (%s), diagnostics namespace %d',
-        client_id,
-        client.server_info and (client.server_info.name or 'unknown') or 'unknown',
-        diag_namespace
-    )
 end
 
 --------------------------------------------------------------------- buffers
@@ -247,8 +374,13 @@ local function buffer_for(case)
     vim.fn.bufload(bufnr)
     vim.bo[bufnr].filetype = 'rust'
     buffers[case.file] = bufnr
+    local root = case_root(case.file)
+    local client_id = client_ids[root]
     if client_id and not vim.lsp.buf_attach_client(bufnr, client_id) then
-        fail('buffer attach', ('could not attach buffer %d (%s) to rust-analyzer'):format(bufnr, case.file))
+        fail(
+            'buffer attach',
+            ('could not attach buffer %d (%s) to rust-analyzer for %s'):format(bufnr, case.file, root)
+        )
     end
     return bufnr
 end
@@ -285,10 +417,9 @@ local function cut_lines(case)
     else
         for i, line in ipairs(lines) do
             if i == case.row + 1 then
-                -- The model writes the arguments and the `)` that closes the
-                -- call, so both are cut out of the line. The expected text is
-                -- the arguments plus that `)`; a missing `)` scores as
-                -- call_closed instead of exact.
+                -- This reconstruction task removes the arguments and the closing
+                -- `)`. Exact match requires both; arguments_match tolerates a
+                -- missing closing `)` and does not establish compilation success.
                 out[#out + 1] = line:sub(1, case.col) .. line:sub(case.close_col + 1)
             else
                 out[#out + 1] = line
@@ -315,16 +446,17 @@ end
 --- Cache priming starts after the initialize handshake, and until it is done the
 --- server answers workspace/symbol right away with an empty list, so wait for
 --- the priming progress token and only then probe the query.
+---@param client_id integer
 ---@param bufnr integer
 ---@return boolean ready
-local function wait_for_index(bufnr)
-    ---@cast client_id integer
+local function wait_for_index(client_id, bufnr)
+    local state = index_state_for(client_id)
     local started = vim.uv.hrtime()
-    log('waiting for the workspace index (budget %d s)', index_timeout_s)
+    log('waiting for the workspace index of client %d (budget %d s)', client_id, index_timeout_s)
     local ok = vim.wait(index_timeout_s * 1000, function()
-        return index_state.done or vim.lsp.get_client_by_id(client_id) == nil
+        return state.done or vim.lsp.get_client_by_id(client_id) == nil
     end, 50)
-    if not ok or not index_state.done then
+    if not ok or not state.done then
         log(
             'cache priming did not finish within %d s (client %s)',
             index_timeout_s,
@@ -352,71 +484,35 @@ end
 
 local no_suffix = vim.env.BENCH_NO_SUFFIX == '1'
 
---- Build the request body the same way `complete_openai_fim_base` does: the
---- template function makes the prompt, then the collected context is put in
---- front of it with two newlines between.
----@return table body
+local openai_base = require 'bilayer.backends.openai_base'
+local build_request = provider_name == 'chat' and openai_base.build_chat_request or openai_base.build_fim_request
+
+--- Assemble the request with the production provider options and transforms.
+---@return bilayer.OpenAIRequest
 ---@return integer context_chars
 ---@return string? lsp_context
 ---@return { lines_before: string, lines_after: string } filter_context
-local function build_fim_body()
+---@return bilayer.context.lsp.Stats? collection_stats
+local function build_case_request()
     local ctx = utils.get_context(utils.make_cmp_context())
-    local opts = ctx.opts
-    local prompt = template.prompt(ctx.lines_before, ctx.lines_after, opts)
-    local lsp_context = opts.lsp_context
-    if lsp_context and lsp_context ~= '' then
-        prompt = lsp_context .. '\n\n' .. prompt
-    end
-    local suffix = not no_suffix and template.suffix and template.suffix(ctx.lines_before, ctx.lines_after, opts) or nil
-    return {
-        model = model,
-        prompt = prompt,
-        suffix = suffix,
-        max_tokens = max_tokens,
-        temperature = 0,
+    ctx.request = {
         stream = false,
-    },
-        lsp_context and #lsp_context or 0,
-        lsp_context,
-        {
-            lines_before = ctx.lines_before,
-            lines_after = ctx.lines_after,
-        }
-end
-
---- Build the request body the same way `complete_openai_base` does. The chat
---- input and system prompt specs are modified in place, so the options are
---- copied first.
----@return table body
----@return integer context_chars
----@return string? lsp_context
----@return { lines_before: string, lines_after: string } filter_context
-local function build_chat_body()
-    local ctx = utils.get_context(utils.make_cmp_context())
+        body = { model = model, max_tokens = max_tokens, temperature = 0, stream = false },
+    }
     local lsp_context = ctx.opts.lsp_context
-    local options = vim.deepcopy(config.provider_options.openai_compatible)
-    local chat_input = utils.make_chat_llm_shot(ctx, options.chat_input)
-    local chat_messages = common.create_chat_messages_from_list(chat_input)
-    local few_shots = vim.deepcopy(utils.get_or_eval_value(options.few_shots))
-    local system = utils.make_system_prompt(options.system, config.n_completions)
-    table.insert(few_shots, 1, { role = 'system', content = system })
-    vim.list_extend(few_shots, chat_messages)
-    local body = { model = model, messages = few_shots, stream = false }
-    body = vim.tbl_deep_extend('force', body, options.optional or {})
-    body.max_tokens = max_tokens
-    body.temperature = 0
-    return body,
+    local request_options = vim.deepcopy(options)
+    if provider_name == 'fim' and no_suffix then
+        request_options.template.suffix = nil
+    end
+    local assembled = build_request(request_options, ctx)
+    return assembled,
         lsp_context and #lsp_context or 0,
         lsp_context,
         {
             lines_before = ctx.lines_before,
             lines_after = ctx.lines_after,
-        }
-end
-
-local build_body = build_fim_body
-if provider_name == 'chat' then
-    build_body = build_chat_body
+        },
+        ctx.opts.lsp_stats
 end
 
 ---@param case bench.Case
@@ -425,7 +521,7 @@ end
 ---@return string? got
 ---@return integer? lines_ok Lines of the block that matched, for block cases.
 ---@return integer? lines_total Lines the block has, for block cases.
----@return boolean call_closed The call is closed, with a missing final `)` tolerated.
+---@return boolean arguments_match Arguments match, with a missing final `)` tolerated.
 local function score(case, output)
     if not output then
         return false, nil, nil, nil, false
@@ -449,40 +545,47 @@ local function score(case, output)
         return match, table.concat(got, '\n'), lines_ok, #want, match
     end
     local outcome = scoring.args(text, case.expected)
-    return outcome.match, outcome.got, nil, nil, outcome.call_closed
+    return outcome.match, outcome.got, nil, nil, outcome.arguments_match
 end
 
 ---@class bench.ScoredResult : bench.Result
 ---@field got string?
 ---@field lines_ok? integer
 ---@field lines_total? integer
----@field call_closed boolean The call is closed, with a missing final `)` tolerated.
+---@field arguments_match boolean Arguments match, with a missing final `)` tolerated.
 ---@field raw_output? string? The model answer before filtering.
 ---@field trimmed_chars? integer Characters the filter removed.
+---@field lsp_root? string Root of the rust-analyzer client that served the case.
 
----@param case bench.Case
+---@param case bench.Case|bench.BankCase
 ---@param text string?
 ---@param err string?
 ---@param ms number
 ---@param context_chars integer
 ---@return bench.ScoredResult
 local function make_result(case, text, err, ms, context_chars)
-    local match, got, lines_ok, lines_total, call_closed = false, nil, nil, nil, false
+    local match, got, lines_ok, lines_total, arguments_match = false, nil, nil, nil, false
     if not err then
-        match, got, lines_ok, lines_total, call_closed = score(case, text)
+        match, got, lines_ok, lines_total, arguments_match = score(case, text)
+    elseif experiment == 'block' then
+        lines_ok = 0
+        lines_total = #scoring.block_lines(case.expected)
     end
     return {
         file = case.file,
         row = case.row,
+        case_id = case.case_id,
+        case_hash = case.case_hash,
         expected = case.expected,
         output = text,
         got = got,
         match = match,
-        call_closed = call_closed,
+        arguments_match = arguments_match,
         lines_ok = lines_ok,
         lines_total = lines_total,
         error = err,
         context_chars = context_chars,
+        lsp_root = case_root(case.file),
         ms = ms,
     }
 end
@@ -537,10 +640,12 @@ end
 
 ---@param index integer
 ---@param case bench.Case
----@param body table
+---@param assembled bilayer.OpenAIRequest
 ---@param context_chars integer
 ---@param filter_context { lines_before: string, lines_after: string }
-local function request(index, case, body, context_chars, filter_context)
+---@param collection_stats bilayer.context.lsp.Stats?
+local function request(index, case, assembled, context_chars, filter_context, collection_stats)
+    local body = assembled.body
     pending = pending + 1
     local attempts = 0
     local total_ms = 0
@@ -554,10 +659,7 @@ local function request(index, case, body, context_chars, filter_context)
     end
     local estimate = math.ceil((prompt_chars + #(body.suffix or '')) / 3.5) + max_tokens
 
-    local complete = provider.complete
-    if provider_name == 'chat' then
-        complete = provider.complete_chat
-    end
+    local response_field = provider_name == 'chat' and 'message' or 'text'
 
     local function send()
         attempts = attempts + 1
@@ -578,7 +680,7 @@ local function request(index, case, body, context_chars, filter_context)
                 )
             end
         end
-        complete(body, MAX_TIMEOUT_S, function(text, err, ms)
+        provider.complete_request(assembled, MAX_TIMEOUT_S, response_field, function(text, err, ms)
             total_ms = total_ms + ms
             if err and retryable(err) and attempts <= #RETRY_DELAYS_MS and total_ms < request_budget_ms then
                 local delay_ms = RETRY_DELAYS_MS[attempts]
@@ -615,6 +717,7 @@ local function request(index, case, body, context_chars, filter_context)
                 scored_text = common.filter_context_sequences_in_items({ text }, filter_context)[1]
             end
             local result = make_result(case, scored_text, err, total_ms, context_chars)
+            result.collection_stats = collection_stats
             result.raw_output = text
             result.trimmed_chars = text and (vim.fn.strchars(text) - vim.fn.strchars(scored_text or '')) or 0
             results[index] = result
@@ -640,24 +743,43 @@ local function request(index, case, body, context_chars, filter_context)
 end
 
 if context_on then
-    ---@cast client_id integer
-    local first_bufnr = buffer_for(cases[1])
-    vim.api.nvim_set_current_buf(first_bufnr)
-    local first_client = vim.lsp.get_client_by_id(client_id)
-    if first_client == nil then
-        fail('language server', ('client %d exited before the run started'):format(client_id))
+    for _, root in ipairs(lsp_roots) do
+        local first
+        for _, case in ipairs(cases) do
+            if case_root(case.file) == root then
+                first = case
+                break
+            end
+        end
+        if not first then
+            fail('language server', ('no case uses the language server root %s'):format(root))
+        end
+        local bufnr = buffer_for(first)
+        vim.api.nvim_set_current_buf(bufnr)
+        local client_id = client_ids[root]
+        local first_client = vim.lsp.get_client_by_id(client_id)
+        if first_client == nil then
+            fail('language server', ('client %d for %s exited before the run started'):format(client_id, root))
+        end
+        if not wait_for_index(client_id, bufnr) then
+            fail(
+                'workspace index',
+                ('workspace symbols in %s are still empty after %d s'):format(root, index_timeout_s)
+            )
+        end
+        log(
+            'case buffers for %s ready: attached to client %d, %d clients on the buffer',
+            root,
+            client_id,
+            #vim.lsp.get_clients { bufnr = bufnr }
+        )
     end
-    if not wait_for_index(vim.api.nvim_get_current_buf()) then
-        fail('workspace index', ('workspace symbols still empty after %d s'):format(index_timeout_s))
-    end
-    log(
-        'case buffers ready: attached to client %d, %d workspace clients',
-        client_id,
-        #vim.lsp.get_clients { bufnr = first_bufnr }
-    )
 end
 
 log('running %d cases with concurrency %d', #cases, concurrency)
+if edits_on and seed_edit then
+    require('bilayer.context.edits').seed(seed_edit.path, seed_edit.line, seed_edit.text)
+end
 for index, case in ipairs(cases) do
     check_deadline 'cases'
     local prep_start = vim.uv.hrtime()
@@ -666,15 +788,23 @@ for index, case in ipairs(cases) do
     vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, cut_lines(case))
     vim.api.nvim_win_set_cursor(win, { case.row + 1, case.col })
 
+    if edits_on and not seed_edit then
+        local edits = require 'bilayer.context.edits'
+        edits.reset()
+        edits.seed(case.file, case.row + 2, lines_for(case.file)[case.row + 1] or case.expected)
+    end
+
     if context_on then
+        local diag_namespace = diag_namespaces[case_root(case.file)]
         if diag_namespace == nil then
-            fail('diagnostics', ('no diagnostics namespace for client %d'):format(client_id))
+            fail('diagnostics', ('no diagnostics namespace for the root of %s'):format(case.file))
         end
         vim.diagnostic.reset(diag_namespace, bufnr)
         settle(bufnr)
     end
 
-    local body, context_chars, lsp_context, filter_context = build_body()
+    local assembled, context_chars, lsp_context, filter_context, collection_stats = build_case_request()
+    local body = assembled.body
     if index <= debug_cases then
         if body.messages then
             print(
@@ -713,7 +843,7 @@ for index, case in ipairs(cases) do
         end
     end
 
-    request(index, case, body, context_chars, filter_context)
+    request(index, case, assembled, context_chars, filter_context, collection_stats)
 
     while pending >= concurrency do
         check_deadline 'requests'
@@ -775,6 +905,38 @@ local function plugin_version()
     return 'unknown'
 end
 
+local final_identity = identity.capture(project, repo_dir, config, options, identity_settings, identity_exclude)
+for _, field in ipairs { 'input_manifest_hash', 'context_config_hash', 'implementation_hash' } do
+    if run_identity[field] ~= final_identity[field] then
+        run_identity[field] = nil
+        run_identity.identity_errors[#run_identity.identity_errors + 1] = field .. ': changed during the run'
+    end
+end
+for _, message in ipairs(final_identity.identity_errors) do
+    run_identity.identity_errors[#run_identity.identity_errors + 1] = message
+end
+
+local runtime_observation =
+    runtime.observe(runtime_plan, context_on, vim.api.nvim_get_current_buf(), lsp_roots)
+local final_runtime = runtime.capture(runtime_plan)
+if run_runtime.runtime_manifest_hash ~= final_runtime.runtime_manifest_hash then
+    run_runtime.runtime_manifest_hash = nil
+    run_identity.identity_errors[#run_identity.identity_errors + 1] = 'RUNTIME_CHANGED: runtime changed during run'
+end
+for _, message in ipairs(final_runtime.identity_errors) do
+    run_identity.identity_errors[#run_identity.identity_errors + 1] = message
+end
+local valid_runtime, runtime_error = runtime.validate({
+    runtime_manifest = run_runtime.runtime_manifest,
+    runtime_manifest_hash = run_runtime.runtime_manifest_hash,
+    runtime_observation = runtime_observation,
+    cases = results,
+}, context_on)
+if not valid_runtime then
+    run_runtime.runtime_manifest_hash = nil
+    run_identity.identity_errors[#run_identity.identity_errors + 1] = 'RUNTIME_CHANGED: ' .. runtime_error
+end
+
 local meta = {
     experiment = experiment,
     provider = provider_name,
@@ -782,12 +944,22 @@ local meta = {
     n_cases = #cases,
     model = model,
     max_tokens = max_tokens,
+    edits_on = edits_on,
+    definition_body_lines = config.context_providers.lsp.definition_body_lines,
+    timeout_ms = config.context_providers.lsp.timeout_ms,
     temperature = 0,
     after_filter = after_filter,
     no_suffix = no_suffix,
     concurrency = concurrency,
     lsp_settle_ms = settle_ms,
     plugin_version = plugin_version(),
+    input_manifest_hash = run_identity.input_manifest_hash,
+    context_config_hash = run_identity.context_config_hash,
+    implementation_hash = run_identity.implementation_hash,
+    runtime_manifest = run_runtime.runtime_manifest,
+    runtime_manifest_hash = run_runtime.runtime_manifest_hash,
+    runtime_observation = runtime_observation,
+    identity_errors = run_identity.identity_errors,
     request_failures = n_errors,
     cases = cases,
     results_dir = vim.env.BENCH_RESULTS,
