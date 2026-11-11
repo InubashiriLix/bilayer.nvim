@@ -105,7 +105,7 @@ return {
                                     },
                                 },
                             }
-                        elseif index == 6 then
+                        elseif index == 5 then
                             return { [1] = { result = { contents = 'fn helper(value: Item)' } } }
                         end
                     end
@@ -118,10 +118,10 @@ return {
                     helpers.expect_equal(timeouts, { 100, 90, 75, 55, 30, 20 })
                     helpers.expect_equal(methods, {
                         'textDocument/documentSymbol',
-                        'textDocument/hover',
                         'textDocument/definition',
                         'textDocument/hover',
                         'workspace/symbol',
+                        'textDocument/hover',
                         'textDocument/hover',
                     })
                     helpers.expect_match(text, 'call_signature: fn helper')

@@ -43,6 +43,7 @@ local CACHE_TTL_MS = 1000
 
 ---@class bilayer.context.lsp.Stats
 ---@field elapsed_ms number
+---@field request_ms table<string, number> Time spent per request method, in milliseconds.
 ---@field cache_hit boolean
 ---@field timed_out boolean
 ---@field sources table<string, bilayer.context.lsp.SourceStats>
@@ -440,7 +441,9 @@ local function collect_context(bufnr, row, col, config, deadline, stats)
             stats.timed_out = true
             return nil
         end
+        local request_started = vim.uv.hrtime() / 1e6
         local response = vim.lsp.buf_request_sync(target_bufnr, method, params, remaining)
+        stats.request_ms[method] = (stats.request_ms[method] or 0) + (vim.uv.hrtime() / 1e6 - request_started)
         if vim.uv.hrtime() / 1e6 >= deadline then
             stats.timed_out = true
         end
@@ -512,16 +515,6 @@ local function collect_context(bufnr, row, col, config, deadline, stats)
         add_block('symbols', 'symbols:', symbol_lines)
     end
 
-    if config.hover then
-        local text = hover_text(first_result(request(bufnr, 'textDocument/hover', {
-            textDocument = { uri = uri },
-            position = { line = row, character = col },
-        })))
-        if text then
-            add_block('hover', nil, { 'hover: ' .. text })
-        end
-    end
-
     if config.call_signature then
         local cursor_line = vim.api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ''
         local called_name, name_col = call_at(cursor_line, col)
@@ -580,6 +573,16 @@ local function collect_context(bufnr, row, col, config, deadline, stats)
                     named.call_signature.fallback = 'call_signature: ' .. signature_line
                 end
             end
+        end
+    end
+
+    if config.hover then
+        local text = hover_text(first_result(request(bufnr, 'textDocument/hover', {
+            textDocument = { uri = uri },
+            position = { line = row, character = col },
+        })))
+        if text then
+            add_block('hover', nil, { 'hover: ' .. text })
         end
     end
 
@@ -680,7 +683,7 @@ end
 function M.collect(bufnr)
     local started = vim.uv.hrtime() / 1e6
     ---@type bilayer.context.lsp.Stats
-    local stats = { elapsed_ms = 0, cache_hit = false, timed_out = false, sources = {} }
+    local stats = { elapsed_ms = 0, request_ms = {}, cache_hit = false, timed_out = false, sources = {} }
     local ok, text = pcall(function()
         if bufnr == 0 then
             bufnr = vim.api.nvim_get_current_buf()

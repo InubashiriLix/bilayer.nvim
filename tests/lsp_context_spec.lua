@@ -271,7 +271,7 @@ return {
             local original_request = vim.lsp.buf_request_sync
             local original_diagnostic = vim.diagnostic.get
             local symbol_requests = 0
-            local hover_position
+            local hover_positions = {}
 
             ---@diagnostic disable-next-line: duplicate-set-field
             vim.treesitter.get_parser = function()
@@ -288,7 +288,7 @@ return {
                     return { [1] = { result = { { name = 'fake_symbol', kind = 12 } } } }
                 end
                 if method == 'textDocument/hover' then
-                    hover_position = params.position
+                    table.insert(hover_positions, params.position)
                     return {
                         [1] = {
                             result = {
@@ -317,8 +317,11 @@ return {
             helpers.expect_equal(symbol_requests, 0)
             helpers.expect_falsy(text:find('symbols:', 1, true))
             helpers.expect_match(text, 'call_signature: fn fake_symbol%(x: integer%) %-> integer')
-            helpers.expect_equal(hover_position.line, 0)
-            helpers.expect_equal(hover_position.character, 10)
+            helpers.expect_equal(#hover_positions, 2)
+            -- The signature falls back to a hover at the called name, then the
+            -- cursor hover asks at the cursor column.
+            helpers.expect_equal(hover_positions[1], { line = 0, character = 10 })
+            helpers.expect_equal(hover_positions[2], { line = 0, character = 22 })
         end,
     },
     {
