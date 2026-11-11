@@ -887,9 +887,13 @@ context_providers = {
         symbols = false, -- Include the symbols defined in the current file.
         hover = true, -- Include the hover text of the symbol under the cursor.
         call_signature = true, -- Include the signature of the function called at the cursor.
+        definition_body_lines = 12, -- Body lines shown below that signature. 0 keeps only the signature.
         async_workspace = true, -- Search workspace symbols when the hover gives no signature.
-        timeout_ms = 300, -- Timeout in milliseconds for each language server request.
+        timeout_ms = 400, -- Timeout in milliseconds for each language server request.
         max_diagnostics = 5, -- Maximum number of error and warning diagnostics to include.
+        recent_edits = true, -- Include edits recently made in other buffers.
+        recent_edits_max = 3, -- Maximum number of recent edits to include.
+        recent_edits_chars = 300, -- Maximum characters kept for one recent edit.
     },
 },
 ```

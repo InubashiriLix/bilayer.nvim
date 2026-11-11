@@ -134,6 +134,7 @@ end
 ---@field is_incomplete_before boolean
 ---@field is_incomplete_after boolean
 ---@field lsp_context string? Editor context collected from language servers.
+---@field lsp_stats bilayer.context.lsp.Stats? Collection timing and source character counts.
 
 ---@class bilayer.LspContextProvider
 ---@field enable boolean
@@ -141,9 +142,13 @@ end
 ---@field symbols boolean
 ---@field hover boolean
 ---@field call_signature boolean
+---@field definition_body_lines integer Maximum body lines shown below a definition signature.
 ---@field async_workspace boolean
 ---@field timeout_ms integer
 ---@field max_diagnostics integer
+---@field recent_edits boolean Include the edits recently made in other buffers.
+---@field recent_edits_max integer Maximum number of recent edits kept.
+---@field recent_edits_chars integer Maximum characters kept for one recent edit.
 
 ---@alias bilayer.ChatInputFunction fun(context_before_cursor: string, context_after_cursor: string, opts: bilayer.ChatInputExtraInfo): string
 ---@alias bilayer.FIMTemplateFunction bilayer.ChatInputFunction
@@ -332,13 +337,22 @@ local M = {
             hover = true,
             -- Look up the signature of the function called at the cursor.
             call_signature = true,
+            -- Body lines shown below the definition signature of a called
+            -- function. A value of 0 keeps only the signature.
+            definition_body_lines = 12,
             -- Search workspace symbols when the hover of the called name gives
             -- no signature.
             async_workspace = true,
-            -- Timeout in milliseconds for each language server request.
-            timeout_ms = 300,
+            -- Shared time budget in milliseconds for collecting editor context.
+            timeout_ms = 400,
             -- Maximum number of error and warning diagnostics to include.
             max_diagnostics = 5,
+            -- Include edits recently made in other buffers.
+            recent_edits = true,
+            -- Maximum number of recent edits kept.
+            recent_edits_max = 3,
+            -- Maximum characters kept for one recent edit.
+            recent_edits_chars = 300,
         },
     },
     throttle = 1000, -- only send the request every x milliseconds, use 0 to disable throttle.
