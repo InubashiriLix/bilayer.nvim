@@ -179,7 +179,7 @@ local function check_builder(kind)
         else
             helpers.expect_equal(
                 assembled.body.prompt,
-                editor_context .. '\n\ntemplate:' .. ctx.lines_before .. '|' .. ctx.lines_after
+                'template:' .. ctx.lines_before .. '|' .. ctx.lines_after .. '\n\n' .. editor_context
             )
             helpers.expect_equal(assembled.body.suffix, 'suffix:' .. ctx.lines_after)
             for _, absent in ipairs { false, '' } do
@@ -216,8 +216,10 @@ end
 ---@param experiment string?
 ---@param failed boolean?
 ---@param identity_change string?
+---@param extra? { edits_on?: boolean, seed_edits?: string, context?: string }
 ---@return table
-local function benchmark_request(kind, context_on, no_suffix, experiment, failed, identity_change)
+local function benchmark_request(kind, context_on, no_suffix, experiment, failed, identity_change, extra)
+    extra = extra or {}
     local fixture = vim.fn.tempname() .. '.rs'
     vim.fn.writefile({ 'fn main() {', '    target();', '}' }, fixture)
     local previous_buffer = vim.api.nvim_get_current_buf()
@@ -246,7 +248,7 @@ local function benchmark_request(kind, context_on, no_suffix, experiment, failed
                 helpers.expect_equal(root.config.provider, selected)
                 helpers.expect_equal(root.config.provider_options[selected].model, 'bench-model')
                 ctx = context()
-                ctx.opts.lsp_context = context_on and editor_context or nil
+                ctx.opts.lsp_context = context_on and (extra.context or editor_context) or nil
                 ctx.opts.lsp_stats = context_on
                         and {
                             elapsed_ms = 17,
@@ -340,6 +342,15 @@ local function benchmark_request(kind, context_on, no_suffix, experiment, failed
                 return captured
             end)
             local recorded
+            local edit_calls = { reset = 0, seeds = {} }
+            replace(package.loaded, 'bilayer.context.edits', {
+                reset = function()
+                    edit_calls.reset = edit_calls.reset + 1
+                end,
+                seed = function(path, line, text)
+                    table.insert(edit_calls.seeds, { path = path, line = line, text = text })
+                end,
+            })
             replace(package.loaded, 'report', {
                 write = function(meta, enabled, results)
                     helpers.expect_equal(enabled, context_on)
@@ -377,6 +388,8 @@ local function benchmark_request(kind, context_on, no_suffix, experiment, failed
                 BENCH_NO_SUFFIX = no_suffix and '1' or '0',
                 BENCH_AFTER_FILTER = '0',
                 BENCH_CONCURRENCY = '1',
+                BENCH_CONTEXT_EDITS = extra.edits_on and '1' or '0',
+                BENCH_SEED_EDITS = extra.seed_edits or '',
             }
             for name, value in pairs(env) do
                 replace(vim.env, name, value)
@@ -479,7 +492,17 @@ local function benchmark_request(kind, context_on, no_suffix, experiment, failed
                 helpers.expect_equal(recorded.lines_ok, 0)
                 helpers.expect_equal(recorded.lines_total, 3)
             end
-            result = { body = posted, end_point = assembled.end_point, context_chars = recorded.context_chars }
+            result = {
+                body = posted,
+                end_point = assembled.end_point,
+                context_chars = recorded.context_chars,
+                prompt_chars = recorded.prompt_chars,
+                suffix_chars = recorded.suffix_chars,
+                context_offset = recorded.context_offset,
+                recent_edits_chars = recorded.recent_edits_chars,
+                recent_edits_reset = edit_calls.reset,
+                recent_edit_seeds = edit_calls.seeds,
+            }
         end)
     end, debug.traceback)
     vim.api.nvim_set_current_buf(previous_buffer)
@@ -512,10 +535,62 @@ return {
             local on = benchmark_request('fim', true)
             helpers.expect_equal(off.context_chars, 0)
             helpers.expect_equal(on.context_chars, #editor_context)
-            helpers.expect_equal(on.body.prompt, editor_context .. '\n\n' .. off.body.prompt)
+            helpers.expect_equal(on.body.prompt, off.body.prompt .. '\n\n' .. editor_context)
             on.body.prompt = off.body.prompt
             helpers.expect_equal(on.body, off.body)
             helpers.expect_equal(on.end_point, off.end_point)
+        end,
+    },
+    {
+        name = 'benchmark records where the FIM context sits in the prompt',
+        run = function()
+            local off = benchmark_request('fim', false)
+            local on = benchmark_request('fim', true)
+            helpers.expect_equal(off.prompt_chars, #off.body.prompt)
+            helpers.expect_equal(on.prompt_chars, #on.body.prompt)
+            helpers.expect_equal(off.suffix_chars, #off.body.suffix)
+            helpers.expect_equal(on.suffix_chars, #on.body.suffix)
+            helpers.expect_equal(off.context_offset, 0)
+            helpers.expect_equal(on.context_offset, #off.body.prompt + 3)
+            helpers.expect_equal(off.recent_edits_chars, 0)
+            helpers.expect_equal(on.recent_edits_chars, 0)
+        end,
+    },
+    {
+        name = 'benchmark clears recent edits before collecting and seeds only on request',
+        run = function()
+            local bare = benchmark_request('fim', true)
+            helpers.expect_equal(bare.recent_edits_reset, 1)
+            helpers.expect_equal(#bare.recent_edit_seeds, 0)
+
+            local context_with_edits = table.concat({
+                '<editor_context>',
+                'symbols:',
+                'offline',
+                'recent_edits:',
+                'case.rs:3: seeded()',
+                '</editor_context>',
+            }, '\n')
+            local seeded = benchmark_request('fim', true, false, 'line', false, nil, {
+                edits_on = true,
+                context = context_with_edits,
+            })
+            helpers.expect_equal(seeded.recent_edits_reset, 1)
+            helpers.expect_equal(#seeded.recent_edit_seeds, 1)
+            helpers.expect_equal(
+                seeded.recent_edits_chars,
+                #'recent_edits:\ncase.rs:3: seeded()\n',
+                'the recent_edits block must be measured from the collected context'
+            )
+
+            local fixed = benchmark_request('fim', true, false, 'line', false, nil, {
+                seed_edits = '{"path":"/tmp/seeded.rs","line":3,"text":"fixed()"}',
+            })
+            helpers.expect_equal(fixed.recent_edits_reset, 1)
+            helpers.expect_equal(#fixed.recent_edit_seeds, 1)
+            helpers.expect_equal(fixed.recent_edit_seeds[1].path, '/tmp/seeded.rs')
+            helpers.expect_equal(fixed.recent_edit_seeds[1].line, 3)
+            helpers.expect_equal(fixed.recent_edit_seeds[1].text, 'fixed()')
         end,
     },
     {

@@ -192,7 +192,7 @@ function M.build_fim_request(options, context)
     ---@type string?
     local lsp_context = opts and opts.lsp_context
     if lsp_context and lsp_context ~= '' then
-        data.prompt = lsp_context .. '\n\n' .. data.prompt
+        data.prompt = data.prompt .. '\n\n' .. lsp_context
     end
     data.suffix = options.template.suffix and options.template.suffix(context_before_cursor, context_after_cursor, opts)
         or nil

@@ -92,7 +92,7 @@ return {
         end,
     },
     {
-        name = 'openai fim puts the collected editor context before the prompt',
+        name = 'openai fim puts the collected editor context after the code prefix',
         run = function()
             local original_api_key = vim.env[api_key_env]
             local bufnr
@@ -104,9 +104,38 @@ return {
                 local body, options, context = request_body(lsp_context)
                 local expected_prompt = options.template.prompt(context.lines_before, context.lines_after, context.opts)
 
-                helpers.expect_equal(body.prompt, lsp_context .. '\n\n' .. expected_prompt)
-                helpers.expect_match(body.prompt, '^<editor_context>')
+                helpers.expect_equal(body.prompt, expected_prompt .. '\n\n' .. lsp_context)
+                helpers.expect_match(body.prompt, '</editor_context>$')
                 helpers.expect_truthy(body.prompt:find(prefix, 1, true), 'original prefix must stay in the prompt')
+                helpers.expect_truthy(
+                    body.prompt:find(prefix, 1, true) < body.prompt:find(lsp_context, 1, true),
+                    'the code prefix must stay before the context'
+                )
+            end, debug.traceback)
+
+            vim.env[api_key_env] = original_api_key
+            helpers.delete_buffer(bufnr)
+            if not ok then
+                error(err, 0)
+            end
+        end,
+    },
+    {
+        name = 'openai fim leaves the prompt unchanged when the collected editor context is empty',
+        run = function()
+            local original_api_key = vim.env[api_key_env]
+            local bufnr
+            local ok, err = xpcall(function()
+                vim.env[api_key_env] = 'test-key'
+                bufnr = helpers.create_buffer({ 'local x = 1' }, { 1, 9 })
+                vim.bo[bufnr].filetype = 'lua'
+
+                local body, options, context = request_body ''
+                local expected = options.template.prompt(context.lines_before, context.lines_after, context.opts)
+
+                helpers.expect_equal(body.prompt, expected, 'an empty context must not change the prompt')
+                helpers.expect_falsy(body.prompt:find('<editor_context>', 1, true))
+                helpers.expect_truthy(body.prompt:sub(-2) ~= '\n\n', 'the prompt must not gain a trailing separator')
             end, debug.traceback)
 
             vim.env[api_key_env] = original_api_key

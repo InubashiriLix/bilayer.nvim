@@ -515,6 +515,56 @@ local function build_case_request()
         ctx.opts.lsp_stats
 end
 
+--- Characters in the recent_edits block of the collected context, 0 when the
+--- context has no such block.
+---@param context string?
+---@return integer
+local function recent_edits_chars(context)
+    if not context then
+        return 0
+    end
+    local chars = 0
+    local in_block = false
+    for line in (context .. '\n'):gmatch '([^\n]*)\n' do
+        if in_block then
+            -- The header of the next block or the closing wrapper ends the body.
+            if line == '</editor_context>' or line:sub(-1) == ':' then
+                break
+            end
+            chars = chars + vim.fn.strchars(line) + 1
+        elseif line == 'recent_edits:' then
+            in_block = true
+            chars = vim.fn.strchars(line) + 1
+        end
+    end
+    return chars
+end
+
+--- Describe the request that was actually built for one case.
+--- Chat requests carry a list of messages instead of one prompt, so their prompt
+--- fields are nil; the suffix and the recent-edits block only exist on FIM
+--- requests.
+---@param assembled bilayer.OpenAIRequest
+---@param lsp_context string?
+---@return { prompt_chars: integer?, suffix_chars: integer, context_offset: integer?, recent_edits_chars: integer, prompt_dump: string? }
+local function request_evidence(assembled, lsp_context)
+    local body = assembled.body
+    local prompt = body.prompt
+    local evidence = {
+        prompt_chars = prompt and vim.fn.strchars(prompt) or nil,
+        suffix_chars = body.suffix and vim.fn.strchars(body.suffix) or 0,
+        context_offset = prompt and 0 or nil,
+        recent_edits_chars = recent_edits_chars(lsp_context),
+    }
+    if prompt and lsp_context and lsp_context ~= '' then
+        evidence.context_offset = prompt:find(lsp_context, 1, true) or 0
+    end
+    if debug_cases > 0 and prompt then
+        evidence.prompt_dump = vim.fn.strcharpart(prompt, 0, 4000)
+    end
+    return evidence
+end
+
 ---@param case bench.Case
 ---@param output string?
 ---@return boolean match Exact match.
@@ -555,6 +605,11 @@ end
 ---@field arguments_match boolean Arguments match, with a missing final `)` tolerated.
 ---@field raw_output? string? The model answer before filtering.
 ---@field trimmed_chars? integer Characters the filter removed.
+---@field prompt_chars? integer Characters in the FIM prompt.
+---@field suffix_chars? integer Characters in the FIM suffix.
+---@field context_offset? integer 1-based byte index where the collected context starts in the FIM prompt.
+---@field recent_edits_chars integer Characters in the recent_edits block of the collected context.
+---@field prompt_dump? string The start of the FIM prompt, recorded with BENCH_DEBUG.
 ---@field lsp_root? string Root of the rust-analyzer client that served the case.
 
 ---@param case bench.Case|bench.BankCase
@@ -562,8 +617,9 @@ end
 ---@param err string?
 ---@param ms number
 ---@param context_chars integer
+---@param evidence table Per-case request evidence.
 ---@return bench.ScoredResult
-local function make_result(case, text, err, ms, context_chars)
+local function make_result(case, text, err, ms, context_chars, evidence)
     local match, got, lines_ok, lines_total, arguments_match = false, nil, nil, nil, false
     if not err then
         match, got, lines_ok, lines_total, arguments_match = score(case, text)
@@ -585,6 +641,11 @@ local function make_result(case, text, err, ms, context_chars)
         lines_total = lines_total,
         error = err,
         context_chars = context_chars,
+        prompt_chars = evidence.prompt_chars,
+        suffix_chars = evidence.suffix_chars,
+        context_offset = evidence.context_offset,
+        recent_edits_chars = evidence.recent_edits_chars,
+        prompt_dump = evidence.prompt_dump,
         lsp_root = case_root(case.file),
         ms = ms,
     }
@@ -644,7 +705,8 @@ end
 ---@param context_chars integer
 ---@param filter_context { lines_before: string, lines_after: string }
 ---@param collection_stats bilayer.context.lsp.Stats?
-local function request(index, case, assembled, context_chars, filter_context, collection_stats)
+---@param evidence table Per-case request evidence.
+local function request(index, case, assembled, context_chars, filter_context, collection_stats, evidence)
     local body = assembled.body
     pending = pending + 1
     local attempts = 0
@@ -716,7 +778,7 @@ local function request(index, case, assembled, context_chars, filter_context, co
             if text and after_filter > 0 then
                 scored_text = common.filter_context_sequences_in_items({ text }, filter_context)[1]
             end
-            local result = make_result(case, scored_text, err, total_ms, context_chars)
+            local result = make_result(case, scored_text, err, total_ms, context_chars, evidence)
             result.collection_stats = collection_stats
             result.raw_output = text
             result.trimmed_chars = text and (vim.fn.strchars(text) - vim.fn.strchars(scored_text or '')) or 0
@@ -777,9 +839,6 @@ if context_on then
 end
 
 log('running %d cases with concurrency %d', #cases, concurrency)
-if edits_on and seed_edit then
-    require('bilayer.context.edits').seed(seed_edit.path, seed_edit.line, seed_edit.text)
-end
 for index, case in ipairs(cases) do
     check_deadline 'cases'
     local prep_start = vim.uv.hrtime()
@@ -788,10 +847,17 @@ for index, case in ipairs(cases) do
     vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, cut_lines(case))
     vim.api.nvim_win_set_cursor(win, { case.row + 1, case.col })
 
-    if edits_on and not seed_edit then
-        local edits = require 'bilayer.context.edits'
-        edits.reset()
-        edits.seed(case.file, case.row + 2, lines_for(case.file)[case.row + 1] or case.expected)
+    -- The cut above is a buffer write, so the recorder counts it as a recent
+    -- edit. Clear the records before collecting the context and seed only when
+    -- this run asks for them.
+    local edits = require 'bilayer.context.edits'
+    edits.reset()
+    if edits_on then
+        if seed_edit then
+            edits.seed(seed_edit.path, seed_edit.line, seed_edit.text)
+        else
+            edits.seed(case.file, case.row + 2, lines_for(case.file)[case.row + 1] or case.expected)
+        end
     end
 
     if context_on then
@@ -804,6 +870,7 @@ for index, case in ipairs(cases) do
     end
 
     local assembled, context_chars, lsp_context, filter_context, collection_stats = build_case_request()
+    local evidence = request_evidence(assembled, lsp_context)
     local body = assembled.body
     if index <= debug_cases then
         if body.messages then
@@ -843,7 +910,7 @@ for index, case in ipairs(cases) do
         end
     end
 
-    request(index, case, assembled, context_chars, filter_context, collection_stats)
+    request(index, case, assembled, context_chars, filter_context, collection_stats, evidence)
 
     while pending >= concurrency do
         check_deadline 'requests'
@@ -916,8 +983,7 @@ for _, message in ipairs(final_identity.identity_errors) do
     run_identity.identity_errors[#run_identity.identity_errors + 1] = message
 end
 
-local runtime_observation =
-    runtime.observe(runtime_plan, context_on, vim.api.nvim_get_current_buf(), lsp_roots)
+local runtime_observation = runtime.observe(runtime_plan, context_on, vim.api.nvim_get_current_buf(), lsp_roots)
 local final_runtime = runtime.capture(runtime_plan)
 if run_runtime.runtime_manifest_hash ~= final_runtime.runtime_manifest_hash then
     run_runtime.runtime_manifest_hash = nil
