@@ -125,6 +125,33 @@ return {
         end,
     },
     {
+        name = 'a long doc comment is dropped instead of cutting the signature',
+        run = function()
+            local signature = 'pub fn helper(value: i32) -> i32 {'
+            local doc_line = '/// ' .. string.rep('d', 400)
+            local definition = { doc_line, doc_line, doc_line, signature, '}' }
+
+            local text = collected_signature(collect(definition, 3))
+            helpers.expect_truthy(vim.fn.strchars(text) <= 400)
+            helpers.expect_truthy(vim.endswith(text, signature))
+            -- Every documentation line would push the fragment past the cap on
+            -- its own, so none of them is kept.
+            helpers.expect_equal(text, signature)
+        end,
+    },
+    {
+        name = 'documentation lines that fit are kept above the signature',
+        run = function()
+            local signature = 'pub fn helper(value: i32) -> i32 {'
+            local first = '/// ' .. string.rep('a', 196)
+            local second = '/// ' .. string.rep('b', 196)
+            local definition = { first, second, signature, '}' }
+
+            local text = collected_signature(collect(definition, 2))
+            helpers.expect_equal(text, first .. '\n' .. signature)
+        end,
+    },
+    {
         name = 'a signature split across lines is joined before the body',
         run = function()
             local text = collect({

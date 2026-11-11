@@ -280,7 +280,7 @@ return {
                 local bufnr = helpers.create_buffer({ 'helper(value)' }, { 1, 8 })
                 local target = vim.api.nvim_create_buf(true, true)
                 vim.api.nvim_buf_set_name(target, vim.fn.tempname())
-                local docs = '/// ' .. string.rep('Long documentation. ', 14)
+                local docs = '/// ' .. string.rep('Long documentation. ', 30)
                 vim.api.nvim_buf_set_lines(target, 0, -1, false, { docs, signature, '}' })
                 state.respond = function(_, method)
                     if method == 'textDocument/definition' then

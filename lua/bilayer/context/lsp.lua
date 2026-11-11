@@ -154,6 +154,7 @@ end
 ---@param body_lines integer Maximum body lines below the signature; 0 keeps only the signature.
 ---@return string? text
 ---@return string? signature
+---@return integer dropped_doc_chars Documentation lines left out of the fragment.
 local function definition_text(result, body_lines)
     local location = type(result) == 'table' and result or nil
     if location and not location.targetUri and not location.uri then
@@ -186,14 +187,14 @@ local function definition_text(result, body_lines)
         return nil
     end
 
-    local quoted = {}
+    local doc_lines = {}
     local doc_row = row - 1
     while doc_row >= 1 do
         local line = vim.trim(lines[doc_row] or '')
         if line:sub(1, 3) ~= '///' then
             break
         end
-        table.insert(quoted, 1, clean_detail(line))
+        table.insert(doc_lines, 1, clean_detail(line))
         doc_row = doc_row - 1
     end
 
@@ -212,10 +213,34 @@ local function definition_text(result, body_lines)
         end
     end
     signature = clean_detail(signature)
-    table.insert(quoted, signature)
 
-    local fragment = table.concat(quoted, '\n')
-    if body_lines > 0 then
+    -- The signature is never cut. Documentation lines are kept from the top of
+    -- the comment while they fit next to it, and body lines fill what is left.
+    local fragment = signature
+    local doc_chars = 0
+    for _, line in ipairs(doc_lines) do
+        doc_chars = doc_chars + vim.fn.strchars(line) + 1
+    end
+    local kept_doc_chars = 0
+    local signature_chars = vim.fn.strchars(signature)
+    if signature_chars < MAX_DEFINITION_CHARS then
+        local budget = MAX_DEFINITION_CHARS - signature_chars
+        local kept = {}
+        for _, line in ipairs(doc_lines) do
+            local cost = vim.fn.strchars(line) + 1
+            if cost > budget then
+                break
+            end
+            table.insert(kept, line)
+            kept_doc_chars = kept_doc_chars + cost
+            budget = budget - cost
+        end
+        if #kept > 0 then
+            fragment = table.concat(kept, '\n') .. '\n' .. signature
+        end
+    end
+
+    if body_lines > 0 and vim.fn.strchars(fragment) < MAX_DEFINITION_CHARS then
         local definition_indent = #(lines[row]:match '^%s*')
         local body_row = next_row
         local added = 0
@@ -231,11 +256,11 @@ local function definition_text(result, body_lines)
                 break
             end
         end
-        if vim.fn.strchars(fragment) > MAX_DEFINITION_CHARS then
+        if added > 0 and vim.fn.strchars(fragment) > MAX_DEFINITION_CHARS then
             fragment = vim.fn.strcharpart(fragment, 0, MAX_DEFINITION_CHARS)
         end
     end
-    return fragment, signature
+    return fragment, signature, doc_chars - kept_doc_chars
 end
 
 --- Append document symbols as lines of the form `kind name(signature)`. A symbol
@@ -501,14 +526,14 @@ local function collect_context(bufnr, row, col, config, deadline, stats)
         local cursor_line = vim.api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ''
         local called_name, name_col = call_at(cursor_line, col)
         if called_name then
-            ---@type string|nil
-            local signature, signature_line
+            ---@type string|nil, string|nil, integer|nil
+            local signature, signature_line, dropped_doc_chars
             -- The cursor sits in the argument list, so ask about the called
             -- name itself. The definition site carries the doc comment and
             -- the full parameter list; the hover text is the fallback when
             -- it cannot be read.
             local position = { line = row, character = name_col - 1 }
-            signature, signature_line = definition_text(
+            signature, signature_line, dropped_doc_chars = definition_text(
                 first_result(request(bufnr, 'textDocument/definition', {
                     textDocument = { uri = uri },
                     position = position,
@@ -549,6 +574,8 @@ local function collect_context(bufnr, row, col, config, deadline, stats)
 
             if signature then
                 add_block('call_signature', nil, { 'call_signature: ' .. signature })
+                stats.sources.call_signature.dropped_chars = stats.sources.call_signature.dropped_chars
+                    + (dropped_doc_chars or 0)
                 if signature_line and signature_line ~= signature then
                     named.call_signature.fallback = 'call_signature: ' .. signature_line
                 end
