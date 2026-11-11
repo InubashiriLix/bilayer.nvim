@@ -202,6 +202,8 @@ The pass collects with the production budget (`timeout_ms`, 400 ms) unless `BENC
 
 An earlier version of this section said the pass reports a dependency carried by `call_signature` as absent because it only searched the buffer. That was wrong: the pass searches the injected context as well, and those absent counts came from the 120 ms budget.
 
+The recorded 92-case pass at the 400 ms budget shows the same effect for the groups that need a cross-file definition: all 10 C2 cases and all 9 C3 cases hit the deadline, exactly the 12 cases whose recorded probe is `unchecked` under `source_content_unique`, while C1, C4, C5 and the four repair groups never hit it. The collector's budget is shared by every block, so one slow request spends the time the definition lookup needed.
+
 One limit of the pass remains, and it is about the project rather than the pass. Ten of the twelve R4 cases implement a standard-library trait, whose method declaration is not in the project at all, so no offline check can see it; their span sits on the very line the repair edit rewrites, which is why they stay unchecked.
 
 Repair groups are proven offline now. R1, R2 and R4 have 12 cases each; R5 has
