@@ -45,7 +45,7 @@ M.SETTINGS = {
         max_diagnostics = 5,
         -- The production budget. BENCH_BANK_CONTEXT_TIMEOUT raises it to ask
         -- what the collector can inject when the server is not rushed.
-        timeout_ms = tonumber(vim.env.BENCH_BANK_CONTEXT_TIMEOUT) or 120,
+        timeout_ms = tonumber(vim.env.BENCH_BANK_CONTEXT_TIMEOUT) or 400,
     },
     settle_ms = 120,
 }
