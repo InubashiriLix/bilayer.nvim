@@ -28,6 +28,10 @@ The `<editor_context>` block is therefore the only difference between the two
 arms. The endpoint is SiliconFlow's standard FIM endpoint with
 `Qwen/Qwen3-Coder-30B-A3B-Instruct`; `BENCH_MODEL` overrides the model name.
 
+`BENCH_LSP_MAX_DIAGNOSTICS` sets `context_providers.lsp.max_diagnostics` for one
+run. Zero removes the diagnostics block from the collected context; the value is
+recorded in the run identity.
+
 `BENCH_PROVIDER=chat` sends the plugin's chat request instead. The body is
 built the way `complete_openai_base` does it: the system prompt, the few-shot
 messages and the chat input rendered by the plugin are sent as `messages` to

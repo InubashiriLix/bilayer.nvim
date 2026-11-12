@@ -175,6 +175,8 @@ local config = require 'bilayer.config'
 config.context_providers.lsp.enable = context_on
 local context_max_chars = env_number('BENCH_CONTEXT_MAX_CHARS', config.context_providers.lsp.max_chars)
 config.context_providers.lsp.max_chars = context_max_chars
+local max_diagnostics = env_number('BENCH_LSP_MAX_DIAGNOSTICS', config.context_providers.lsp.max_diagnostics)
+config.context_providers.lsp.max_diagnostics = max_diagnostics
 config.after_cursor_filter_length = after_filter
 -- The bench asks for and scores one completion per case.
 config.n_completions = 1
@@ -279,6 +281,7 @@ local identity_settings = {
     definition_body_lines = config.context_providers.lsp.definition_body_lines,
     timeout_ms = config.context_providers.lsp.timeout_ms,
     context_max_chars = context_max_chars,
+    max_diagnostics = max_diagnostics,
     no_suffix = vim.env.BENCH_NO_SUFFIX == '1',
     case_ids = vim.env.BENCH_CASE_IDS,
     concurrency = concurrency,

@@ -12,3 +12,6 @@ nvim.log
 
 # python bytecode from the bank builder
 bench/__pycache__/
+
+# benchmark result files are local artifacts
+/bench/results/
