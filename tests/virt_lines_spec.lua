@@ -131,15 +131,30 @@ return {
         end,
     },
     {
-        name = 'a wide character decides the padding by its display width',
+        name = 'lines after code on the current line start at column zero instead of under the cursor',
         run = function()
             local module, backend = setup()
-            local bufnr = helpers.create_buffer({ '你' }, { 1, 3 })
+            local bufnr = helpers.create_buffer({ 'import "core/models/record.typ";' }, { 1, 32 })
 
-            deliver_suggestion(module, backend, 'return 1\nsecond')
+            deliver_suggestion(module, backend, '\n// Path: _lib/author.typ')
 
             local details = assert(suggestion_mark(module, bufnr))
-            helpers.expect_equal(details.virt_lines[1][1][1], '  second')
+            helpers.expect_equal(details.virt_lines[1][1][1], '// Path: _lib/author.typ')
+
+            teardown(module, bufnr)
+        end,
+    },
+    {
+        name = 'closing braces at column zero stay at column zero when continuing from mid-line',
+        run = function()
+            local module, backend = setup()
+            local bufnr = helpers.create_buffer({ '#let f(a, )' }, { 1, 10 })
+
+            deliver_suggestion(module, backend, 'b) = {\n  a + b\n}')
+
+            local details = assert(suggestion_mark(module, bufnr))
+            helpers.expect_equal(details.virt_lines[1][1][1], '  a + b')
+            helpers.expect_equal(details.virt_lines[2][1][1], '}')
 
             teardown(module, bufnr)
         end,

@@ -17,6 +17,14 @@ if vim.tbl_isempty(api.nvim_get_hl(0, { name = 'BilayerVirtualTextHint' })) then
     api.nvim_set_hl(0, 'BilayerVirtualTextHint', { link = 'NonText' })
 end
 
+if vim.tbl_isempty(api.nvim_get_hl(0, { name = 'BilayerVirtualTextHintBorder' })) then
+    api.nvim_set_hl(0, 'BilayerVirtualTextHintBorder', { link = 'FloatBorder' })
+end
+
+if vim.tbl_isempty(api.nvim_get_hl(0, { name = 'BilayerVirtualTextHintKey' })) then
+    api.nvim_set_hl(0, 'BilayerVirtualTextHintKey', { link = 'Special' })
+end
+
 -- gitsigns draws its current-line blame at the end of the line, where a
 -- suggestion would run into it. The blame is switched off while a Bilayer
 -- overlay needs the line, and switched back on once the last one is gone.
@@ -100,6 +108,7 @@ local internal = {
     augroup = M.augroup,
     ns_id = M.ns_id,
     extmark_id = 1,
+    suffix_extmark_id = 2,
 
     timer = nil,
     context = {},
@@ -231,6 +240,163 @@ function M.filter_at_cursor(text)
     return filtered
 end
 
+local MATCHING_OPENER = {
+    [')'] = '(',
+    [']'] = '[',
+    ['}'] = '{',
+}
+
+local OPENERS = {
+    ['('] = true,
+    ['['] = true,
+    ['{'] = true,
+}
+
+---Return the quote character that is still unclosed at the end of `text`, if any.
+---@param text string
+---@return string?
+local function unclosed_quote(text)
+    local quote = nil
+    local i = 1
+    local len = #text
+    while i <= len do
+        local ch = text:sub(i, i)
+        if quote then
+            if ch == '\\' then
+                i = i + 1
+            elseif ch == quote then
+                quote = nil
+            end
+        elseif ch == '"' or ch == '`' then
+            quote = ch
+        elseif ch == "'" then
+            local prev = i > 1 and text:sub(i - 1, i - 1) or ''
+            local after = text:sub(i + 1)
+            local is_apostrophe = prev:match '[%w_]' ~= nil
+            local is_lifetime = (prev == '<' or prev == '&')
+                and after:match '^[%a_][%w_]*' ~= nil
+                and not after:match "^[%a_][%w_]*'"
+            if not is_apostrophe and not is_lifetime then
+                quote = ch
+            end
+        end
+        i = i + 1
+    end
+    return quote
+end
+
+---Count how many leading bytes of `after_cursor` are already closed by
+---`first_line` and should be replaced instead of pushed to the right.
+---@param before_cursor string Text on the current line before the cursor.
+---@param first_line string First line of the suggestion being previewed or inserted.
+---@param after_cursor string Text on the current line starting at the cursor.
+---@return integer
+function M.compute_replace_len(before_cursor, first_line, after_cursor)
+    if after_cursor == '' or first_line == '' then
+        return 0
+    end
+
+    local in_quote = unclosed_quote(before_cursor)
+    local quote_from_before = in_quote ~= nil
+    local stack = {}
+    local ai = 1
+    local alen = #after_cursor
+    local matched_closing = false
+    local best_len = 0
+
+    local function next_after_index(idx)
+        local j = idx
+        while j <= alen and (after_cursor:sub(j, j) == ' ' or after_cursor:sub(j, j) == '\t') do
+            j = j + 1
+        end
+        return j
+    end
+
+    local i = 1
+    local flen = #first_line
+    while i <= flen and ai <= alen do
+        local ch = first_line:sub(i, i)
+        if in_quote then
+            if ch == '\\' then
+                i = i + 1
+            elseif ch == in_quote then
+                local was_from_before = quote_from_before
+                in_quote = nil
+                quote_from_before = false
+                if was_from_before then
+                    local j = next_after_index(ai)
+                    if j <= alen and after_cursor:sub(j, j) == ch then
+                        ai = j + 1
+                        matched_closing = true
+                        best_len = ai - 1
+                    end
+                end
+            end
+        elseif ch == '"' or ch == "'" or ch == '`' then
+            local prev = i > 1 and first_line:sub(i - 1, i - 1) or ''
+            local after_q = first_line:sub(i + 1)
+            local skip_single = ch == "'"
+                and (
+                    prev:match '[%w_]' ~= nil
+                    or (
+                        (prev == '<' or prev == '&')
+                        and after_q:match '^[%a_][%w_]*' ~= nil
+                        and not after_q:match "^[%a_][%w_]*'"
+                    )
+                )
+            if not skip_single then
+                in_quote = ch
+                quote_from_before = false
+            end
+        elseif OPENERS[ch] then
+            local j = next_after_index(ai)
+            if matched_closing and #stack == 0 and j <= alen and after_cursor:sub(j, j) == ch then
+                ai = j + 1
+                local rem = after_cursor:sub(ai)
+                if rem:match '^%s*$' or rem:match '^[%)%]%};:,]' then
+                    best_len = ai - 1
+                end
+                local k = next_after_index(ai)
+                local closer = ch == '{' and '}' or (ch == '(' and ')' or ']')
+                if not (k <= alen and after_cursor:sub(k, k) == closer) then
+                    stack[#stack + 1] = ch
+                end
+            else
+                stack[#stack + 1] = ch
+            end
+        elseif MATCHING_OPENER[ch] then
+            if #stack > 0 and stack[#stack] == MATCHING_OPENER[ch] then
+                stack[#stack] = nil
+            elseif #stack == 0 then
+                local j = next_after_index(ai)
+                if j <= alen and after_cursor:sub(j, j) == ch then
+                    ai = j + 1
+                    matched_closing = true
+                    best_len = ai - 1
+                end
+            end
+        elseif #stack == 0 and (ch == ';' or ch == ':' or ch == ',') then
+            local j = next_after_index(ai)
+            if j <= alen and after_cursor:sub(j, j) == ch then
+                local next_ai = j + 1
+                local rem = after_cursor:sub(next_ai)
+                if matched_closing then
+                    ai = next_ai
+                    if rem:match '^%s*$' or rem:match '^[%)%]%};:,]' or ch == ';' or ch == ':' then
+                        best_len = ai - 1
+                    end
+                elseif (ch == ';' or ch == ':') and rem:match '^%s*$' then
+                    ai = next_ai
+                    best_len = ai - 1
+                end
+            end
+        end
+        i = i + 1
+    end
+
+    return best_len
+end
+
 ---Whether a suggestion says anything the buffer does not already have.
 ---
 ---A suggestion is hidden when it is blank, when it repeats the text that
@@ -303,6 +469,9 @@ local function stop_timer()
 end
 
 local function set_list_keymaps()
+    if utils.completion_menu_visible() then
+        return
+    end
     for key, action in pairs { ['<C-n>'] = 'next', ['<C-p>'] = 'prev' } do
         vim.keymap.set('i', key, function()
             require('bilayer.virtualtext').action[action]()
@@ -355,6 +524,44 @@ local function accept_hint_text()
     return ' ' .. table.concat(parts, '   ')
 end
 
+---Build compact styled chunks for the inline accept hint, dropping lower-priority
+---keys so the hint stays within `avail_cols` without clipping off-screen.
+---@param avail_cols integer Remaining display columns on the line.
+---@return { [1]: string, [2]: string }[]?
+local function accept_hint_inline_chunks(avail_cols)
+    local keymap = require('bilayer').config.virtualtext.keymap
+    local entries = {}
+    for _, entry in ipairs {
+        { keymap.accept, 'accept' },
+        { keymap.accept_word, 'word' },
+        { keymap.accept_line, 'line' },
+        { keymap.dismiss, 'dismiss' },
+    } do
+        if entry[1] then
+            entries[#entries + 1] = entry
+        end
+    end
+    if #entries == 0 then
+        return nil
+    end
+
+    local chunks = {}
+    local used = 2 -- leading separator space
+    for i, entry in ipairs(entries) do
+        local key, label = entry[1], entry[2]
+        local sep = i == 1 and '  ' or ' · '
+        local piece_w = vim.fn.strdisplaywidth(sep) + vim.fn.strdisplaywidth(key) + 1 + #label
+        if i > 1 and avail_cols > 0 and used + piece_w > avail_cols then
+            break
+        end
+        chunks[#chunks + 1] = { sep, 'BilayerVirtualTextHint' }
+        chunks[#chunks + 1] = { key, 'BilayerVirtualTextHintKey' }
+        chunks[#chunks + 1] = { ' ' .. label, 'BilayerVirtualTextHint' }
+        used = used + piece_w
+    end
+    return #chunks > 0 and chunks or nil
+end
+
 function M.hide_accept_hint()
     if hint.winid and api.nvim_win_is_valid(hint.winid) then
         api.nvim_win_close(hint.winid, true)
@@ -388,7 +595,13 @@ local function update_accept_hint(lines)
     local config = require('bilayer').config
     local options = config.virtualtext.accept_hint
 
-    if not options or not options.enable or candidates.is_open() or repair_keys_shown() then
+    if
+        not options
+        or not options.enable
+        or options.style == 'inline'
+        or candidates.is_open()
+        or repair_keys_shown()
+    then
         M.hide_accept_hint()
         return
     end
@@ -399,21 +612,32 @@ local function update_accept_hint(lines)
         return
     end
 
-    local room = api.nvim_win_get_height(0) - vim.fn.winline()
-    local row, anchor = candidates.place(candidates.menu_rows_below_cursor(hint.winid), lines, 1, room)
+    local border = options.border or 'none'
+    local has_border = border ~= 'none' and border ~= ''
+    local b_rows = has_border and 2 or 0
+    local b_cols = has_border and 2 or 0
+    local width = math.min(vim.fn.strdisplaywidth(text) + 1, math.max(12, vim.o.columns - 4 - b_cols))
 
-    -- A menu near the bottom of the window is drawn above the cursor line,
-    -- where the box cannot measure it. Leave the box out instead of covering
-    -- the menu.
-    if anchor == 'SW' and utils.completion_menu_visible() then
+    local winline = vim.fn.winline()
+    local room_below = api.nvim_win_get_height(0) - winline
+    local room_above = api.nvim_win_get_position(0)[1] + winline - 1
+    local bounds = candidates.obstacle_bounds(hint.winid, width + b_cols)
+    local row, anchor = candidates.place_around(bounds, lines, 1 + b_rows, room_below, room_above)
+
+    if not row or not anchor then
         M.hide_accept_hint()
         return
     end
 
-    local signature = ('%s|%d|%s'):format(text, row, anchor)
+    -- When a completion menu is open and the box would sit above the cursor
+    -- alongside an already-occupied region, stand down instead of risking overlap.
+    if anchor == 'SW' and bounds.menu_above and utils.completion_menu_visible() then
+        M.hide_accept_hint()
+        return
+    end
 
-    -- Nothing changed since the last draw, and redrawing a float makes it
-    -- flicker.
+    local signature = ('%s|%d|%d|%s|%s'):format(text, row, bounds.clamped_col, anchor, tostring(border))
+
     if hint.drawn == signature and hint.winid and api.nvim_win_is_valid(hint.winid) then
         return
     end
@@ -429,18 +653,34 @@ local function update_accept_hint(lines)
     api.nvim_buf_set_lines(bufnr, 0, -1, false, { text })
     vim.bo[bufnr].modifiable = false
 
+    api.nvim_buf_clear_namespace(bufnr, internal.ns_id, 0, -1)
+    local init = 1
+    while true do
+        local s, e = text:find('<[^%s>]+>', init)
+        if not s then
+            break
+        end
+        api.nvim_buf_set_extmark(bufnr, internal.ns_id, 0, s - 1, {
+            end_row = 0,
+            end_col = e,
+            hl_group = 'BilayerVirtualTextHintKey',
+            priority = 120,
+        })
+        init = e + 1
+    end
+
     local win_config = {
         relative = 'cursor',
         row = row,
-        col = 0,
-        width = vim.fn.strdisplaywidth(text),
+        col = bounds.clamped_col,
+        width = width,
         height = 1,
         anchor = anchor,
         style = 'minimal',
-        border = 'none',
+        border = border,
         focusable = false,
         noautocmd = true,
-        zindex = 60,
+        zindex = 45,
     }
 
     local winid = hint.winid
@@ -451,9 +691,12 @@ local function update_accept_hint(lines)
         winid = hint.winid
     end
 
-    local candidates_options = config.virtualtext.candidates or {}
-    vim.wo[winid].winblend = candidates_options.blend or 20
-    vim.wo[winid].winhl = 'Normal:BilayerVirtualTextHint'
+    local blend = options.blend
+    if blend == nil then
+        blend = 0
+    end
+    vim.wo[winid].winblend = blend
+    vim.wo[winid].winhl = 'Normal:BilayerVirtualTextHint,FloatBorder:BilayerVirtualTextHintBorder'
 
     hint.drawn = signature
 end
@@ -464,6 +707,8 @@ local function clear_preview()
     internal.candidates_pending = false
 
     api.nvim_buf_del_extmark(0, internal.ns_id, internal.extmark_id)
+    api.nvim_buf_del_extmark(0, internal.ns_id, internal.suffix_extmark_id)
+    require('bilayer.stats').on_preview_state(false)
     M.show_current_line_blame 'suggestion'
     hide_candidates()
     M.hide_accept_hint()
@@ -559,10 +804,19 @@ local function update_preview(ctx)
     end
 
     api.nvim_buf_del_extmark(0, internal.ns_id, internal.extmark_id)
+    api.nvim_buf_del_extmark(0, internal.ns_id, internal.suffix_extmark_id)
 
-    local show_on_completion_menu = require('bilayer').config.virtualtext.show_on_completion_menu
+    local config = require('bilayer').config
+    local show_on_completion_menu = config.virtualtext.show_on_completion_menu
+    local menu_visible = utils.completion_menu_visible()
 
-    if not suggestion or #display_lines == 0 or (not show_on_completion_menu and utils.completion_menu_visible()) then
+    if
+        not suggestion
+        or #display_lines == 0
+        or utils.blink_ghost_text_visible()
+        or (not show_on_completion_menu and menu_visible)
+    then
+        require('bilayer.stats').on_preview_state(false)
         M.show_current_line_blame 'suggestion'
         hide_candidates()
         M.hide_accept_hint()
@@ -573,6 +827,7 @@ local function update_preview(ctx)
     local typed_text = typed and table.concat(typed, '\n') or ''
 
     if not M.should_display(suggestion, get_text_after_cursor(#display_lines), typed_text) then
+        require('bilayer.stats').on_preview_state(false)
         M.show_current_line_blame 'suggestion'
         hide_candidates()
         M.hide_accept_hint()
@@ -582,6 +837,7 @@ local function update_preview(ctx)
     -- This exact suggestion was dismissed here, and nothing has changed since.
     local dismissed = ctx.dismissed
     if dismissed and dismissed.text == suggestion and dismissed.key == position_key(api.nvim_get_current_buf()) then
+        require('bilayer.stats').on_preview_state(false)
         M.show_current_line_blame 'suggestion'
         hide_candidates()
         M.hide_accept_hint()
@@ -599,51 +855,125 @@ local function update_preview(ctx)
     local cursor_col = vim.fn.col '.'
     local cursor_line = vim.fn.line '.'
 
+    -- When coexisting with a below-cursor completion menu (blink.cmp / nvim-cmp / pum),
+    -- collapse multi-line virt_lines so they never collide with the menu dropdown.
+    local hidden_extra_lines = 0
+    if menu_visible and #display_lines > 1 and candidates.obstacle_bounds(hint.winid, 1).menu_below then
+        hidden_extra_lines = #display_lines - 1
+        display_lines = { display_lines[1] }
+    end
+
     local suffix = {}
+    if hidden_extra_lines > 0 then
+        table.insert(suffix, {
+            (' (+%d %s)'):format(hidden_extra_lines, hidden_extra_lines == 1 and 'line' or 'lines'),
+            'BilayerVirtualTextHint',
+        })
+    end
     if #annot > 0 then
-        table.insert(suffix, { ' ' .. annot, 'BilayerVirtualText' })
+        table.insert(suffix, { ' ' .. annot, 'BilayerVirtualTextHint' })
     end
 
     -- The line has a problem the repair command would take: say which key
     -- reaches it while the cursor is still where the problem is. A key that
     -- starts with a character people type is bound in normal mode only, so it
     -- is named together with the Escape that gets there.
-    local repair_keymap = require('bilayer').config.duet.repair.keymap
+    local repair_keymap = config.duet.repair.keymap
     if repair_wanted() and type(repair_keymap) == 'string' then
         local key_text = utils.starts_with_typed_char(repair_keymap) and ('Esc %s'):format(repair_keymap)
             or repair_keymap
         table.insert(suffix, { ('  %s to fix'):format(key_text), 'BilayerVirtualTextHint' })
     end
 
+    local current_line = api.nvim_get_current_line()
+    local before_cursor = current_line:sub(1, cursor_col - 1)
+    local after_cursor = current_line:sub(cursor_col)
+    local replace_len = M.compute_replace_len(before_cursor, display_lines[1], after_cursor)
+    local kept_after = after_cursor:sub(replace_len + 1)
+
+    local first_virt = display_lines[1]
+    if replace_len > 0 and #display_lines > 1 then
+        local pad = vim.fn.strdisplaywidth(after_cursor) - vim.fn.strdisplaywidth(first_virt)
+        if pad > 0 then
+            first_virt = first_virt .. string.rep(' ', pad)
+        end
+    end
+
     local extmark = {
         id = internal.extmark_id,
-        virt_text = { { display_lines[1], 'BilayerVirtualText' } },
-        virt_text_pos = 'inline',
+        virt_text = { { first_virt, 'BilayerVirtualText' } },
+        virt_text_pos = replace_len > 0 and 'overlay' or 'inline',
     }
+    if replace_len > 0 and #display_lines == 1 and kept_after ~= '' then
+        table.insert(extmark.virt_text, { kept_after, 'Normal' })
+    end
 
-    -- The continuation lines are drawn from the left edge of the text area,
-    -- while the first line starts at the cursor. Pad each one to the cursor
-    -- column, but not past the indentation it already carries: a suggestion
-    -- written with absolute indentation should not be indented twice.
-    local cursor_width = vim.fn.strdisplaywidth(api.nvim_get_current_line():sub(1, cursor_col - 1))
+    local cursor_width = vim.fn.strdisplaywidth(before_cursor)
+    local before_has_code = before_cursor:find '%S' ~= nil
+    local tabstop = math.max(vim.bo.tabstop or 4, 1)
+    local last_line_width = cursor_width + vim.fn.strdisplaywidth(display_lines[1]) + vim.fn.strdisplaywidth(kept_after)
 
     if #display_lines > 1 then
         extmark.virt_lines = {}
         for i = 2, #display_lines do
             local line = display_lines[i]
             local leading = line:match '^[ \t]*' or ''
-            local padding = math.max(cursor_width - vim.fn.strdisplaywidth(leading), 0)
-            extmark.virt_lines[i - 1] = { { string.rep(' ', padding) .. line, 'BilayerVirtualText' } }
+            -- Continuation lines start at column 0 in the buffer when accepted,
+            -- so keep their real indentation whenever the cursor follows code or
+            -- the suggestion begins on a new line. Only pad unindented lines on
+            -- a whitespace-only indented line where line 1 starts at the cursor.
+            local padding = 0
+            if not before_has_code and display_lines[1] ~= '' then
+                padding = math.max(cursor_width - vim.fn.strdisplaywidth(leading), 0)
+            end
+            local rendered = string.rep(' ', padding) .. line:gsub('\t', string.rep(' ', tabstop))
+            extmark.virt_lines[i - 1] = { { rendered, 'BilayerVirtualText' } }
+            if i == #display_lines then
+                if replace_len > 0 and kept_after ~= '' then
+                    table.insert(extmark.virt_lines[i - 1], { kept_after, 'Normal' })
+                    last_line_width = vim.fn.strdisplaywidth(rendered) + vim.fn.strdisplaywidth(kept_after)
+                else
+                    last_line_width = vim.fn.strdisplaywidth(rendered)
+                end
+            end
         end
+    end
 
+    local accept_hint_cfg = config.virtualtext.accept_hint
+    if
+        accept_hint_cfg
+        and accept_hint_cfg.enable
+        and accept_hint_cfg.style == 'inline'
+        and not shown
+        and not repair_keys_shown()
+    then
+        local textoff = vim.fn.getwininfo(api.nvim_get_current_win())[1]
+        local gutter = textoff and textoff.textoff or 0
+        local avail_cols = math.max(0, api.nvim_win_get_width(0) - gutter - last_line_width - 1)
+        local inline_chunks = accept_hint_inline_chunks(avail_cols)
+        if inline_chunks then
+            vim.list_extend(suffix, inline_chunks)
+        end
+    end
+
+    local suffix_on_eol = #display_lines == 1 and #suffix > 0 and replace_len == 0 and after_cursor ~= ''
+    if #display_lines > 1 then
         vim.list_extend(extmark.virt_lines[#display_lines - 1], suffix)
-    else
+    elseif not suffix_on_eol then
         vim.list_extend(extmark.virt_text, suffix)
     end
 
     extmark.hl_mode = 'replace'
 
     api.nvim_buf_set_extmark(0, internal.ns_id, cursor_line - 1, cursor_col - 1, extmark)
+    if suffix_on_eol then
+        api.nvim_buf_set_extmark(0, internal.ns_id, cursor_line - 1, 0, {
+            id = internal.suffix_extmark_id,
+            virt_text = suffix,
+            virt_text_pos = 'eol',
+            hl_mode = 'combine',
+        })
+    end
 
     -- gitsigns draws its blame at the end of this line, where it would run
     -- into the suggestion.
@@ -651,9 +981,11 @@ local function update_preview(ctx)
         M.hide_current_line_blame 'suggestion'
     end
 
-    if not ctx.shown_choices[suggestion] then
+    local is_new = not ctx.shown_choices[suggestion]
+    if is_new then
         ctx.shown_choices[suggestion] = true
     end
+    require('bilayer.stats').on_preview_state(true, is_new)
 
     ctx.last_pos = api.nvim_win_get_cursor(0)
 
@@ -700,6 +1032,7 @@ function M.update_candidates(ctx, lines)
         more = internal.candidates_pending and 1 or 0,
         below = lines,
         max_width = options.max_width,
+        border = options.border,
         blend = options.blend,
         keys = options.keys and config.virtualtext.keymap or nil,
         exclude = hint.winid,
@@ -1142,25 +1475,31 @@ end
 ---@param opts? { keep_suggestion: boolean } Keep the rest of the suggestion on
 ---screen instead of asking for a new one at the position it leaves behind.
 local function insert_text(text, opts)
+    local target_bufnr = api.nvim_get_current_buf()
     local lines = vim.split(text, '\n', { plain = true })
     local cursor = api.nvim_win_get_cursor(0)
     local line, col = cursor[1] - 1, cursor[2]
 
-    if vim.fn.pumvisible() == 1 then
-        -- Accepting Bilayer completion while the pum is open is temporary; when
-        -- the user closes the pum, Vim restores the buffer state and removes
-        -- Bilayer's completion text. Therefore we need to close the pum before
-        -- accepting.
-        api.nvim_feedkeys(api.nvim_replace_termcodes('<C-e>', true, true, true), 'n', true)
-    end
+    -- Close any open completion menu (builtin pum, blink.cmp, or nvim-cmp) so
+    -- accepted text is never reverted or covered by a stale popup.
+    utils.close_completion_menu()
 
     vim.schedule(function()
-        api.nvim_buf_set_text(0, line, col, line, col, lines)
+        if not api.nvim_buf_is_valid(target_bufnr) or api.nvim_get_current_buf() ~= target_bufnr then
+            return
+        end
+        if line >= api.nvim_buf_line_count(target_bufnr) then
+            return
+        end
+        local cur_line = api.nvim_buf_get_lines(target_bufnr, line, line + 1, false)[1] or ''
+        local safe_col = math.min(col, #cur_line)
+        local replace_len = M.compute_replace_len(cur_line:sub(1, safe_col), lines[1] or '', cur_line:sub(safe_col + 1))
+        api.nvim_buf_set_text(0, line, safe_col, line, safe_col + replace_len, lines)
         local new_col = #lines[#lines]
         -- For single-line suggestions, adjust the column position by adding the
         -- current column offset
         if #lines == 1 then
-            new_col = new_col + col
+            new_col = new_col + safe_col
         end
         api.nvim_win_set_cursor(0, { line + #lines, new_col })
 
@@ -1174,6 +1513,9 @@ local function insert_text(text, opts)
             -- Inserting this text moved the cursor. That is not the user
             -- typing, and the rest of the answer is still on its way here.
             internal.accepted_at = { line + #lines, new_col }
+            if internal.request_position then
+                internal.request_position.row = line + #lines
+            end
 
             update_preview(get_ctx())
         end
@@ -1219,6 +1561,8 @@ function action.accept(n_lines)
     end
 
     clear_preview()
+    require('bilayer.stats').on_accept()
+    utils.run_event('BilayerSuggestionAccepted', { kind = n_lines and 'line' or 'full' })
 
     insert_text(table.concat(suggestions, '\n'))
 end
@@ -1235,8 +1579,8 @@ function action.accept_word()
         return
     end
 
-    local head, word = suggestion:match '^(%s*[^%w%s]-)([%w_]+)'
-    local text = head and (head .. word) or (suggestion:match '[^\n]*' or '')
+    local head, word = suggestion:match '^([ \t\r\n]*[^%w_\r\n]-)([%w_]+)'
+    local text = head and (head .. word) or (suggestion:match '^[\r\n]*[^\r\n]+' or suggestion)
 
     -- An answer that is still arriving is left running: the part accepted here
     -- is dropped from the start of what comes next, because the cursor has
@@ -1253,6 +1597,8 @@ function action.accept_word()
     end
 
     clear_preview()
+    require('bilayer.stats').on_accept()
+    utils.run_event('BilayerSuggestionAccepted', { kind = 'word' })
 
     insert_text(text, { keep_suggestion = rest ~= '' })
 end
@@ -1307,6 +1653,12 @@ end
 function action.enable_auto_trigger()
     vim.b.bilayer_virtual_text_auto_trigger = true
     vim.notify('Bilayer Virtual Text auto trigger enabled', vim.log.levels.INFO)
+end
+
+---Whether virtualtext auto-trigger is currently enabled for the current buffer.
+---@return boolean
+function M.is_auto_trigger_enabled()
+    return should_auto_trigger()
 end
 
 function action.toggle_auto_trigger()
@@ -1404,9 +1756,62 @@ function autocmd.on_buf_unload(info)
     internal.context[info.buf] = nil
 end
 
+---React immediately when a completion menu (blink.cmp, nvim-cmp, or builtin pum) opens.
+function autocmd.on_menu_open()
+    -- Always yield <C-n>/<C-p> while a completion menu is open so menu navigation works.
+    clear_list_keymaps()
+
+    local config = require('bilayer').config
+    if not config.virtualtext.show_on_completion_menu then
+        api.nvim_buf_del_extmark(0, internal.ns_id, internal.extmark_id)
+        api.nvim_buf_del_extmark(0, internal.ns_id, internal.suffix_extmark_id)
+        M.show_current_line_blame 'suggestion'
+        hide_candidates()
+        M.hide_accept_hint()
+        return
+    end
+
+    if M.is_active() then
+        update_preview(get_ctx())
+    end
+end
+
+---Re-place floating UI when blink.cmp moves or resizes its menu.
+function autocmd.on_menu_update()
+    if not M.is_active() then
+        return
+    end
+    local ctx = get_ctx()
+    if ctx.suggestions then
+        update_preview(ctx)
+    end
+end
+
+---Restore cached preview or schedule a fresh completion when the menu closes.
+function autocmd.on_menu_close()
+    vim.schedule(function()
+        if not M.is_active() or utils.completion_menu_visible() then
+            return
+        end
+        local ctx = get_ctx()
+        if ctx.suggestions then
+            update_preview(ctx)
+        elseif should_auto_trigger() then
+            schedule()
+        end
+    end)
+end
+
+---Clear stale preview when the user accepts an item from blink.cmp.
+function autocmd.on_menu_accept()
+    cleanup(get_ctx())
+end
+
 -- Driven directly by the tests, which cannot enter insert mode in a headless
 -- editor and move the cursor the way an interactive session does.
 M.autocmd = autocmd
+
+local cmp_subscribed = false
 
 local function create_autocmds()
     api.nvim_create_autocmd('InsertLeave', {
@@ -1450,6 +1855,55 @@ local function create_autocmds()
         callback = autocmd.on_buf_unload,
         desc = '[bilayer.virtualtext] buf unload',
     })
+
+    api.nvim_create_autocmd('CompleteChanged', {
+        group = internal.augroup,
+        callback = autocmd.on_menu_open,
+        desc = '[bilayer.virtualtext] yield to builtin popup menu',
+    })
+
+    api.nvim_create_autocmd('CompleteDone', {
+        group = internal.augroup,
+        callback = autocmd.on_menu_close,
+        desc = '[bilayer.virtualtext] resume after builtin popup menu closes',
+    })
+
+    api.nvim_create_autocmd('User', {
+        group = internal.augroup,
+        pattern = { 'BlinkCmpMenuOpen', 'BlinkCmpShow' },
+        callback = autocmd.on_menu_open,
+        desc = '[bilayer.virtualtext] yield to blink.cmp menu',
+    })
+
+    api.nvim_create_autocmd('User', {
+        group = internal.augroup,
+        pattern = 'BlinkCmpMenuPositionUpdate',
+        callback = autocmd.on_menu_update,
+        desc = '[bilayer.virtualtext] reposition around blink.cmp menu',
+    })
+
+    api.nvim_create_autocmd('User', {
+        group = internal.augroup,
+        pattern = { 'BlinkCmpMenuClose', 'BlinkCmpHide' },
+        callback = autocmd.on_menu_close,
+        desc = '[bilayer.virtualtext] resume after blink.cmp menu closes',
+    })
+
+    api.nvim_create_autocmd('User', {
+        group = internal.augroup,
+        pattern = 'BlinkCmpAccept',
+        callback = autocmd.on_menu_accept,
+        desc = '[bilayer.virtualtext] clear preview after blink.cmp accept',
+    })
+
+    if not cmp_subscribed and type(package.loaded.cmp) == 'table' then
+        local cmp = package.loaded.cmp
+        if type(cmp.event) == 'table' and type(cmp.event.on) == 'function' then
+            cmp_subscribed = true
+            cmp.event:on('menu_opened', autocmd.on_menu_open)
+            cmp.event:on('menu_closed', autocmd.on_menu_close)
+        end
+    end
 end
 
 local function set_keymaps(keymap)
