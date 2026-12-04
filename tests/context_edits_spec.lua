@@ -168,7 +168,7 @@ return {
             edits.seed(own_path, 1, 'own line text')
             edits.seed(other_path, 5, 'other text')
 
-            local text = collect_context(bufnr)
+            local text = assert(collect_context(bufnr))
             helpers.expect_match(text, 'recent_edits:')
             helpers.expect_match(text, 'src/helper.lua:5: other text')
             helpers.expect_falsy(text:find('own line text', 1, true))

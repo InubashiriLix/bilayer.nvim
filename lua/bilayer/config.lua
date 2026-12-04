@@ -107,8 +107,22 @@ local n_completion_template = '8. Provide at most %d completion items.'
 -- use {{{ and }}} to wrap placeholders, which will be further processesed in other function
 local default_system_template = '{{{prompt}}}\n{{{guidelines}}}\n{{{n_completion_template}}}'
 
-local default_fim_prompt = function(context_before_cursor, _, _)
+local default_fim_prompt = function(context_before_cursor, _, opts)
     local utils = require 'bilayer.utils'
+    local header = opts and opts.fim_header
+    if header == nil and opts and opts.repo_context and opts.repo_context ~= '' then
+        header = 'path'
+    end
+    if header == 'none' then
+        return context_before_cursor
+    end
+    if header == 'path' then
+        local path_comment = utils.add_path_comment(opts and opts.relative_path)
+        if path_comment ~= '' then
+            return path_comment .. '\n' .. context_before_cursor
+        end
+        return context_before_cursor
+    end
     local language = utils.add_language_comment()
     local tab = utils.add_tab_comment()
     context_before_cursor = language .. '\n' .. tab .. '\n' .. context_before_cursor
@@ -136,6 +150,10 @@ end
 ---@field lsp_context string? Editor context collected from language servers.
 ---@field lsp_placement 'top'|'top_comment'|'before_cursor'|'before_cursor_comment'? Where the FIM prompt puts the editor context; defaults to 'top'.
 ---@field lsp_stats bilayer.context.lsp.Stats? Collection timing and source character counts.
+---@field repo_context string? Workspace context collected from sibling and imported files.
+---@field repo_stats bilayer.context.repo.Stats? Timing and source character counts for workspace context.
+---@field relative_path string? Workspace-relative path of the current buffer.
+---@field fim_header 'default'|'path'|'none'? Header prepended to the current file prefix in FIM prompts.
 
 ---@class bilayer.LspContextProvider
 ---@field enable boolean
@@ -147,9 +165,29 @@ end
 ---@field async_workspace boolean
 ---@field timeout_ms integer
 ---@field max_diagnostics integer
+---@field skip_cursor_line_diagnostics boolean Skip diagnostics located on the cursor line.
+---@field dedupe_visible boolean Skip context entries already visible in the prompt window.
+---@field multiline_call boolean Search previous lines when inside a multiline function call.
+---@field member_completion boolean Query LSP completion items after member access operators.
+---@field format 'xml'|'comment' Format of emitted LSP context.
 ---@field recent_edits boolean Include the edits recently made in other buffers.
 ---@field recent_edits_max integer Maximum number of recent edits kept.
 ---@field recent_edits_chars integer Maximum characters kept for one recent edit.
+
+---@class bilayer.RepoContextProvider
+---@field enable boolean
+---@field max_chars integer Maximum total characters in the collected workspace context.
+---@field max_files integer Maximum workspace source files indexed.
+---@field max_file_bytes integer Skip files larger than this byte count.
+---@field max_chunks integer Maximum similar code chunks included.
+---@field chunk_lines integer Lines per sliding window chunk.
+---@field chunk_stride integer Line step between sliding windows.
+---@field max_definitions integer Maximum referenced symbol skeletons included.
+---@field include_manifest boolean Include crate or package dependencies and project file list.
+---@field include_definitions boolean Include skeletons of referenced and imported symbols.
+---@field include_similar boolean Include similar sliding-window chunks from other files.
+---@field format 'comment'|'raw' Format snippets as comments or code with path headers.
+---@field min_score number Minimum similarity score required to include a chunk.
 
 ---@alias bilayer.ChatInputFunction fun(context_before_cursor: string, context_after_cursor: string, opts: bilayer.ChatInputExtraInfo): string
 ---@alias bilayer.FIMTemplateFunction bilayer.ChatInputFunction
@@ -176,8 +214,14 @@ local default_chat_input = {
     end,
     -- The value absorbs the separator so an empty context leaves no blank line.
     lsp_context = function(_, _, opts)
-        local context = opts and opts.lsp_context
-        return context and (context .. '\n') or ''
+        local parts = {}
+        if opts and opts.repo_context and opts.repo_context ~= '' then
+            parts[#parts + 1] = opts.repo_context
+        end
+        if opts and opts.lsp_context and opts.lsp_context ~= '' then
+            parts[#parts + 1] = opts.lsp_context
+        end
+        return #parts > 0 and (table.concat(parts, '\n\n') .. '\n') or ''
     end,
     context_before_cursor = function(context_before_cursor, _, opts)
         if opts.is_incomplete_before then
@@ -295,6 +339,13 @@ local M = {
         accept_hint = {
             -- Draw the box while a suggestion is visible.
             enable = true,
+            -- 'float' draws a compact box below/above the suggestion; 'inline' appends a subtle
+            -- end-of-line virtualtext badge without covering neighboring code lines.
+            style = 'float',
+            -- Border style for the floating hint box ('none', 'rounded', 'single', 'solid').
+            border = 'none',
+            -- Transparency of the floating hint box, from 0 (opaque) to 100.
+            blend = 0,
         },
         -- A list of the other answers the model can give at the cursor.
         candidates = {
@@ -307,8 +358,10 @@ local M = {
             max = 4,
             -- Longest the list may get, in cells.
             max_width = 80,
+            -- Border style for the candidates floating window.
+            border = 'rounded',
             -- How much of what is under the list shows through, from 0 to 100.
-            blend = 20,
+            blend = 0,
             -- Show the keys that switch and take an answer at the bottom of
             -- the list.
             keys = true,
@@ -348,12 +401,39 @@ local M = {
             timeout_ms = 400,
             -- Maximum number of error and warning diagnostics to include.
             max_diagnostics = 5,
+            -- Skip diagnostics on the line currently being edited.
+            skip_cursor_line_diagnostics = false,
+            -- Skip context entries already visible in the prompt window.
+            dedupe_visible = false,
+            -- Search preceding lines when inside a multiline function call.
+            multiline_call = true,
+            -- Query LSP completion items after member access operators (., ->, ::, :).
+            member_completion = true,
+            -- Format of emitted LSP context: 'xml' (<editor_context>) or 'comment'.
+            format = 'xml',
             -- Include edits recently made in other buffers.
             recent_edits = true,
             -- Maximum number of recent edits kept.
             recent_edits_max = 3,
             -- Maximum characters kept for one recent edit.
             recent_edits_chars = 300,
+        },
+        -- Collect cross-file definitions, similar chunks, and project manifest
+        -- locally from the workspace without waiting for a language server.
+        repo = {
+            enable = false,
+            max_chars = 2400,
+            max_files = 512,
+            max_file_bytes = 131072,
+            max_chunks = 4,
+            chunk_lines = 48,
+            chunk_stride = 24,
+            max_definitions = 3,
+            include_manifest = true,
+            include_definitions = true,
+            include_similar = true,
+            format = 'comment',
+            min_score = 0.06,
         },
     },
     throttle = 1000, -- only send the request every x milliseconds, use 0 to disable throttle.
@@ -433,6 +513,35 @@ M.default_chat_input_prefix_first = default_chat_input_prefix_first
 
 M.default_few_shots = default_few_shots
 M.default_few_shots_prefix_first = default_few_shots_prefix_first
+
+--- Concise single-completion chat prompt for fast frontier chat models.
+M.lean_fim_system = {
+    template = '{{{prompt}}}',
+    prompt = [[You are an inline code completion engine. Produce the exact code that belongs at `<CURSOR>`.
+Rules:
+1. Output ONLY the text to insert at `<CURSOR>`. Never wrap output in markdown fences or add explanations.
+2. Preserve exact indentation and style matching the surrounding code.
+3. Do not repeat any text already present immediately before or after `<CURSOR>`.
+4. Keep the completion concise and stop at a natural statement or block boundary.]],
+}
+
+---@type bilayer.ChatInput
+M.lean_fim_chat_input = {
+    template = '{{{lsp_context}}}{{{path}}}\n{{{context_before_cursor}}}<CURSOR>{{{context_after_cursor}}}',
+    language = default_chat_input.language,
+    tab = default_chat_input.tab,
+    lsp_context = default_chat_input.lsp_context,
+    path = function(_, _, opts)
+        local utils = require 'bilayer.utils'
+        local rel = opts and opts.relative_path
+        if rel and rel ~= '' then
+            return utils.add_path_comment(rel)
+        end
+        return utils.add_language_comment()
+    end,
+    context_before_cursor = default_chat_input.context_before_cursor,
+    context_after_cursor = default_chat_input.context_after_cursor,
+}
 
 --- Configuration for FIM template
 ---@class bilayer.FIMTemplate
@@ -538,6 +647,7 @@ M.provider_options = {
 }
 
 M.duet = require 'bilayer.duet.config'
+M.next_edit = require 'bilayer.next_edit.config'
 
 M.presets = {}
 

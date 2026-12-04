@@ -85,6 +85,13 @@ function M.complete_openai_base(options, context, callback)
 
     local provider_name = 'openai_compatible'
     local timestamp = os.time()
+    local started_at = vim.uv.now()
+    local prompt_chars = 0
+    for _, msg in ipairs(transformed_data.body.messages or {}) do
+        if type(msg.content) == 'string' then
+            prompt_chars = prompt_chars + #msg.content
+        end
+    end
 
     utils.run_event('BilayerRequestStartedPre', {
         provider = provider_name,
@@ -95,7 +102,41 @@ function M.complete_openai_base(options, context, callback)
     })
 
     local new_job = common.start_job(config.curl_cmd, args, {
-        on_exit = function(_, result)
+        on_exit = function(job, result)
+            local aborted = common.consume_aborted(job)
+            local items = {}
+            ---@type bilayer.TokenUsage?
+            local usage = nil
+            local output_chars = 0
+
+            if not stream and request.all_candidates then
+                local texts
+                texts, usage = utils.decode_all_choices(result, data_file, options.name, M.openai_get_text_fn_no_stream)
+                for _, text in ipairs(texts or {}) do
+                    output_chars = output_chars + #text
+                    vim.list_extend(items, common.parse_completion_items(text, options.name))
+                end
+            else
+                local items_raw
+
+                if stream then
+                    items_raw, usage = utils.stream_decode(result, data_file, options.name, M.openai_get_text_fn_stream)
+                else
+                    items_raw, usage =
+                        utils.no_stream_decode(result, data_file, options.name, M.openai_get_text_fn_no_stream)
+                end
+
+                if items_raw then
+                    output_chars = #items_raw
+                    items = common.parse_completion_items(items_raw, options.name)
+                end
+            end
+
+            local err_kind = nil
+            if not aborted and result.code ~= 0 then
+                err_kind = result.code == 28 and 'timeout' or 'http'
+            end
+
             utils.run_event('BilayerRequestFinished', {
                 provider = provider_name,
                 model = options.model,
@@ -103,30 +144,17 @@ function M.complete_openai_base(options, context, callback)
                 n_requests = 1,
                 request_idx = 1,
                 timestamp = timestamp,
+                latency_ms = math.max(0, vim.uv.now() - started_at),
+                usage = usage,
+                prompt_chars = prompt_chars,
+                output_chars = output_chars,
+                aborted = aborted,
+                error = err_kind,
             })
 
-            local items = {}
-
-            if not stream and request.all_candidates then
-                local texts = utils.decode_all_choices(result, data_file, options.name, M.openai_get_text_fn_no_stream)
-                for _, text in ipairs(texts or {}) do
-                    vim.list_extend(items, common.parse_completion_items(text, options.name))
-                end
-            else
-                local items_raw
-
-                if stream then
-                    items_raw = utils.stream_decode(result, data_file, options.name, M.openai_get_text_fn_stream)
-                else
-                    items_raw = utils.no_stream_decode(result, data_file, options.name, M.openai_get_text_fn_no_stream)
-                end
-
-                if not items_raw then
-                    callback()
-                    return
-                end
-
-                items = common.parse_completion_items(items_raw, options.name)
+            if #items == 0 then
+                callback()
+                return
             end
 
             items = common.filter_context_sequences_in_items(items, context)
@@ -144,6 +172,7 @@ function M.complete_openai_base(options, context, callback)
                 n_requests = 1,
                 request_idx = 1,
                 timestamp = timestamp,
+                error = 'spawn',
             })
             callback()
         end,
@@ -231,6 +260,11 @@ function M.build_fim_request(options, context)
         local place = fim_placements[placement] or fim_placements.top
         data.prompt = place(data.prompt, lsp_context)
     end
+    ---@type string?
+    local repo_context = opts and opts.repo_context
+    if repo_context and repo_context ~= '' then
+        data.prompt = repo_context .. '\n\n' .. data.prompt
+    end
     data.suffix = options.template.suffix and options.template.suffix(context_before_cursor, context_after_cursor, opts)
         or nil
 
@@ -266,6 +300,8 @@ function M.complete_openai_fim_base(options, get_text_fn, context, callback)
 
     local provider_name = 'openai_fim_compatible'
     local timestamp = os.time()
+    local started_at = vim.uv.now()
+    local prompt_chars = #(transformed_data.body.prompt or '') + #(transformed_data.body.suffix or '')
 
     utils.run_event('BilayerRequestStartedPre', {
         provider = provider_name,
@@ -285,6 +321,8 @@ function M.complete_openai_fim_base(options, get_text_fn, context, callback)
         local r = reader
         ---@type integer?
         local shown_at = nil
+        ---@type integer?
+        local ttft_ms = nil
 
         -- Show the text that has arrived so far.
         local function show_partial()
@@ -306,6 +344,21 @@ function M.complete_openai_fim_base(options, get_text_fn, context, callback)
             on_stdout = function(chunk)
                 r.push(chunk)
 
+                if not ttft_ms and r.text() ~= '' then
+                    ttft_ms = math.max(0, vim.uv.now() - started_at)
+                    vim.schedule(function()
+                        utils.run_event('BilayerRequestFirstToken', {
+                            provider = provider_name,
+                            name = options.name,
+                            model = options.model,
+                            n_requests = n_completions,
+                            request_idx = idx,
+                            timestamp = timestamp,
+                            ttft_ms = ttft_ms,
+                        })
+                    end)
+                end
+
                 local now = vim.uv.now()
                 if shown_at and now - shown_at < 70 then
                     return
@@ -318,24 +371,19 @@ function M.complete_openai_fim_base(options, get_text_fn, context, callback)
 
         local new_job = common.start_job(config.curl_cmd, args, {
             on_stdout = on_stdout,
-            on_exit = function(_, out)
-                utils.run_event('BilayerRequestFinished', {
-                    provider = provider_name,
-                    name = options.name,
-                    model = options.model,
-                    n_requests = n_completions,
-                    request_idx = idx,
-                    timestamp = timestamp,
-                })
-
+            on_exit = function(job, out)
+                local aborted = common.consume_aborted(job)
                 local result
+                ---@type bilayer.TokenUsage?
+                local usage = nil
+                local output_chars = 0
 
                 if reader then
                     -- A job with a chunk handler does not collect its output,
                     -- so the text comes from the reader instead.
                     vim.uv.fs_unlink(data_file)
 
-                    if out.code ~= 0 and out.code ~= 28 then
+                    if not aborted and out.code ~= 0 and out.code ~= 28 then
                         utils.notify(
                             string.format('Request failed with exit code %d', out.code),
                             'error',
@@ -344,19 +392,48 @@ function M.complete_openai_fim_base(options, get_text_fn, context, callback)
                     end
 
                     local text = reader.text()
+                    usage = reader.usage()
                     if text ~= '' then
                         result = text
+                        output_chars = #text
                     end
                 elseif stream then
-                    result = utils.stream_decode(out, data_file, options.name, get_text_fn)
+                    result, usage = utils.stream_decode(out, data_file, options.name, get_text_fn)
+                    output_chars = result and #result or 0
                 elseif request.all_candidates then
                     -- Every candidate of the reply is wanted, not only the
                     -- first one.
-                    local texts = utils.decode_all_choices(out, data_file, options.name, get_text_fn)
+                    local texts
+                    texts, usage = utils.decode_all_choices(out, data_file, options.name, get_text_fn)
+                    for _, text in ipairs(texts or {}) do
+                        output_chars = output_chars + #text
+                    end
                     vim.list_extend(items, texts or {})
                 else
-                    result = utils.no_stream_decode(out, data_file, options.name, get_text_fn)
+                    result, usage = utils.no_stream_decode(out, data_file, options.name, get_text_fn)
+                    output_chars = result and #result or 0
                 end
+
+                local err_kind = nil
+                if not aborted and out.code ~= 0 then
+                    err_kind = out.code == 28 and 'timeout' or 'http'
+                end
+
+                utils.run_event('BilayerRequestFinished', {
+                    provider = provider_name,
+                    name = options.name,
+                    model = options.model,
+                    n_requests = n_completions,
+                    request_idx = idx,
+                    timestamp = timestamp,
+                    latency_ms = math.max(0, vim.uv.now() - started_at),
+                    ttft_ms = ttft_ms,
+                    usage = usage,
+                    prompt_chars = prompt_chars,
+                    output_chars = output_chars,
+                    aborted = aborted,
+                    error = err_kind,
+                })
 
                 if result then
                     table.insert(items, result)
@@ -373,6 +450,7 @@ function M.complete_openai_fim_base(options, get_text_fn, context, callback)
                     n_requests = n_completions,
                     request_idx = idx,
                     timestamp = timestamp,
+                    error = 'spawn',
                 })
                 callback(prepare_fim_items(items, context))
             end,

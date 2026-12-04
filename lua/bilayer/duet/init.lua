@@ -17,10 +17,11 @@ local internal = {
 }
 
 local function stop_timer()
-    if internal.timer and not internal.timer:is_closing() then
-        internal.timer:stop()
-        internal.timer:close()
-        internal.timer = nil
+    local timer = internal.timer
+    internal.timer = nil
+    if timer and not timer:is_closing() then
+        timer:stop()
+        timer:close()
     end
 end
 
@@ -43,6 +44,8 @@ local function clear_state(bufnr, state)
     state.original_lines = nil
     state.proposed_lines = nil
     state.proposed_cursor = nil
+    state.next_edit_snapshot = nil
+    state.on_accept = nil
 end
 
 local function current_provider()
@@ -51,6 +54,10 @@ end
 
 ---@param opts? { flush_timeout?: integer, context_lines?: integer, diagnostic?: vim.Diagnostic, on_done?: fun() } flush_timeout bounds the recent-edits wait in milliseconds; defaults to recent_edits.flush_timeout. The other fields are passed to the context builder. on_done runs once the request settles, whether or not it produced a preview.
 local function predict(opts)
+    local next_edit = package.loaded['bilayer.next_edit']
+    if next_edit then
+        next_edit.cancel()
+    end
     stop_timer()
 
     local bufnr = api.nvim_get_current_buf()
@@ -144,18 +151,38 @@ local function apply()
         return
     end
 
+    if state.next_edit_snapshot then
+        local valid = require('bilayer.next_edit').current(state.next_edit_snapshot)
+        if not valid then
+            clear_state(bufnr, state)
+            utils.notify('Bilayer edit prediction is no longer valid.', 'warn', vim.log.levels.WARN)
+            return
+        end
+    end
+
+    local on_accept = state.on_accept
+    local keep_cursor = state.next_edit_snapshot ~= nil
     api.nvim_buf_set_lines(bufnr, state.range.start_row, state.range.end_row, false, state.proposed_lines)
 
-    local target_row = state.range.start_row + state.proposed_cursor.row_offset + 1
-    local target_line = api.nvim_buf_get_lines(bufnr, target_row - 1, target_row, false)[1] or ''
-    local target_col = math.min(state.proposed_cursor.col, #target_line)
-
-    api.nvim_win_set_cursor(0, { target_row, target_col })
+    if not keep_cursor then
+        local target_row =
+            math.min(state.range.start_row + state.proposed_cursor.row_offset + 1, api.nvim_buf_line_count(bufnr))
+        local target_line = api.nvim_buf_get_lines(bufnr, target_row - 1, target_row, false)[1] or ''
+        local target_col = math.min(state.proposed_cursor.col, #target_line)
+        api.nvim_win_set_cursor(0, { target_row, target_col })
+    end
 
     clear_state(bufnr, state)
+    if on_accept then
+        on_accept()
+    end
 end
 
 local function dismiss()
+    local next_edit = package.loaded['bilayer.next_edit']
+    if next_edit then
+        next_edit.cancel()
+    end
     stop_timer()
     local bufnr = api.nvim_get_current_buf()
     clear_state(bufnr, get_state(bufnr))
@@ -251,10 +278,16 @@ local function schedule(bufnr)
 
     local config = require('bilayer').config
 
-    internal.timer = vim.defer_fn(function()
+    local scheduled
+    scheduled = vim.defer_fn(function()
+        if internal.timer ~= scheduled then
+            return
+        end
+        internal.timer = nil
         if
             bufnr ~= api.nvim_get_current_buf()
             or not api.nvim_buf_is_loaded(bufnr)
+            or not vim.b[bufnr].bilayer_duet_auto_trigger
             or vim.bo[bufnr].buftype ~= ''
             or not vim.bo[bufnr].modifiable
             or shared_utils.completion_menu_visible()
@@ -265,6 +298,7 @@ local function schedule(bufnr)
 
         predict { flush_timeout = config.duet.auto_trigger.flush_timeout }
     end, config.duet.auto_trigger.debounce)
+    internal.timer = scheduled
 end
 
 ---@param info { buf: integer }
@@ -274,7 +308,10 @@ local function on_text_changed(info)
         clear_state(info.buf, state)
     end
 
-    if vim.b[info.buf].bilayer_duet_auto_trigger then
+    local next_edit = require('bilayer').config.next_edit
+    if
+        vim.b[info.buf].bilayer_duet_auto_trigger and not (next_edit and next_edit.enable and next_edit.auto_trigger)
+    then
         schedule(info.buf)
     end
 end
@@ -295,10 +332,14 @@ local action = {
     end,
     disable_auto_trigger = function()
         vim.b.bilayer_duet_auto_trigger = false
+        stop_timer()
         vim.notify('Bilayer Duet auto trigger disabled', vim.log.levels.INFO)
     end,
     toggle_auto_trigger = function()
         vim.b.bilayer_duet_auto_trigger = not vim.b.bilayer_duet_auto_trigger
+        if not vim.b.bilayer_duet_auto_trigger then
+            stop_timer()
+        end
         vim.notify(
             'Bilayer Duet auto trigger ' .. (vim.b.bilayer_duet_auto_trigger and 'enabled' or 'disabled'),
             vim.log.levels.INFO
@@ -307,6 +348,34 @@ local action = {
 }
 
 M.action = action
+
+---Show a validated full-file edit prediction in the duet preview.
+---@param snapshot table
+---@param prediction table
+---@param on_accept? fun()
+---@return boolean
+function M.present(snapshot, prediction, on_accept)
+    if
+        prediction.none
+        or snapshot.bufnr ~= api.nvim_get_current_buf()
+        or not require('bilayer.next_edit').current(snapshot)
+    then
+        return false
+    end
+
+    stop_timer()
+    local state = get_state(snapshot.bufnr)
+    clear_state(snapshot.bufnr, state)
+    state.changedtick = snapshot.changedtick
+    state.range = prediction.range
+    state.original_lines = prediction.original_lines
+    state.proposed_lines = prediction.lines
+    state.proposed_cursor = prediction.cursor
+    state.next_edit_snapshot = snapshot
+    state.on_accept = on_accept
+    preview.render(snapshot.bufnr, state)
+    return true
+end
 
 --- Return a short statusline hint for the current buffer, or an empty string.
 ---@return string
@@ -326,6 +395,7 @@ function M.hint()
 end
 
 function M.setup()
+    stop_timer()
     api.nvim_clear_autocmds { group = M.augroup }
 
     local config = require('bilayer').config
@@ -378,7 +448,10 @@ function M.setup()
         group = M.augroup,
         callback = function(info)
             local state = internal.states[info.buf]
-            if state and preview.is_visible(info.buf, state) then
+            if state and state.next_edit_snapshot
+                and not require('bilayer.next_edit').current(state.next_edit_snapshot) then
+                clear_state(info.buf, state)
+            elseif state and preview.is_visible(info.buf, state) then
                 preview.render(info.buf, state)
             end
         end,

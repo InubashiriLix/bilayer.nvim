@@ -4,14 +4,14 @@ local helpers = require 'tests.helpers'
 ---@param text string
 ---@return string
 local function collected_signature(text)
-    return text:match 'call_signature: (.*)\n</editor_context>'
+    return assert(text:match 'call_signature: (.*)\n</editor_context>')
 end
 
 --- Collect the call signature of `helper(value)` from a definition buffer.
 ---@param definition string[] Lines of the file holding the definition.
 ---@param signature_row integer Zero-based row of the definition signature.
 ---@param config? table Extra settings for the LSP context provider.
----@return string?
+---@return string
 local function collect(definition, signature_row, config)
     helpers.setup_root_config {
         context_providers = {
@@ -75,7 +75,7 @@ local function collect(definition, signature_row, config)
     if not ok then
         error(text, 0)
     end
-    return text
+    return assert(text)
 end
 
 return {

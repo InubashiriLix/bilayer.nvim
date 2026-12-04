@@ -102,6 +102,15 @@ function M.complete(context, callback)
 
     local provider_name = 'Gemini'
     local timestamp = os.time()
+    local started_at = vim.uv.now()
+    local prompt_chars = 0
+    for _, content in ipairs(transformed_data.body.contents or {}) do
+        for _, part in ipairs(content.parts or {}) do
+            if type(part.text) == 'string' then
+                prompt_chars = prompt_chars + #part.text
+            end
+        end
+    end
 
     utils.run_event('BilayerRequestStartedPre', {
         provider = provider_name,
@@ -112,7 +121,20 @@ function M.complete(context, callback)
     })
 
     local new_job = common.start_job(config.curl_cmd, args, {
-        on_exit = function(_, result)
+        on_exit = function(job, result)
+            local aborted = common.consume_aborted(job)
+            local items_raw, usage
+            if options.stream then
+                items_raw, usage = utils.stream_decode(result, data_file, provider_name, M.get_text_fn)
+            else
+                items_raw, usage = utils.no_stream_decode(result, data_file, provider_name, M.get_text_fn)
+            end
+
+            local err_kind = nil
+            if not aborted and result.code ~= 0 then
+                err_kind = result.code == 28 and 'timeout' or 'http'
+            end
+
             utils.run_event('BilayerRequestFinished', {
                 provider = provider_name,
                 name = provider_name,
@@ -120,14 +142,13 @@ function M.complete(context, callback)
                 n_requests = 1,
                 request_idx = 1,
                 timestamp = timestamp,
+                latency_ms = math.max(0, vim.uv.now() - started_at),
+                usage = usage,
+                prompt_chars = prompt_chars,
+                output_chars = items_raw and #items_raw or 0,
+                aborted = aborted,
+                error = err_kind,
             })
-
-            local items_raw
-            if options.stream then
-                items_raw = utils.stream_decode(result, data_file, provider_name, M.get_text_fn)
-            else
-                items_raw = utils.no_stream_decode(result, data_file, provider_name, M.get_text_fn)
-            end
 
             if not items_raw then
                 callback()
@@ -151,6 +172,7 @@ function M.complete(context, callback)
                 n_requests = 1,
                 request_idx = 1,
                 timestamp = timestamp,
+                error = 'spawn',
             })
             callback()
         end,

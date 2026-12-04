@@ -57,7 +57,8 @@ return {
     {
         name = 'dependency context leaves a token outside the visible text unchecked',
         run = function()
-            local case = case_of { kind = 'definition', block = 'call_signature', token = 'fit', probe = 'fn fit(a: u8)' }
+            local case =
+                case_of { kind = 'definition', block = 'call_signature', token = 'fit', probe = 'fn fit(a: u8)' }
             local decision = bank_context.evaluate(case, { buffer = 'fn call() {}', context = '', cut = nil })
             assert(decision.status == 'unchecked')
             assert(decision.reason:find('not in the visible text', 1, true))
@@ -73,7 +74,12 @@ return {
                 context = 'call_signature: fn fit(width: u8)',
                 cut = { kind = 'args', row = 2, col = 8, close_col = 12 },
             }
-            local decision = bank_context.evaluate(case, parts, 'source_content_unique', probe_of('fn fit(width: u8)', 'call_signature'))
+            local decision = bank_context.evaluate(
+                case,
+                parts,
+                'source_content_unique',
+                probe_of('fn fit(width: u8)', 'call_signature')
+            )
             assert(decision.status == 'absent', decision.status .. ': ' .. tostring(decision.reason))
             assert(decision.block == 'call_signature')
             assert(decision.probe_occurrences == 1)
@@ -89,7 +95,12 @@ return {
                 context = 'call_signature: fn fit(width: u8)\nhover: fn fit(width: u8)',
                 cut = { kind = 'args', row = 2, col = 8, close_col = 12 },
             }
-            local decision = bank_context.evaluate(case, parts, 'source_content_unique', probe_of('fn fit(width: u8)', 'call_signature'))
+            local decision = bank_context.evaluate(
+                case,
+                parts,
+                'source_content_unique',
+                probe_of('fn fit(width: u8)', 'call_signature')
+            )
             assert(decision.status == 'unverified')
             assert(decision.probe_occurrences == 2)
             assert(decision.probe_outside == 1)
@@ -141,12 +152,8 @@ return {
                 'Fix them. Keep everything else unchanged.',
             }, '\n')
             local parts = { buffer = 'let value = 1;', context = context, cut = nil }
-            local source = bank_context.evaluate(
-                case,
-                parts,
-                'source_content_unique',
-                probe_of('mismatched types', 'diagnostics')
-            )
+            local source =
+                bank_context.evaluate(case, parts, 'source_content_unique', probe_of('mismatched types', 'diagnostics'))
             assert(source.status == 'absent', source.status .. ': ' .. tostring(source.reason))
             assert(source.block == 'diagnostics')
             local token = bank_context.evaluate(case, parts)
@@ -162,7 +169,14 @@ return {
                 { id = 'C5-002', group = 'C5', kind = 'definition', status = 'unverified', block = 'buffer' },
                 { id = 'C2-001', group = 'C2', kind = 'definition', status = 'unchecked', reason = 'no signature' },
                 { id = 'R1-001', group = 'R1', kind = 'diagnostic', status = 'absent', block = 'diagnostics' },
-                { id = 'C2-002', group = 'C2', kind = 'definition', status = 'unverified', block = 'buffer', timed_out = true },
+                {
+                    id = 'C2-002',
+                    group = 'C2',
+                    kind = 'definition',
+                    status = 'unverified',
+                    block = 'buffer',
+                    timed_out = true,
+                },
             }
             local summary = bank_context.summarize(records)
             assert(summary.cases == 6 and summary.dependency == 5 and summary.none == 1)

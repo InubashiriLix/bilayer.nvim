@@ -5,26 +5,49 @@ local edits = require 'bilayer.context.edits'
 local MAX_CACHE_ENTRIES = 200
 local MAX_SYMBOLS = 20
 local MAX_MEMBERS = 8
+local MAX_COMPLETION_MEMBERS = 12
 local MAX_HOVER_CHARS = 200
 local MAX_DIAGNOSTIC_CHARS = 160
 local MAX_SIGNATURE_LINES = 10
 local MAX_DEFINITION_CHARS = 400
 
 --- Syntax-tree node types whose first line describes the region the cursor is
---- in. Rust has no `class`, so its types are listed by their own names.
+--- in across supported languages (Rust, Python, C/C++, JS/TS, Go, Java, Kotlin,
+--- Lua, C#, Ruby, Swift, PHP, Zig).
 local ENCLOSING_NODE_TYPES = {
+    arrow_function = true,
+    class = true,
     class_declaration = true,
     class_definition = true,
+    class_specifier = true,
+    constructor_declaration = true,
+    decorated_definition = true,
+    enum_declaration = true,
     enum_item = true,
+    enum_specifier = true,
+    func_literal = true,
     function_declaration = true,
     function_definition = true,
     function_item = true,
     impl_item = true,
+    interface_declaration = true,
+    method = true,
     method_declaration = true,
     method_definition = true,
+    module = true,
+    namespace_definition = true,
+    object_declaration = true,
+    record_declaration = true,
+    singleton_method = true,
+    struct_declaration = true,
     struct_item = true,
+    struct_specifier = true,
+    template_declaration = true,
     trait_item = true,
+    type_alias_declaration = true,
+    type_declaration = true,
     union_item = true,
+    union_specifier = true,
 }
 
 --- How long a snapshot stays reusable for the same editor state, in
@@ -70,40 +93,189 @@ local function first_result(response)
     end
 end
 
+--- Whether a hover line looks like a callable or type signature across languages.
+---@param line string
+---@return boolean
+local function looks_like_signature(line)
+    return line:find('fn ', 1, true) ~= nil
+        or line:find('fn(', 1, true) ~= nil
+        or line:find('def ', 1, true) ~= nil
+        or line:find('func ', 1, true) ~= nil
+        or line:find('function ', 1, true) ~= nil
+        or line:find('(function)', 1, true) ~= nil
+        or line:find('(method)', 1, true) ~= nil
+        or line:find('(class)', 1, true) ~= nil
+        or line:find('(parameter)', 1, true) ~= nil
+        or line:find('(variable)', 1, true) ~= nil
+        or line:match '^class%s+' ~= nil
+        or line:match '^struct%s+' ~= nil
+        or line:match '^enum%s+' ~= nil
+        or line:match '^interface%s+' ~= nil
+        or line:match '^trait%s+' ~= nil
+        or line:match '^type%s+' ~= nil
+        or line:match '^[%w_:%*&<>%[%]%s]+%s+[%w_:~]+%s*%(' ~= nil
+end
+
+--- Flatten MarkedString / MarkupContent / MarkedString[] hover contents into text.
+---@param contents any
+---@return string?
+local function flatten_hover_contents(contents)
+    if type(contents) == 'string' then
+        return contents
+    end
+    if type(contents) ~= 'table' then
+        return nil
+    end
+    if type(contents.value) == 'string' then
+        return contents.value
+    end
+    local parts = {}
+    for _, item in ipairs(contents) do
+        if type(item) == 'string' then
+            parts[#parts + 1] = item
+        elseif type(item) == 'table' and type(item.value) == 'string' then
+            parts[#parts + 1] = item.value
+        end
+    end
+    return #parts > 0 and table.concat(parts, '\n') or nil
+end
+
 --- Return the signature line of a hover result, truncated to MAX_HOVER_CHARS.
---- Rust servers answer with Markdown: a leading blank line, a code fence and a
---- container line come before the signature, so skip them and prefer the line
---- that holds a function signature.
+--- Prefers lines inside fenced code blocks (so clangd `### function foo`
+--- headings and horizontal rules do not hide the actual signature).
 ---@param result any
 ---@return string?
 local function hover_text(result)
-    local contents = result and result.contents
-    if type(contents) == 'table' then
-        contents = contents.value or contents[1]
-        if type(contents) == 'table' then
-            contents = contents.value
-        end
-    end
-    if type(contents) ~= 'string' then
+    local contents = flatten_hover_contents(result and result.contents)
+    if not contents then
         return nil
     end
 
-    local first_line, signature
-    for line in contents:gmatch '[^\n]*' do
-        line = vim.trim(line)
-        if line ~= '' and line:sub(1, 3) ~= '```' then
-            first_line = first_line or line
-            if not signature and (line:find('fn ', 1, true) or line:find('fn(', 1, true)) then
-                signature = line
+    local in_fence = false
+    local fence_sig, fence_first, plain_sig, plain_first
+    for raw in contents:gmatch '[^\n]*' do
+        local line = vim.trim(raw)
+        if line:sub(1, 3) == '```' then
+            in_fence = not in_fence
+        elseif line ~= '' and not line:match '^%-+$' and not line:match '^%*+$' then
+            if in_fence then
+                fence_first = fence_first or line
+                if not fence_sig and looks_like_signature(line) then
+                    fence_sig = line
+                end
+            elseif line:sub(1, 1) ~= '#' then
+                plain_first = plain_first or line
+                if not plain_sig and looks_like_signature(line) then
+                    plain_sig = line
+                end
             end
         end
     end
 
-    local chosen = signature or first_line
+    local chosen = fence_sig or fence_first or plain_sig or plain_first
+    if not chosen then
+        -- Fall back to any non-empty line if the response only had headings.
+        for raw in contents:gmatch '[^\n]*' do
+            local line = vim.trim(raw)
+            if line ~= '' and line:sub(1, 3) ~= '```' then
+                chosen = line
+                break
+            end
+        end
+    end
     if not chosen then
         return nil
     end
     return vim.fn.strcharpart(chosen, 0, MAX_HOVER_CHARS)
+end
+
+--- Extract the active overload signature from a `textDocument/signatureHelp` result.
+---@param result any
+---@return string?
+local function signature_help_text(result)
+    if type(result) ~= 'table' or type(result.signatures) ~= 'table' or #result.signatures == 0 then
+        return nil
+    end
+    local idx = (type(result.activeSignature) == 'number' and result.activeSignature or 0) + 1
+    local sig = result.signatures[idx] or result.signatures[1]
+    if type(sig) ~= 'table' or type(sig.label) ~= 'string' or vim.trim(sig.label) == '' then
+        return nil
+    end
+    return vim.fn.strcharpart(vim.trim((sig.label:gsub('%s+', ' '))), 0, MAX_HOVER_CHARS)
+end
+
+local COMPLETION_MEMBER_KINDS = {
+    [2] = true, -- Method
+    [3] = true, -- Function
+    [5] = true, -- Field
+    [6] = true, -- Variable
+    [7] = true, -- Class
+    [8] = true, -- Interface
+    [9] = true, -- Module
+    [10] = true, -- Property
+    [12] = true, -- Value
+    [13] = true, -- Enum
+    [20] = true, -- EnumMember
+    [21] = true, -- Constant
+    [22] = true, -- Struct
+}
+
+--- Format top member completion candidates from a `textDocument/completion` response.
+---@param result any
+---@param typed_prefix string
+---@return string? detailed
+---@return string? labels_only
+local function completion_members_text(result, typed_prefix)
+    if type(result) ~= 'table' then
+        return nil, nil
+    end
+    local items = type(result.items) == 'table' and result.items or result
+    if type(items) ~= 'table' or #items == 0 then
+        return nil, nil
+    end
+
+    local want_private = typed_prefix:sub(1, 1) == '_'
+    local lower_prefix = typed_prefix:lower()
+    local detailed = {}
+    local labels = {}
+    local seen = {}
+
+    for _, item in ipairs(items) do
+        if #labels >= MAX_COMPLETION_MEMBERS then
+            break
+        end
+        if type(item) == 'table' and type(item.label) == 'string' then
+            local kind = item.kind
+            local label = vim.trim(item.label)
+            -- Strip trailing snippet/signature parens from labels when deduplicating.
+            local bare = label:match '^([%a_][%w_]*)' or label
+            if
+                bare ~= ''
+                and not seen[bare]
+                and (kind == nil or COMPLETION_MEMBER_KINDS[kind])
+                and (want_private or bare:sub(1, 2) ~= '__')
+                and (lower_prefix == '' or bare:lower():sub(1, #lower_prefix) == lower_prefix)
+            then
+                seen[bare] = true
+                labels[#labels + 1] = label
+                local detail = type(item.detail) == 'string' and vim.trim((item.detail:gsub('%s+', ' '))) or ''
+                if detail ~= '' and #detail <= 48 and detail ~= label then
+                    if detail:sub(1, 1) == '(' then
+                        detailed[#detailed + 1] = label .. detail
+                    else
+                        detailed[#detailed + 1] = label .. ': ' .. detail
+                    end
+                else
+                    detailed[#detailed + 1] = label
+                end
+            end
+        end
+    end
+
+    if #labels == 0 then
+        return nil, nil
+    end
+    return table.concat(detailed, ', '), table.concat(labels, ', ')
 end
 
 --- Symbol kinds whose names are listed on their parent's line instead of taking
@@ -147,15 +319,79 @@ local function clean_detail(detail)
     return (detail:gsub('%s+', ' '):gsub('%(%s', '('):gsub('^ ', ''):gsub(' $', ''))
 end
 
---- Return the definition-site text of a definition result: the `///` comment
---- lines above the definition, its signature, and body lines below it, one
---- line each. The signature follows the parameter list across lines when it is
---- split. The whole text stops at 400 characters.
+local INDENT_SCOPED_FT = {
+    python = true,
+    yaml = true,
+    nim = true,
+    coffeescript = true,
+}
+
+local END_SCOPED_FT = {
+    lua = true,
+    ruby = true,
+    elixir = true,
+    crystal = true,
+}
+
+--- Collect leading doc comments directly above `row` across common languages:
+--- `///` (Rust/C++/C#), `---` (LuaLS), `/** ... */` (JSDoc/Javadoc/Doxygen),
+--- `//` (Go/C++), and `#` (Python/Ruby, excluding preprocessor directives).
+---@param lines string[]
+---@param row integer One-based declaration row.
+---@return string[]
+local function collect_doc_comments(lines, row)
+    local doc_lines = {}
+    local doc_row = row - 1
+    local in_block_comment = false
+    while doc_row >= 1 and #doc_lines < 12 do
+        local line = vim.trim(lines[doc_row] or '')
+        if in_block_comment then
+            table.insert(doc_lines, 1, clean_detail(line))
+            if line:find('/%*', 1) then
+                in_block_comment = false
+                break
+            end
+            doc_row = doc_row - 1
+        elseif line:sub(1, 3) == '///' or line:sub(1, 3) == '---' then
+            table.insert(doc_lines, 1, clean_detail(line))
+            doc_row = doc_row - 1
+        elseif line:sub(1, 2) == '//' and line:sub(1, 3) ~= '///' then
+            table.insert(doc_lines, 1, clean_detail(line))
+            doc_row = doc_row - 1
+        elseif line:sub(-2) == '*/' then
+            table.insert(doc_lines, 1, clean_detail(line))
+            if not line:find('/%*', 1) then
+                in_block_comment = true
+            else
+                break
+            end
+            doc_row = doc_row - 1
+        elseif
+            line:sub(1, 1) == '#'
+            and line:sub(1, 2) ~= '#['
+            and not line:match '^#%s*include'
+            and not line:match '^#%s*define'
+            and not line:match '^#%s*pragma'
+            and not line:match '^#%s*if'
+            and not line:match '^#%s*end'
+        then
+            table.insert(doc_lines, 1, clean_detail(line))
+            doc_row = doc_row - 1
+        else
+            break
+        end
+    end
+    return doc_lines
+end
+
+--- Return the definition-site text of a definition result: leading doc comments
+--- above the definition, its signature (including C/C++ template/return line
+--- above or multiline parameter list), and body lines below it.
 ---@param result any
 ---@param body_lines integer Maximum body lines below the signature; 0 keeps only the signature.
 ---@return string? text
 ---@return string? signature
----@return integer dropped_doc_chars Documentation lines left out of the fragment.
+---@return integer? dropped_doc_chars Documentation lines left out of the fragment.
 local function definition_text(result, body_lines)
     local location = type(result) == 'table' and result or nil
     if location and not location.targetUri and not location.uri then
@@ -174,10 +410,23 @@ local function definition_text(result, body_lines)
         return nil
     end
 
-    local ok, lines = pcall(function()
+    local target_end_row
+    if
+        type(location.targetRange) == 'table'
+        and type(location.targetRange['end']) == 'table'
+        and type(location.targetRange['end'].line) == 'number'
+    then
+        target_end_row = location.targetRange['end'].line + 1
+    end
+
+    local ok, lines, target_ft = pcall(function()
         local target_bufnr = vim.uri_to_bufnr(target_uri)
         vim.fn.bufload(target_bufnr)
-        return vim.api.nvim_buf_get_lines(target_bufnr, 0, -1, false)
+        local ft = vim.bo[target_bufnr].filetype
+        if ft == '' then
+            ft = vim.filetype.match { buf = target_bufnr } or ''
+        end
+        return vim.api.nvim_buf_get_lines(target_bufnr, 0, -1, false), ft
     end)
     if not ok then
         return nil
@@ -188,18 +437,20 @@ local function definition_text(result, body_lines)
         return nil
     end
 
-    local doc_lines = {}
-    local doc_row = row - 1
-    while doc_row >= 1 do
-        local line = vim.trim(lines[doc_row] or '')
-        if line:sub(1, 3) ~= '///' then
-            break
-        end
-        table.insert(doc_lines, 1, clean_detail(line))
-        doc_row = doc_row - 1
+    -- For C/C++ declarations whose template header sits on the preceding line,
+    -- include that header as part of the signature.
+    local header_row = row
+    if header_row > 1 and vim.trim(lines[header_row - 1] or ''):match '^template%s*<' then
+        header_row = header_row - 1
     end
 
-    local signature = vim.trim(lines[row])
+    local doc_lines = collect_doc_comments(lines, header_row)
+
+    local signature_parts = {}
+    for r = header_row, row do
+        signature_parts[#signature_parts + 1] = vim.trim(lines[r])
+    end
+    local signature = table.concat(signature_parts, ' ')
     local open_parens = 0
     for char in signature:gmatch '[()]' do
         open_parens = open_parens + (char == '(' and 1 or -1)
@@ -214,6 +465,27 @@ local function definition_text(result, body_lines)
         end
     end
     signature = clean_detail(signature)
+
+    -- In Python, capture a concise opening docstring immediately below `def`/`class`.
+    if target_ft == 'python' and next_row <= #lines then
+        local first_body = vim.trim(lines[next_row] or '')
+        local quote = first_body:sub(1, 3)
+        if quote == '"""' or quote == "'''" then
+            doc_lines[#doc_lines + 1] = clean_detail(first_body)
+            local dr = next_row + 1
+            if not first_body:sub(4):find(quote, 1, true) then
+                while dr <= #lines and dr < next_row + 4 do
+                    local dl = vim.trim(lines[dr] or '')
+                    doc_lines[#doc_lines + 1] = clean_detail(dl)
+                    dr = dr + 1
+                    if dl:find(quote, 1, true) then
+                        break
+                    end
+                end
+            end
+            next_row = dr
+        end
+    end
 
     -- The signature is never cut. Documentation lines are kept from the top of
     -- the comment while they fit next to it, and body lines fill what is left.
@@ -241,14 +513,35 @@ local function definition_text(result, body_lines)
         end
     end
 
-    if body_lines > 0 and vim.fn.strchars(fragment) < MAX_DEFINITION_CHARS then
+    local is_external_stub = target_uri:find('/node_modules/', 1, true) ~= nil
+        or target_uri:match '%.d%.ts$' ~= nil
+        or target_uri:find('/meta/', 1, true) ~= nil
+        or target_uri:find('/typeshed', 1, true) ~= nil
+    local effective_body_lines = is_external_stub and 0 or body_lines
+
+    if effective_body_lines > 0 and vim.fn.strchars(fragment) < MAX_DEFINITION_CHARS then
         local definition_indent = #(lines[row]:match '^%s*')
         local body_row = next_row
+        local max_body_row = (target_end_row and target_end_row > row) and math.min(#lines, target_end_row) or #lines
         local added = 0
-        while body_row <= #lines and added < body_lines do
+        local is_indent_scoped = INDENT_SCOPED_FT[target_ft] == true
+        local is_end_scoped = END_SCOPED_FT[target_ft] == true
+        while body_row <= max_body_row and added < effective_body_lines do
             local line = lines[body_row]
-            if vim.trim(line) == '}' and #(line:match '^%s*') <= definition_indent then
-                break
+            local trimmed = vim.trim(line)
+            local indent = #(line:match '^%s*')
+            if is_indent_scoped then
+                if trimmed ~= '' and trimmed:sub(1, 1) ~= '#' and indent <= definition_indent then
+                    break
+                end
+            elseif is_end_scoped then
+                if (trimmed == 'end' or trimmed:match '^end[%s,%)%;]') and indent <= definition_indent then
+                    break
+                end
+            else
+                if (trimmed == '}' or trimmed == '};') and indent <= definition_indent then
+                    break
+                end
             end
             fragment = fragment .. '\n' .. line
             body_row = body_row + 1
@@ -291,6 +584,8 @@ local function add_symbols(symbols, lines, names)
                 -- Rust servers describe a function as `fn(args) -> type`; the
                 -- kind already says it is a function.
                 table.insert(lines, ('%s %s%s'):format(kind, symbol.name, detail:sub(3)))
+            elseif detail:sub(1, 1) == '(' then
+                table.insert(lines, ('%s %s%s'):format(kind, symbol.name, detail))
             elseif detail ~= '' then
                 table.insert(lines, ('%s %s(%s)'):format(kind, symbol.name, detail))
             else
@@ -306,18 +601,36 @@ end
 --- Words that are followed by `(` but do not name a call.
 local NOT_CALLS = {
     ['if'] = true,
+    ['elif'] = true,
     ['while'] = true,
     ['for'] = true,
     ['switch'] = true,
     ['catch'] = true,
+    ['except'] = true,
+    ['with'] = true,
     ['return'] = true,
     ['match'] = true,
     ['when'] = true,
     ['unless'] = true,
     ['sizeof'] = true,
+    ['alignof'] = true,
+    ['decltype'] = true,
     ['typeof'] = true,
     ['elseif'] = true,
     ['function'] = true,
+    ['assert'] = true,
+    ['del'] = true,
+    ['yield'] = true,
+    ['await'] = true,
+    ['throw'] = true,
+    ['delete'] = true,
+    ['new'] = true,
+    ['static_cast'] = true,
+    ['dynamic_cast'] = true,
+    ['reinterpret_cast'] = true,
+    ['const_cast'] = true,
+    ['synchronized'] = true,
+    ['lock'] = true,
 }
 
 --- Return the byte column of the `)` that closes the `(` at `open_col` on the
@@ -384,6 +697,52 @@ local function call_at(line, col)
     return inside_name, inside_col
 end
 
+--- Return the name, zero-based row, and one-based byte column of the call whose
+--- argument list holds the cursor, scanning preceding lines for multiline calls.
+---@param bufnr integer
+---@param row integer Zero-based cursor line.
+---@param col integer Zero-based cursor byte column.
+---@param multiline boolean
+---@return string? name
+---@return integer? call_row Zero-based row of the call name.
+---@return integer? name_col One-based byte column where the name starts.
+local function find_call(bufnr, row, col, multiline)
+    local cursor_line = vim.api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ''
+    local name, name_col = call_at(cursor_line, col)
+    if name then
+        return name, row, name_col
+    end
+    if not multiline or row <= 0 then
+        return nil
+    end
+
+    -- Track unmatched closing parens while walking backwards from the cursor.
+    local depth = 0
+    local start_row = math.max(0, row - 16)
+    local lines = vim.api.nvim_buf_get_lines(bufnr, start_row, row + 1, false)
+    for idx = #lines, 1, -1 do
+        local line = lines[idx]
+        local limit = idx == #lines and math.min(col, #line) or #line
+        for i = limit, 1, -1 do
+            local ch = line:sub(i, i)
+            if ch == ')' then
+                depth = depth + 1
+            elseif ch == '(' then
+                if depth == 0 then
+                    local before = line:sub(1, i - 1)
+                    local found_col, found_name = before:match '()([%a_][%w_]*)%s*$'
+                    if found_name and not NOT_CALLS[found_name] then
+                        return found_name, start_row + idx - 1, found_col
+                    end
+                    return nil
+                end
+                depth = depth - 1
+            end
+        end
+    end
+    return nil
+end
+
 --- Describe the editor state a snapshot depends on besides the buffer text and
 --- the cursor position: diagnostics, attached language servers and settings.
 ---@param bufnr integer
@@ -408,6 +767,11 @@ local function state_revision(bufnr, config)
         tostring(config.definition_body_lines),
         tostring(config.async_workspace),
         tostring(config.max_diagnostics),
+        tostring(config.skip_cursor_line_diagnostics),
+        tostring(config.dedupe_visible),
+        tostring(config.multiline_call),
+        tostring(config.member_completion),
+        tostring(config.format),
         tostring(config.max_chars),
         tostring(config.timeout_ms),
         tostring(config.recent_edits),
@@ -425,9 +789,14 @@ end
 ---@param config bilayer.LspContextProvider
 ---@param deadline number Monotonic deadline in milliseconds.
 ---@param stats bilayer.context.lsp.Stats
+---@param opts? { lines_before?: string, lines_after?: string }
 ---@return string?
-local function collect_context(bufnr, row, col, config, deadline, stats)
-    if config.max_chars < vim.fn.strchars '<editor_context>\n</editor_context>' then
+local function collect_context(bufnr, row, col, config, deadline, stats, opts)
+    local is_comment_format = config.format == 'comment'
+    if not is_comment_format and config.max_chars < vim.fn.strchars '<editor_context>\n</editor_context>' then
+        return nil
+    end
+    if config.max_chars <= 0 then
         return nil
     end
 
@@ -477,6 +846,9 @@ local function collect_context(bufnr, row, col, config, deadline, stats)
         stats.sources[name] = { chars = 0, dropped_chars = vim.fn.strchars(render_block(block)) }
     end
 
+    local lines_before = opts and opts.lines_before or nil
+    local visible_text = opts and ((opts.lines_before or '') .. '\n' .. (opts.lines_after or '')) or nil
+
     local parser = vim.treesitter.get_parser(bufnr, nil, { error = false })
     if parser then
         local trees = parser:parse()
@@ -485,15 +857,24 @@ local function collect_context(bufnr, row, col, config, deadline, stats)
         while node do
             local node_type = node:type()
             if
-                ENCLOSING_NODE_TYPES[node_type]
-                or (
-                    (node_type:match 'function' or node_type:match 'method' or node_type:match 'class')
-                    and not node_type:match 'call'
+                node:parent() ~= nil
+                and (
+                    ENCLOSING_NODE_TYPES[node_type]
+                    or (
+                        (node_type:match 'function' or node_type:match 'method' or node_type:match 'class')
+                        and not node_type:match 'call'
+                    )
                 )
             then
                 local start_row = node:range()
-                local first_line = vim.api.nvim_buf_get_lines(bufnr, start_row, start_row + 1, false)[1] or ''
-                add_block('enclosing', nil, { 'enclosing: ' .. vim.trim(first_line) })
+                local first_line = vim.trim(vim.api.nvim_buf_get_lines(bufnr, start_row, start_row + 1, false)[1] or '')
+                local already_visible = config.dedupe_visible
+                    and lines_before
+                    and first_line ~= ''
+                    and lines_before:find(first_line, 1, true) ~= nil
+                if not already_visible then
+                    add_block('enclosing', nil, { 'enclosing: ' .. first_line })
+                end
                 break
             end
             node = node:parent()
@@ -515,17 +896,25 @@ local function collect_context(bufnr, row, col, config, deadline, stats)
         add_block('symbols', 'symbols:', symbol_lines)
     end
 
+    local function any_client_supports(method)
+        for _, client in ipairs(vim.lsp.get_clients { bufnr = bufnr }) do
+            if client:supports_method(method) then
+                return true
+            end
+        end
+        return false
+    end
+
     if config.call_signature then
-        local cursor_line = vim.api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ''
-        local called_name, name_col = call_at(cursor_line, col)
-        if called_name then
+        local called_name, call_row, name_col = find_call(bufnr, row, col, config.multiline_call ~= false)
+        if called_name and call_row and name_col then
             ---@type string|nil, string|nil, integer|nil
             local signature, signature_line, dropped_doc_chars
             -- The cursor sits in the argument list, so ask about the called
             -- name itself. The definition site carries the doc comment and
-            -- the full parameter list; the hover text is the fallback when
-            -- it cannot be read.
-            local position = { line = row, character = name_col - 1 }
+            -- the full parameter list; signatureHelp and hover are fallbacks
+            -- for overloads, builtins, C extensions, and system headers.
+            local position = { line = call_row, character = name_col - 1 }
             signature, signature_line, dropped_doc_chars = definition_text(
                 first_result(request(bufnr, 'textDocument/definition', {
                     textDocument = { uri = uri },
@@ -533,6 +922,12 @@ local function collect_context(bufnr, row, col, config, deadline, stats)
                 })),
                 config.definition_body_lines
             )
+            if not signature and any_client_supports 'textDocument/signatureHelp' then
+                signature = signature_help_text(first_result(request(bufnr, 'textDocument/signatureHelp', {
+                    textDocument = { uri = uri },
+                    position = { line = row, character = col },
+                })))
+            end
             if not signature then
                 signature = hover_text(first_result(request(bufnr, 'textDocument/hover', {
                     textDocument = { uri = uri },
@@ -565,7 +960,12 @@ local function collect_context(bufnr, row, col, config, deadline, stats)
                 end
             end
 
-            if signature then
+            local sig_check = signature_line or signature
+            local sig_visible = config.dedupe_visible
+                and visible_text
+                and sig_check
+                and visible_text:find(sig_check, 1, true) ~= nil
+            if signature and not sig_visible then
                 add_block('call_signature', nil, { 'call_signature: ' .. signature })
                 stats.sources.call_signature.dropped_chars = stats.sources.call_signature.dropped_chars
                     + (dropped_doc_chars or 0)
@@ -576,13 +976,82 @@ local function collect_context(bufnr, row, col, config, deadline, stats)
         end
     end
 
+    local cursor_line = vim.api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ''
+    local before = cursor_line:sub(1, col)
+    local recv_col, recv_name, typed_prefix = before:match '()([%a_][%w_]*)%s*%->%s*([%w_]*)$'
+    if not recv_col then
+        recv_col, recv_name, typed_prefix = before:match '()([%a_][%w_]*)%s*::%s*([%w_]*)$'
+    end
+    if not recv_col then
+        recv_col, recv_name, typed_prefix = before:match '()([%a_][%w_]*)%s*%.%s*([%w_]*)$'
+    end
+    if not recv_col then
+        recv_col, recv_name, typed_prefix = before:match '()([%a_][%w_]*)%s*:%s*([%w_]*)$'
+    end
+    local expr_member_prefix
+    if not recv_col then
+        expr_member_prefix = before:match '[%)%]]%s*%->%s*([%w_]*)$'
+            or before:match '[%)%]]%s*%.%s*([%w_]*)$'
+            or before:match '[%)%]]%s*:%s*([%w_]*)$'
+    end
+
     if config.hover then
-        local text = hover_text(first_result(request(bufnr, 'textDocument/hover', {
-            textDocument = { uri = uri },
-            position = { line = row, character = col },
-        })))
-        if text then
-            add_block('hover', nil, { 'hover: ' .. text })
+        local hover_col = col
+        local should_hover = true
+        local is_receiver_access = false
+        if config.dedupe_visible then
+            if recv_col then
+                hover_col = recv_col - 1
+                is_receiver_access = true
+            elseif col == 0 then
+                should_hover = false
+            else
+                local ch_here = cursor_line:sub(col + 1, col + 1)
+                local ch_prev = col > 0 and cursor_line:sub(col, col) or ''
+                should_hover = ch_here:match '[%w_]' ~= nil or ch_prev:match '[%w_]' ~= nil
+            end
+        end
+        if should_hover then
+            local text
+            if is_receiver_access and any_client_supports 'textDocument/typeDefinition' then
+                text = definition_text(
+                    first_result(request(bufnr, 'textDocument/typeDefinition', {
+                        textDocument = { uri = uri },
+                        position = { line = row, character = hover_col },
+                    })),
+                    config.definition_body_lines
+                )
+            end
+            if not text then
+                text = hover_text(first_result(request(bufnr, 'textDocument/hover', {
+                    textDocument = { uri = uri },
+                    position = { line = row, character = hover_col },
+                })))
+            end
+            if text and not (config.dedupe_visible and visible_text and visible_text:find(text, 1, true)) then
+                add_block('hover', nil, { 'hover: ' .. text })
+            end
+        end
+    end
+
+    if
+        config.member_completion ~= false
+        and (recv_col ~= nil or expr_member_prefix ~= nil)
+        and any_client_supports 'textDocument/completion'
+    then
+        local detailed, labels_only = completion_members_text(
+            first_result(request(bufnr, 'textDocument/completion', {
+                textDocument = { uri = uri },
+                position = { line = row, character = col },
+            })),
+            typed_prefix or expr_member_prefix or ''
+        )
+        if detailed then
+            local label = recv_name and ('members of ' .. recv_name .. ': ') or 'members: '
+            add_block('members', nil, { label .. detailed })
+            if labels_only and labels_only ~= detailed then
+                named.members.fallback = label .. labels_only
+            end
         end
     end
 
@@ -619,9 +1088,13 @@ local function collect_context(bufnr, row, col, config, deadline, stats)
     local diagnostic_lines = {}
     if config.max_diagnostics > 0 then
         for _, diagnostic in ipairs(vim.diagnostic.get(bufnr)) do
+            local on_cursor_line = config.skip_cursor_line_diagnostics and diagnostic.lnum == row
             if
-                diagnostic.severity == vim.diagnostic.severity.ERROR
-                or diagnostic.severity == vim.diagnostic.severity.WARN
+                not on_cursor_line
+                and (
+                    diagnostic.severity == vim.diagnostic.severity.ERROR
+                    or diagnostic.severity == vim.diagnostic.severity.WARN
+                )
             then
                 local message = vim.trim((diagnostic.message or ''):match '^[^\n]*' or '')
                 message = vim.fn.strcharpart(message, 0, MAX_DIAGNOSTIC_CHARS)
@@ -636,11 +1109,35 @@ local function collect_context(bufnr, row, col, config, deadline, stats)
         add_block('diagnostics', 'diagnostics:', diagnostic_lines)
     end
 
-    if #blocks == 0 then
+    if #blocks == 0 or (config.dedupe_visible and #blocks == 1 and named.enclosing) then
         return nil
     end
 
+    local cmt_prefix, cmt_suffix = '// ', ''
+    if is_comment_format then
+        local cs = vim.bo[bufnr].commentstring
+        if type(cs) == 'string' and cs ~= '' and cs:find('%%s', 1, false) then
+            local p, s = cs:match '^(.-)%%s(.*)$'
+            if p then
+                cmt_prefix = p:match '%s$' and p or (p ~= '' and (p .. ' ') or '')
+                cmt_suffix = s or ''
+            end
+        end
+    end
+
     local function render()
+        if is_comment_format then
+            local out = {}
+            for _, block in ipairs(blocks) do
+                local body = render_block(block)
+                if body ~= '' then
+                    for line in (body .. '\n'):gmatch '(.-)\n' do
+                        out[#out + 1] = cmt_prefix .. line .. cmt_suffix
+                    end
+                end
+            end
+            return table.concat(out, '\n')
+        end
         local lines = { '<editor_context>' }
         for _, block in ipairs(blocks) do
             local body = render_block(block)
@@ -653,9 +1150,9 @@ local function collect_context(bufnr, row, col, config, deadline, stats)
     end
 
     -- Drop whole lines while the text is too long, the least useful block
-    -- first. Diagnostics go last: they are what the edit has to satisfy.
+    -- first. Member completions and diagnostics go last.
     local text = render()
-    for _, name in ipairs { 'symbols', 'call_signature', 'recent_edits', 'hover', 'enclosing', 'diagnostics' } do
+    for _, name in ipairs { 'symbols', 'call_signature', 'recent_edits', 'hover', 'enclosing', 'members', 'diagnostics' } do
         local block = named[name]
         while block and #block.lines > 0 and vim.fn.strchars(text) > config.max_chars do
             if block.fallback then
@@ -668,6 +1165,10 @@ local function collect_context(bufnr, row, col, config, deadline, stats)
         end
     end
 
+    if is_comment_format and text == '' then
+        return nil
+    end
+
     for name, block in pairs(named) do
         local source = stats.sources[name]
         source.chars = vim.fn.strchars(render_block(block))
@@ -678,9 +1179,10 @@ end
 
 --- Collect a short description of the editor state around the cursor.
 ---@param bufnr integer Buffer to read, 0 for the current buffer.
+---@param opts? { lines_before?: string, lines_after?: string }
 ---@return string? Collected text, or nil when collection fails or finds nothing.
 ---@return bilayer.context.lsp.Stats stats
-function M.collect(bufnr)
+function M.collect(bufnr, opts)
     local started = vim.uv.hrtime() / 1e6
     ---@type bilayer.context.lsp.Stats
     local stats = { elapsed_ms = 0, request_ms = {}, cache_hit = false, timed_out = false, sources = {} }
@@ -705,7 +1207,7 @@ function M.collect(bufnr)
         end
 
         local deadline = started + math.max(config.timeout_ms, 0)
-        local collected = collect_context(bufnr, cursor[1] - 1, cursor[2], config, deadline, stats)
+        local collected = collect_context(bufnr, cursor[1] - 1, cursor[2], config, deadline, stats, opts)
         if not collected then
             cache[bufnr] = nil
             return nil

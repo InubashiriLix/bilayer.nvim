@@ -44,8 +44,22 @@ function M.setup(config)
     end
 
     require('bilayer.duet').setup()
+    require('bilayer.next_edit').setup()
     require('bilayer.virtualtext').setup()
     require('bilayer.lsp').setup()
+    if M.config.context_providers and M.config.context_providers.repo and M.config.context_providers.repo.enable then
+        local group = vim.api.nvim_create_augroup('BilayerRepoWarm', { clear = true })
+        vim.api.nvim_create_autocmd('BufEnter', {
+            group = group,
+            callback = function(args)
+                vim.defer_fn(function()
+                    if vim.api.nvim_buf_is_valid(args.buf) then
+                        require('bilayer.context.repo').warm(args.buf)
+                    end
+                end, 150)
+            end,
+        })
+    end
     require 'bilayer.deprecate'
 end
 
@@ -191,7 +205,9 @@ local function bilayer_complete(arglead, cmdline, _)
             disable = true,
             toggle = true,
         },
+        next_edit = { predict = true, apply = true, dismiss = true, enable = true, disable = true },
         virtualtext = { enable = true, disable = true, toggle = true },
+        stats = { show = true, reset = true },
         lsp = {
             attach = true,
             detach = true,
@@ -283,6 +299,7 @@ vim.api.nvim_create_user_command('Bilayer', function(args)
     }
 
     actions.lsp = require('bilayer.lsp').actions
+    actions.next_edit = require('bilayer.next_edit').action
 
     local duet_action = require('bilayer.duet').action
     actions.duet = {
@@ -309,6 +326,47 @@ vim.api.nvim_create_user_command('Bilayer', function(args)
         M.change_model(fargs[2])
     elseif command == 'change_preset' then
         M.change_preset(fargs[2])
+    elseif command == 'stats' then
+        local stats = require 'bilayer.stats'
+        if fargs[2] == 'reset' then
+            stats.reset()
+            vim.notify('Bilayer stats reset', vim.log.levels.INFO)
+            return
+        end
+        local snap = stats.snapshot()
+        local lines = {
+            string.format('Bilayer Stats (%s:%s)', snap.name or snap.provider or M.config.provider, snap.model or '?'),
+            string.format(
+                '  Requests: %d (errors: %d)  |  Accepted: %d/%d (%.0f%%)',
+                snap.requests,
+                snap.errors,
+                snap.accepted,
+                snap.shown,
+                snap.accept_rate * 100
+            ),
+            string.format(
+                '  Latency: last %s  |  TTFT %s  |  EMA %s',
+                snap.last_latency_ms and stats.format_latency(snap.last_latency_ms) or '-',
+                snap.last_ttft_ms and stats.format_latency(snap.last_ttft_ms) or '-',
+                snap.ema_latency_ms and stats.format_latency(snap.ema_latency_ms) or '-'
+            ),
+            string.format(
+                '  Tokens: %s in (%s cached, %.0f%%) + %s out  |  Cost: %s',
+                stats.format_tokens(snap.prompt_tokens),
+                stats.format_tokens(snap.cache_hit_tokens),
+                snap.cache_hit_ratio * 100,
+                stats.format_tokens(snap.completion_tokens),
+                stats.format_cost(snap.total_cost, {
+                    currency = snap.currency,
+                    estimated = snap.usage_estimated,
+                    already_converted = true,
+                })
+                    .. ' ('
+                    .. (snap.currency or 'USD')
+                    .. ')'
+            ),
+        }
+        vim.notify(table.concat(lines, '\n'), vim.log.levels.INFO)
     else
         local action_group = actions[command]
         if not action_group then
