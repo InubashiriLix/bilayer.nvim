@@ -17,7 +17,7 @@ Bilayer。现有补全样本没有给出可信的上下文收益证据（功能�
 
 ## 代码在哪
 
-- 仓库根：`/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim`（目录名还没改）
+- 仓库根：`/home/inubashiri/proj/neovim-plugin/bilayer.nvim`（目录已从 `minuet-ai.nvim` 改名，旧路径保留为软链接）
 - 远端：`origin` 是 `https://github.com/InubashiriLix/bilayer.nvim`，本地的
   `feat/lsp-context` 推成它的 `main`
 - 上游是 `milanglacier/minuet-ai.nvim`（GPL-3.0），本仓库从它的 `50bf63b` 往后改
@@ -36,21 +36,21 @@ GPL-3.0。
 
 ### 1. 采集编辑器的 LSP 上下文
 
-新增 `/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim/lua/bilayer/context/lsp.lua`，
+新增 `/home/inubashiri/proj/neovim-plugin/bilayer.nvim/lua/bilayer/context/lsp.lua`，
 在请求前收集当前文件周围的信息：光标所在函数、被调用函数的签名（先问
 `textDocument/definition`，取不到再退回 hover）、`///` 文档注释、诊断信息、
 可选的工作区符号。缓存按光标位置区分，异步部分有超时兜底。
 
 ### 2. 配置项
 
-`/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim/lua/bilayer/config.lua` 里新增
+`/home/inubashiri/proj/neovim-plugin/bilayer.nvim/lua/bilayer/config.lua` 里新增
 `context_providers.lsp`，默认 `enable = false`。默认关闭是有意的：实测没有收益，
 不应该替用户改变行为。
 
 ### 3. 把上下文注入两种请求
 
 补全的 FIM 请求和 chat 请求的模板里都加了 `{{{lsp_context}}}` 占位符，
-注入代码在 `/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim/lua/bilayer/backends/openai_base.lua`
+注入代码在 `/home/inubashiri/proj/neovim-plugin/bilayer.nvim/lua/bilayer/backends/openai_base.lua`
 （FIM 分支把上下文放在 prompt 前面）。
 
 ### 4. 诊断感知的修复模式
@@ -61,7 +61,7 @@ GPL-3.0。
 
 ### 5. 对照评测台
 
-`/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim/bench/` 下：
+`/home/inubashiri/proj/neovim-plugin/bilayer.nvim/bench/` 下：
 
 - `run.lua` — 补全评测，同一批用例跑「开上下文」和「关上下文」两遍
 - `repair.lua` — 修复评测，先真的把 Rust 代码改坏，再让模型修，最后看
@@ -216,15 +216,15 @@ aihubmix 返回 `http 403 insufficient_user_quota`。一次 30 例修复评测�
 绑 `127.0.0.1:8766`（避开 8765），然后
 `BENCH_END_POINT=http://127.0.0.1:8766/v1/chat/completions`，
 `BENCH_KEY_PATH` 指向一个装着任意非空字符串的文件（评测台只检查文件非空）。
-这件事**已经做了**：`/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim/bench/codex_openai_shim.py`，
+这件事**已经做了**：`/home/inubashiri/proj/neovim-plugin/bilayer.nvim/bench/codex_openai_shim.py`，
 只用 Python 标准库，监听 `127.0.0.1:8766`，把 `/v1/chat/completions` 的请求转成
 `codex exec`，再把 `-o` 文件的内容包成 chat-completions 的响应返回。
-说明在 `/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim/bench/CODEX_SHIM.md`。
+说明在 `/home/inubashiri/proj/neovim-plugin/bilayer.nvim/bench/CODEX_SHIM.md`。
 
 启动和用法：
 
 ```sh
-cd /home/inubashiri/proj/neovim-plugin/minuet-ai.nvim
+cd /home/inubashiri/proj/neovim-plugin/bilayer.nvim
 python3 bench/codex_openai_shim.py        # 监听 127.0.0.1:8766
 
 # 另一个终端
@@ -248,7 +248,7 @@ ChatGPT 订阅的额度。
 需要 Neovim 0.12、`cargo`、`curl`，以及一个已经编译过一次的 Rust 项目。
 
 ```sh
-cd /home/inubashiri/proj/neovim-plugin/minuet-ai.nvim
+cd /home/inubashiri/proj/neovim-plugin/bilayer.nvim
 
 BENCH_PROJECT=/home/inubashiri/proj/codex-auth-switcher \
 BENCH_SCRATCH=/tmp/repair-bench \
@@ -260,7 +260,7 @@ BENCH_TPM=100000 \
 nvim --headless --clean -u NONE -c "luafile bench/repair.lua" -c "qa!"
 ```
 
-跑完会在 `/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim/bench/results/` 下写一个
+跑完会在 `/home/inubashiri/proj/neovim-plugin/bilayer.nvim/bench/results/` 下写一个
 JSON，然后把这一行加进 `bench/README.md` 的修复表。注意强模型的对照臂会很高，
 修复臂可能过门禁但差值变窄，这是正常的，不是评测台出错。
 
@@ -269,7 +269,7 @@ JSON，然后把这一行加进 `bench/README.md` 的修复表。注意强模型
 ## 改代码后的门禁
 
 ```sh
-cd /home/inubashiri/proj/neovim-plugin/minuet-ai.nvim
+cd /home/inubashiri/proj/neovim-plugin/bilayer.nvim
 export PATH="$HOME/.local/share/nvim/mason/bin:$PATH"   # stylua 和 lua-language-server 在这
 make test                                              # 先类型检查再跑单测
 stylua --check lua/ tests/
@@ -701,7 +701,7 @@ C4 的 fixture 第一轮推 `missing field \`count\` in initializer of \`CountCa
 | `bench/README.md` | 评测台英文说明和全部结果表 |
 | `tests/run.lua` | 单测入口 |
 
-以上路径都相对于仓库根 `/home/inubashiri/proj/neovim-plugin/minuet-ai.nvim`。
+以上路径都相对于仓库根 `/home/inubashiri/proj/neovim-plugin/bilayer.nvim`。
 
 ## 编辑历史那一档的数字作废（2026-11-11 夜间修正）
 

@@ -36,7 +36,7 @@ library, so there is nothing to install.
 ## How to start it
 
 ```sh
-cd /home/inubashiri/proj/neovim-plugin/minuet-ai.nvim
+cd /home/inubashiri/proj/neovim-plugin/bilayer.nvim
 python3 bench/codex_openai_shim.py
 ```
 
@@ -56,7 +56,7 @@ Check that it is up with `curl http://127.0.0.1:8766/healthz`.
 ## How to point the benchmark at it
 
 ```sh
-cd /home/inubashiri/proj/neovim-plugin/minuet-ai.nvim
+cd /home/inubashiri/proj/neovim-plugin/bilayer.nvim
 printf 'dummy-token' > /tmp/codex-shim.key
 
 BENCH_PROJECT=/home/inubashiri/proj/codex-auth-switcher \

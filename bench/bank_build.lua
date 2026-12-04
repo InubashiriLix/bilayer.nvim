@@ -542,10 +542,8 @@ local function candidates(project)
                 if definition and #call.args <= 120 then
                     local definition_lines = split_lines(read_bytes(project .. '/' .. definition.path))
                     local declaration = definition_lines[definition.row + 1] or ''
-                    local fn_at = declaration:find('fn%s')
-                    local probe = fn_at
-                            and clean_detail(declaration:sub(fn_at, definition.close))
-                        or ''
+                    local fn_at = declaration:find 'fn%s'
+                    local probe = fn_at and clean_detail(declaration:sub(fn_at, definition.close)) or ''
                     if probe ~= '' then
                         c2[path][#c2[path] + 1] = {
                             group = 'C2',
@@ -582,11 +580,7 @@ local function candidates(project)
                     if item.doc then
                         local seen = {}
                         for doc_word in item.doc.text:gmatch '[%a_][%w_]+' do
-                            if
-                                not seen[doc_word]
-                                and #doc_word >= 3
-                                and has_word(call.args, doc_word)
-                            then
+                            if not seen[doc_word] and #doc_word >= 3 and has_word(call.args, doc_word) then
                                 seen[doc_word] = true
                                 doc_token, doc_definition = doc_word, item
                                 break
@@ -601,9 +595,7 @@ local function candidates(project)
                 if doc_token and probe ~= '' then
                     local doc_first = doc_definition.doc.first
                     local doc_last = doc_definition.doc.last
-                    local dependency_lines = split_lines(
-                        read_bytes(project .. '/' .. doc_definition.path)
-                    )
+                    local dependency_lines = split_lines(read_bytes(project .. '/' .. doc_definition.path))
                     c3[path][#c3[path] + 1] = {
                         group = 'C3',
                         experiment = 'args',
@@ -819,6 +811,7 @@ local function run_command(args)
     if not ok then
         return 'unavailable'
     end
+    ---@cast result vim.SystemObj
     local waited = result:wait()
     if waited.code ~= 0 then
         return 'unavailable'
@@ -833,6 +826,7 @@ local function git_commit(repo)
     if not ok then
         return 'unavailable'
     end
+    ---@cast result vim.SystemObj
     local waited = result:wait()
     if waited.code ~= 0 or not waited.stdout then
         return 'unavailable'
@@ -1035,11 +1029,9 @@ function M.build(options)
         local c4_reason_final
         if #c4_cases == 0 then
             c4_reason_final = c4_reason
-                or (
-                    rejected_c4 > 0 and ('%d candidates settled on a diagnostic that carries no field name'):format(
-                        rejected_c4
-                    )
-                )
+                or (rejected_c4 > 0 and ('%d candidates settled on a diagnostic that carries no field name'):format(
+                    rejected_c4
+                ))
                 or 'no candidate produced an observed diagnostic'
         end
         c4_summary = {

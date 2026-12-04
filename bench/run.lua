@@ -101,6 +101,18 @@ if vim.fn.isdirectory(project) == 0 then
 end
 
 local context_on = (vim.env.BENCH_CONTEXT or 'on') ~= 'off'
+local repo_context_on = vim.env.BENCH_REPO_CONTEXT == 'on' or vim.env.BENCH_REPO_CONTEXT == '1'
+local repo_format = vim.env.BENCH_REPO_FORMAT or 'comment'
+if repo_format ~= 'comment' and repo_format ~= 'raw' then
+    fail('config', 'BENCH_REPO_FORMAT must be "comment" or "raw"')
+end
+local fim_header = vim.env.BENCH_FIM_HEADER or 'default'
+if fim_header ~= 'default' and fim_header ~= 'path' and fim_header ~= 'none' then
+    fail('config', 'BENCH_FIM_HEADER must be "default", "path" or "none"')
+end
+local lsp_skip_cursor_diag = vim.env.BENCH_LSP_SKIP_CURSOR_DIAG == '1'
+local lsp_dedupe = vim.env.BENCH_LSP_DEDUPE == '1'
+local virtualedit_on = vim.env.BENCH_VIRTUALEDIT == '1'
 local lsp_placement = vim.env.BENCH_LSP_PLACEMENT or 'top'
 local lsp_placements = {
     top = true,
@@ -177,6 +189,19 @@ local context_max_chars = env_number('BENCH_CONTEXT_MAX_CHARS', config.context_p
 config.context_providers.lsp.max_chars = context_max_chars
 local max_diagnostics = env_number('BENCH_LSP_MAX_DIAGNOSTICS', config.context_providers.lsp.max_diagnostics)
 config.context_providers.lsp.max_diagnostics = max_diagnostics
+config.context_providers.lsp.skip_cursor_line_diagnostics = lsp_skip_cursor_diag
+config.context_providers.lsp.dedupe_visible = lsp_dedupe
+config.context_providers.repo.enable = repo_context_on
+config.context_providers.repo.format = repo_format
+config.context_providers.repo.max_chars = env_number('BENCH_REPO_MAX_CHARS', config.context_providers.repo.max_chars)
+config.context_providers.repo.include_manifest = (vim.env.BENCH_REPO_MANIFEST or '1') ~= '0'
+config.context_providers.repo.include_definitions = (vim.env.BENCH_REPO_DEFS or '1') ~= '0'
+config.context_providers.repo.include_similar = (vim.env.BENCH_REPO_SIMILAR or '1') ~= '0'
+config.context_providers.repo.min_score = env_number('BENCH_REPO_MIN_SCORE', config.context_providers.repo.min_score)
+config.context_window = env_number('BENCH_CONTEXT_WINDOW', config.context_window)
+if virtualedit_on then
+    vim.opt.virtualedit = 'onemore'
+end
 config.after_cursor_filter_length = after_filter
 -- The bench asks for and scores one completion per case.
 config.n_completions = 1
@@ -193,11 +218,20 @@ log 'plugin and bench modules loaded'
 
 local options = config.provider_options[config.provider]
 options.model = model
-options.name = 'SiliconFlow'
-options.end_point = 'https://api.siliconflow.cn/v1/'
-    .. (provider_name == 'chat' and 'chat/completions' or 'completions')
+options.name = vim.env.BENCH_PROVIDER_NAME or 'SiliconFlow'
+local default_ep = 'https://api.siliconflow.cn/v1/' .. (provider_name == 'chat' and 'chat/completions' or 'completions')
+options.end_point = (vim.env.BENCH_END_POINT and vim.env.BENCH_END_POINT ~= '') and vim.env.BENCH_END_POINT
+    or default_ep
 options.api_key = provider.get_api_key
 options.stream = false
+if provider_name == 'chat' and vim.env.BENCH_CHAT_STYLE == 'lean' then
+    options.system = config.lean_fim_system
+    options.chat_input = config.lean_fim_chat_input
+    options.few_shots = {}
+end
+if vim.env.BENCH_DISABLE_THINKING == '1' then
+    options.optional = vim.tbl_deep_extend('force', options.optional or {}, { enable_thinking = false })
+end
 local runtime = require 'runtime'
 local runtime_plan, runtime_errors = runtime.resolve(project)
 if not runtime_plan then
@@ -282,6 +316,17 @@ local identity_settings = {
     timeout_ms = config.context_providers.lsp.timeout_ms,
     context_max_chars = context_max_chars,
     max_diagnostics = max_diagnostics,
+    lsp_skip_cursor_diag = lsp_skip_cursor_diag,
+    lsp_dedupe = lsp_dedupe,
+    repo_context_on = repo_context_on,
+    repo_format = repo_format,
+    repo_max_chars = config.context_providers.repo.max_chars,
+    repo_manifest = config.context_providers.repo.include_manifest,
+    repo_defs = config.context_providers.repo.include_definitions,
+    repo_similar = config.context_providers.repo.include_similar,
+    fim_header = fim_header,
+    virtualedit_on = virtualedit_on,
+    context_window = config.context_window,
     no_suffix = vim.env.BENCH_NO_SUFFIX == '1',
     case_ids = vim.env.BENCH_CASE_IDS,
     concurrency = concurrency,
@@ -377,6 +422,7 @@ if context_on then
         if not id then
             fail('language server start', ('vim.lsp.start returned no client id for %s'):format(root))
         end
+        ---@cast id integer
         local client = vim.lsp.get_client_by_id(id)
         if
             not vim.wait(init_timeout_s * 1000, function()
@@ -537,27 +583,32 @@ local build_request = provider_name == 'chat' and openai_base.build_chat_request
 ---@return string? lsp_context
 ---@return { lines_before: string, lines_after: string } filter_context
 ---@return bilayer.context.lsp.Stats? collection_stats
+---@return bilayer.context.repo.Stats? repo_stats
 local function build_case_request()
     local ctx = utils.get_context(utils.make_cmp_context())
     ctx.opts.lsp_placement = lsp_placement
+    ctx.opts.fim_header = fim_header
     ctx.request = {
         stream = false,
         body = { model = model, max_tokens = max_tokens, temperature = 0, stream = false },
     }
     local lsp_context = ctx.opts.lsp_context
+    local repo_context = ctx.opts.repo_context
     local request_options = vim.deepcopy(options)
     if provider_name == 'fim' and no_suffix then
         request_options.template.suffix = nil
     end
     local assembled = build_request(request_options, ctx)
+    local total_ctx_chars = (lsp_context and #lsp_context or 0) + (repo_context and #repo_context or 0)
     return assembled,
-        lsp_context and #lsp_context or 0,
-        lsp_context,
+        total_ctx_chars,
+        lsp_context or repo_context,
         {
             lines_before = ctx.lines_before,
             lines_after = ctx.lines_after,
         },
-        ctx.opts.lsp_stats
+        ctx.opts.lsp_stats,
+        ctx.opts.repo_stats
 end
 
 --- Characters in the recent_edits block of the collected context, 0 when the
@@ -916,7 +967,7 @@ for index, case in ipairs(cases) do
         settle(bufnr)
     end
 
-    local assembled, context_chars, lsp_context, filter_context, collection_stats = build_case_request()
+    local assembled, context_chars, lsp_context, filter_context, collection_stats, repo_stats = build_case_request()
     local evidence = request_evidence(assembled, lsp_context)
     local body = assembled.body
     if index <= debug_cases then
@@ -939,14 +990,15 @@ for index, case in ipairs(cases) do
             end
         else
             print(
-                ('case %d: %s:%d ctx=%d prompt=%d suffix=%d prep=%.0fms'):format(
+                ('case %d: %s:%d ctx=%d prompt=%d suffix=%d prep=%.0fms repo=%.1fms'):format(
                     index,
                     case.file,
                     case.row + 1,
                     context_chars,
                     #body.prompt,
                     body.suffix and #body.suffix or 0,
-                    (vim.uv.hrtime() - prep_start) / 1e6
+                    (vim.uv.hrtime() - prep_start) / 1e6,
+                    repo_stats and repo_stats.elapsed_ms or 0
                 )
             )
         end
@@ -957,6 +1009,9 @@ for index, case in ipairs(cases) do
         end
     end
 
+    if repo_stats and not collection_stats then
+        collection_stats = repo_stats --[[@as any]]
+    end
     request(index, case, assembled, context_chars, filter_context, collection_stats, evidence)
 
     while pending >= concurrency do

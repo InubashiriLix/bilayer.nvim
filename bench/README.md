@@ -299,7 +299,7 @@ Needs Neovim 0.12, `rust-analyzer` on `PATH`, and the key at
 `~/.config/sm-ds/siliconflow.key`.
 
 ```sh
-cd /home/inubashiri/proj/neovim-plugin/minuet-ai.nvim
+cd /home/inubashiri/proj/neovim-plugin/bilayer.nvim
 
 # experiment 1, 200 cases
 BENCH_EXPERIMENT=line BENCH_PROJECT=/home/inubashiri/proj/codex-auth-switcher \
@@ -526,7 +526,7 @@ directory is already built. The key is read from
 `~/.config/sm-ds/siliconflow.key` unless `BENCH_KEY_PATH` names another file.
 
 ```sh
-cd /home/inubashiri/proj/neovim-plugin/minuet-ai.nvim
+cd /home/inubashiri/proj/neovim-plugin/bilayer.nvim
 
 BENCH_PROJECT=/home/inubashiri/proj/codex-auth-switcher \
 BENCH_SCRATCH=/tmp/repair-bench \

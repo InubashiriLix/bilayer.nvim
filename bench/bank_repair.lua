@@ -309,7 +309,10 @@ local function scan_mutability(root, path, lines, out)
                     'let ',
                     { 'E0384', 'E0594', 'E0596' },
                     { 'immutable', 'as mutable', 'cannot assign' },
-                    { kind = 'diagnostic', note = 'cargo reports the binding is not mutable; the repair prompt carries that diagnostic' },
+                    {
+                        kind = 'diagnostic',
+                        note = 'cargo reports the binding is not mutable; the repair prompt carries that diagnostic',
+                    },
                     { removed_span = '', after_removal = 'none' }
                 )
             end
@@ -379,7 +382,9 @@ local function scan_arity(root, path, lines, defs, out)
                                 fragments = { 'takes', 'argument' },
                                 dependency = {
                                     kind = 'diagnostic',
-                                    note = 'cargo reports that ' .. name .. ' takes a different number of arguments; the repair prompt carries that diagnostic',
+                                    note = 'cargo reports that '
+                                        .. name
+                                        .. ' takes a different number of arguments; the repair prompt carries that diagnostic',
                                 },
                                 ablation = {
                                     removed_span = definition.path .. ':' .. (definition.row + 1),
@@ -424,14 +429,12 @@ local function scan_traits(path, lines, out, local_traits)
                             {
                                 kind = 'diagnostic',
                                 note = local_traits[trait]
-                                        and ('the method name comes from trait '
-                                            .. trait
-                                            .. ', declared in '
-                                            .. local_traits[trait]
-                                            .. '; the repair prompt carries the diagnostic')
-                                    or ('the method name comes from trait '
+                                        and ('the method name comes from trait ' .. trait .. ', declared in ' .. local_traits[trait] .. '; the repair prompt carries the diagnostic')
+                                    or (
+                                        'the method name comes from trait '
                                         .. trait
-                                        .. ', which the project does not declare (it is a standard-library or dependency trait); the repair prompt carries the diagnostic'),
+                                        .. ', which the project does not declare (it is a standard-library or dependency trait); the repair prompt carries the diagnostic'
+                                    ),
                             },
                             { removed_span = path .. ':' .. row, after_removal = 'unverified' }
                         )
@@ -675,8 +678,7 @@ function M.candidates(root)
         collect_consts(path, lines_by_path[path], consts)
         collect_type_items(path, lines_by_path[path], items)
         for _, line in ipairs(lines_by_path[path]) do
-            local name = line:match '^%s*pub%s+trait%s+([%a_][%w_]*)'
-                or line:match '^%s*trait%s+([%a_][%w_]*)'
+            local name = line:match '^%s*pub%s+trait%s+([%a_][%w_]*)' or line:match '^%s*trait%s+([%a_][%w_]*)'
             if name and not local_traits[name] then
                 local_traits[name] = path
             end
@@ -745,6 +747,7 @@ function M.cargo_check(dir)
     if not ok then
         return { code = -1, stdout = '', stderr = tostring(result), unavailable = tostring(result) }
     end
+    ---@cast result vim.SystemObj
     local waited = result:wait()
     return {
         code = waited.code or -1,

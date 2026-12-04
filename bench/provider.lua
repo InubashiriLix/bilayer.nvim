@@ -14,9 +14,13 @@ local request_id = 0
 ---@return string
 function M.get_api_key()
     if not api_key then
-        local key = vim.fn.readfile(vim.fn.expand(KEY_PATH))[1]
+        local path = vim.env.BENCH_API_KEY_FILE
+        if not path or path == '' then
+            path = KEY_PATH
+        end
+        local key = vim.fn.readfile(vim.fn.expand(path))[1]
         if type(key) ~= 'string' or key == '' then
-            error('cannot read the SiliconFlow key from ' .. KEY_PATH)
+            error('cannot read the API key from ' .. path)
         end
         api_key = (key:gsub('%s+$', ''))
     end

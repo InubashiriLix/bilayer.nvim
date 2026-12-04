@@ -258,8 +258,7 @@ local function evaluate_source(case, parts, probe)
     if not block then
         local reason
         if case.dependency.kind == 'diagnostic' then
-            reason = case.experiment == 'repair'
-                    and 'the diagnostic message is not in the repair prompt'
+            reason = case.experiment == 'repair' and 'the diagnostic message is not in the repair prompt'
                 or 'the observed diagnostic message is not in the diagnostics block'
         elseif case.dependency.kind == 'doc' then
             reason = 'the doc comment above the callee is not in the call_signature block'
@@ -279,9 +278,7 @@ local function evaluate_source(case, parts, probe)
     local occurrences = #plain_positions(visible, probe.text)
     return {
         status = occurrences == 1 and 'absent' or 'unverified',
-        reason = occurrences > 1
-                and ('the probe appears %d times in the injected text'):format(occurrences)
-            or nil,
+        reason = occurrences > 1 and ('the probe appears %d times in the injected text'):format(occurrences) or nil,
         token_occurrences = 0,
         token_outside = 0,
         probe_occurrences = occurrences,
@@ -423,7 +420,7 @@ end
 --- Start one offline rust-analyzer session and wait until it answers requests.
 ---@param root string
 ---@param paths table<string, string>
----@param state { priming: table, diagnostics: table }
+---@param state { priming: table, diagnostics: table, expected_client?: integer }
 ---@return integer? client_id
 ---@return bench.bank.context.Session
 local function start_session(root, paths, state)
@@ -665,7 +662,10 @@ local function collect(cases, opts)
                     local dump = vim.env.BENCH_BANK_CONTEXT_DUMP
                     if dump and dump ~= '' then
                         vim.fn.writefile(vim.split(visible[case.id].buffer, '\n'), dump .. '/' .. case.id .. '.buffer')
-                        vim.fn.writefile(vim.split(visible[case.id].context, '\n'), dump .. '/' .. case.id .. '.context')
+                        vim.fn.writefile(
+                            vim.split(visible[case.id].context, '\n'),
+                            dump .. '/' .. case.id .. '.context'
+                        )
                         vim.fn.writefile(
                             { vim.json.encode(context.opts.lsp_stats or {}) },
                             dump .. '/' .. case.id .. '.stats'
@@ -757,7 +757,7 @@ end
 --- Check every case and write the frozen section and the /tmp summary.
 ---@param out string Bank directory.
 ---@param project string Project root.
----@param opts? { summary_path?: string }
+---@param opts? { summary_path?: string, ids?: string }
 ---@return table
 function M.run(out, project, opts)
     opts = opts or {}
@@ -787,7 +787,7 @@ function M.run(out, project, opts)
             end
         end
         if #kept == 0 then
-            error('BENCH_BANK_CONTEXT_ONLY matched no case')
+            error 'BENCH_BANK_CONTEXT_ONLY matched no case'
         end
         cases = kept
     end
