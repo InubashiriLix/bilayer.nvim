@@ -5,3 +5,13 @@
 .nvim.log
 /.codex
 nvim.log
+
+# generated offline benchmark bank (rebuildable, not committed)
+/bench/bank/stage1/
+/bench/bank/stage2/
+
+# python bytecode from the bank builder
+bench/__pycache__/
+
+# benchmark result files are local artifacts
+/bench/results/

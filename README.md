@@ -1,4 +1,6 @@
 - [Bilayer](#bilayer)
+- [Why Bilayer](#why-bilayer)
+- [Benchmark](#benchmark)
 - [Features](#features)
 - [Requirements](#requirements)
 - [Installation](#installation)
@@ -38,7 +40,10 @@
   - [`Bilayer blink`, `Bilayer cmp`](#bilayer-blink-bilayer-cmp)
   - [`Bilayer virtualtext`](#bilayer-virtualtext)
   - [`Bilayer duet`](#bilayer-duet)
+  - [`Bilayer next_edit`](#bilayer-next_edit)
   - [`Bilayer lsp`](#bilayer-lsp)
+  - [`Bilayer stats`](#bilayer-stats)
+- [Next Edit (Opt-in)](#next-edit-opt-in)
 - [Duet (Next Edit Prediction)](#duet-next-edit-prediction)
   - [Auto Trigger](#auto-trigger)
   - [Recent Edits](#recent-edits)
@@ -48,6 +53,7 @@
 - [API](#api)
   - [Virtual Text](#virtual-text)
   - [Duet](#duet)
+  - [Next Edit](#next-edit)
   - [Lualine](#lualine)
   - [Bilayer Event](#bilayer-event)
     - [Standard Completion Events](#standard-completion-events)
@@ -66,15 +72,105 @@
 
 # Bilayer
 
-Bilayer: Dance with Intelligence in Your Code 💃.
+**AI code completion for Neovim that reads your project before it writes.**
 
-`Bilayer` brings the grace and harmony of a bilayer to your coding process.
-Just as dancers move during a bilayer.
+Bilayer sends the model more than the lines around your cursor. It also looks
+at the files near the one you are editing, the definitions your code uses, and
+what your language server knows about types and members. The answer shows up as
+ghost text that stays out of the way of your completion menu and lands in the
+buffer exactly where the preview showed it.
+
+It runs on `curl` and the model of your choice. There is no background binary
+and no account to sign in to.
 
 Bilayer started from [minuet-ai.nvim](https://github.com/milanglacier/minuet-ai.nvim)
 by [milanglacier](https://github.com/milanglacier) and has been modified since
 2026. It is distributed under the GNU General Public License v3.0, like the
 original; see [LICENSE](LICENSE).
+
+# Why Bilayer
+
+**It knows your project.**
+
+- **Repository context for any language Neovim knows.** Bilayer finds the
+  files that matter for the cursor (imports, siblings, files with similar
+  code) and pulls the relevant definitions out of them with Tree-sitter. It
+  falls back to plain text matching when a language has no parser. File types
+  come from `vim.filetype.match`, so it is not limited to a fixed list.
+- **Language server context.** Definitions, hover types, and the members that
+  are valid after `.` or `::` are added to the prompt as short comments.
+  Library stubs (`node_modules`, `.d.ts`, typeshed) are skipped so they do not
+  crowd out your own code.
+- **Fast.** The project index is built in the background when you open a
+  buffer. Looking up context for a request takes about 8 to 40 ms once the
+  index is warm.
+
+**The ghost text behaves.**
+
+- When a suggestion closes a bracket or quote that is already to the right of
+  the cursor (for example an auto-paired `)`), that character is replaced
+  instead of being pushed to the end of the line. A suggestion that only
+  contains a balanced call such as `bar(1, 2)` leaves your `)` alone.
+- Lines after the first one are drawn where they will land after you accept.
+- Accept everything, one line, or one word at a time.
+- The preview moves out of the way of `blink.cmp`, `nvim-cmp`, and the
+  built-in popup menu. Long suggestions fold to one line plus `(+N lines)`
+  while a menu is open below the cursor.
+- Other answers the model gave are listed in a small window you can step
+  through, and the accept keys can be shown next to the suggestion.
+
+**The status line tells you what it costs.**
+
+- An animated [Lualine component](#lualine) shows whether a request is
+  waiting or streaming, how long it took, how much of the prompt hit the
+  provider's cache, and what the session has cost so far.
+- Costs are shown in your currency. For `CNY`, DeepSeek and Qwen use their
+  published RMB prices instead of a converted USD price.
+- Colors follow your color scheme, and the component keeps a fixed width so
+  the rest of the status line does not jump around.
+- `:Bilayer stats` prints the full breakdown for the session.
+
+# Benchmark
+
+The benchmark asks the model to complete code at real positions in real
+projects and counts how often the first suggestion matches what was actually
+written there. It covers 6 languages, 3 kinds of positions (rest of a line,
+function arguments, and the member after `.`), and 30 positions of each kind,
+for 540 cases in total. Every arm uses the same model, DeepSeek `deepseek-chat`
+through its fill-in-the-middle endpoint. Only the context sent with the prompt
+changes.
+
+- **No context**: the text before and after the cursor only.
+- **Copilot-style context**: a re-implementation of GitHub Copilot's prompt
+  library, which adds similar snippets from other files.
+- **Bilayer**: repository context plus language server context.
+
+| Language   | Project type      | No context | Copilot-style | Bilayer         |
+| ---------- | ----------------- | ---------- | ------------- | --------------- |
+| C++        | embedded firmware | 69 / 90    | 72 / 90       | **75 / 90**     |
+| TypeScript | admin web app     | 61 / 90    | 65 / 90       | **67 / 90**     |
+| Lua        | this plugin       | 55 / 90    | 67 / 90       | **68 / 90**     |
+| Rust       | CLI tool          | 54 / 90    | 59 / 90       | **60 / 90**     |
+| Kotlin     | backend service   | 56 / 90    | 61 / 90       | **63 / 90** \*  |
+| Python     | ComfyUI           | 59 / 90    | **64 / 90**   | 61 / 90         |
+| **Total**  |                   | 354 (65.6%) | 388 (71.9%)  | **394 (73.0%)** |
+
+What this shows, and what it does not:
+
+- Project context helps a lot. Bilayer completes about 7 more cases out of
+  every 100 than the same model with no context.
+- Against the Copilot-style prompt, Bilayer is ahead in 5 of 6 languages, but
+  the overall gap (6 cases out of 540) is within the noise of a benchmark this
+  size. Read it as "on par, slightly ahead", not as a clear win. Python is
+  still behind.
+- The Copilot-style arm is a re-implementation of the prompt only. It does not
+  call GitHub Copilot's service or model.
+- \* Kotlin uses repository context only; the language server arm was not run
+  for Kotlin. The Python row comes from the latest retrieval settings, the
+  other rows from the run before it.
+
+The harness, the case bank, and every raw result file are in
+[`bench/`](bench/README.md), so the numbers can be checked and rerun.
 
 # Features
 
@@ -97,8 +193,9 @@ original; see [LICENSE](LICENSE).
 - When your typed text matches the start of a suggestion, Bilayer keeps the
   completion in sync of your typed text rather than discarding it, to reduce
   unnecessary LLM requests and conserving resources.
-- Support next-edit prediction (NES) via `Bilayer duet` commands. This feature
-  is highly experimental.
+- Support experimental next-edit prediction through `Bilayer duet`, plus an
+  opt-in `Bilayer next_edit` mode with bounded current-file edits and the same
+  preview and accept keys. Existing FIM completion remains available.
 
 **With nvim-cmp / blink-cmp frontend**:
 
@@ -163,11 +260,24 @@ published on luarocks.org.
 
 ```lua
 require('bilayer').setup {
+    context_providers = {
+        repo = { enable = true },
+        lsp = {
+            enable = true,
+            format = 'comment',
+            member_completion = true,
+        },
+    },
     virtualtext = {
-        auto_trigger_ft = {},
+        auto_trigger_ft = { '*' },
+        show_on_completion_menu = true,
+        accept_hint = { enable = true, style = 'inline' },
+        candidates = { enable = true, border = 'rounded', blend = 0 },
         keymap = {
             -- accept whole completion
             accept = '<A-A>',
+            -- accept one word
+            accept_word = '<A-w>',
             -- accept one line
             accept_line = '<A-a>',
             -- accept n lines (prompts for number)
@@ -709,8 +819,11 @@ default_config = {
             prev = nil,
             dismiss = nil,
         },
-        -- Whether show virtual text suggestion when the completion menu
-        -- (nvim-cmp or blink-cmp) is visible.
+        -- Whether to show virtual text suggestions while a completion menu
+        -- (blink.cmp, nvim-cmp, or builtin pum) is visible. When false, Bilayer
+        -- hides immediately on menu open and restores the cached suggestion when
+        -- the menu closes. When true, multi-line suggestions collapse to a
+        -- single inline line and floating boxes move around the menu.
         show_on_completion_menu = false,
         trigger = {
             -- How long typing has to pause, in milliseconds, before a request
@@ -723,13 +836,17 @@ default_config = {
             -- Skip the request while the cursor sits inside a word.
             skip_in_identifier = true,
         },
-        -- A semi-transparent box under the suggestion that names the keys
-        -- that take it or throw it away.
+        -- A small hint showing the keys that accept or dismiss a suggestion.
         accept_hint = {
-            -- Draw the box while a suggestion is shown. It goes under the
-            -- completion menu, and stays away while the answer list or a
-            -- repair preview names the same keys.
+            -- Show the key hint while a suggestion is visible.
             enable = true,
+            -- 'float' draws a compact box outside any open completion menu;
+            -- 'inline' appends the hint at the end of the line instead.
+            style = 'float',
+            -- Border style for the floating hint box ('none', 'rounded', 'single', 'solid').
+            border = 'none',
+            -- Transparency of the floating hint box, from 0 (opaque) to 100.
+            blend = 0,
         },
         -- A list of the other answers the model can give at the cursor.
         candidates = {
@@ -742,8 +859,10 @@ default_config = {
             max = 4,
             -- Longest the list may get, in cells.
             max_width = 80,
+            -- Border style for the candidates floating window.
+            border = 'rounded',
             -- How much of what is under the list shows through, from 0 to 100.
-            blend = 20,
+            blend = 0,
             -- Show the keys that switch and take an answer at the bottom of
             -- the list.
             keys = true,
@@ -863,15 +982,30 @@ default_config = {
 
 ## Editor Context from the Language Server
 
-Bilayer can add a short summary of the code around the cursor, collected from
-the attached language servers, to each completion request. The LSP context
-provider is off by default. Turn it on with:
+Bilayer can attach two kinds of extra context to each completion request:
+
+- `repo`: reads definitions, imports, project dependencies, and similar snippets
+  from other files in the workspace without waiting for a language server.
+- `lsp`: asks attached language servers for call signatures, member completions,
+  hover types, and diagnostics around the cursor.
+
+Both are off by default. For the best accuracy across languages, enable `repo`
+together with concise comment-formatted `lsp`:
 
 ```lua
 require('bilayer').setup {
     context_providers = {
+        repo = {
+            enable = true,
+        },
         lsp = {
             enable = true,
+            format = 'comment',
+            max_chars = 360,
+            definition_body_lines = 4,
+            dedupe_visible = true,
+            skip_cursor_line_diagnostics = true,
+            max_diagnostics = 0,
         },
     },
 }
@@ -882,14 +1016,38 @@ The available options and their defaults are:
 ```lua
 context_providers = {
     lsp = {
-        enable = false, -- Collect editor context from the language servers.
+        enable = false, -- Collect editor context from attached language servers.
         max_chars = 1200, -- Maximum number of characters in the collected text.
         symbols = false, -- Include the symbols defined in the current file.
         hover = true, -- Include the hover text of the symbol under the cursor.
         call_signature = true, -- Include the signature of the function called at the cursor.
+        definition_body_lines = 12, -- Body lines shown below that signature. 0 keeps only the signature.
         async_workspace = true, -- Search workspace symbols when the hover gives no signature.
-        timeout_ms = 300, -- Timeout in milliseconds for each language server request.
+        timeout_ms = 400, -- Timeout in milliseconds for language server requests.
         max_diagnostics = 5, -- Maximum number of error and warning diagnostics to include.
+        skip_cursor_line_diagnostics = false, -- Skip diagnostics on the line currently being edited.
+        dedupe_visible = false, -- Skip entries already visible in the prompt window.
+        multiline_call = true, -- Scan preceding lines when inside a multiline function call.
+        member_completion = true, -- Query member completions after ., ->, ::, and :.
+        format = 'xml', -- Output style: 'xml' or 'comment'.
+        recent_edits = true, -- Include edits recently made in other buffers.
+        recent_edits_max = 3, -- Maximum number of recent edits to include.
+        recent_edits_chars = 300, -- Maximum characters kept for one recent edit.
+    },
+    repo = {
+        enable = false, -- Collect definitions and similar snippets from workspace files.
+        max_chars = 2400, -- Maximum total characters of workspace context.
+        max_files = 512, -- Maximum workspace files indexed per language.
+        max_file_bytes = 131072, -- Skip files larger than this size in bytes.
+        max_chunks = 4, -- Maximum similar snippets included.
+        chunk_lines = 48, -- Lines per snippet window.
+        chunk_stride = 24, -- Line step between snippet windows.
+        max_definitions = 3, -- Maximum referenced symbol definitions included.
+        include_manifest = true, -- Include project dependencies near imports.
+        include_definitions = true, -- Include definitions of referenced symbols.
+        include_similar = true, -- Include similar snippets from sibling files.
+        format = 'comment', -- Format snippets as comments ('comment') or code ('raw').
+        min_score = 0.06, -- Minimum similarity score required to include a snippet.
     },
 },
 ```
@@ -1562,6 +1720,22 @@ The Bilayer duet command provides next-edit prediction controls:
 - `:Bilayer duet disable`: Disable automatic duet prediction in the **current buffer**.
 - `:Bilayer duet toggle`: Toggle automatic duet prediction in the **current buffer**.
 
+## `Bilayer next_edit`
+
+These commands require `require('bilayer').setup()` and a configured
+`next_edit.provider`. Next-edit is disabled by default.
+
+- `:Bilayer next_edit enable`: Enable next-edit for the session and start fresh history.
+- `:Bilayer next_edit predict`: Request a preview for the current file, if enabled.
+- `:Bilayer next_edit apply`: Accept the shared duet preview after validation.
+- `:Bilayer next_edit dismiss`: Cancel pending next-edit work and dismiss the shared preview.
+- `:Bilayer next_edit disable`: Cancel next-edit, dismiss the preview, and reset its history.
+
+Apply and dismiss share the duet actions and keys. They act on the current
+shared preview, not a separate next-edit window. Unlike `Bilayer duet enable`,
+`Bilayer next_edit enable` enables the feature, not per-buffer auto-triggering.
+See [Next Edit](#next-edit-opt-in) for setup and limits.
+
 ## `Bilayer lsp`
 
 The Bilayer LSP command provides commands for managing the in-process LSP server:
@@ -1572,6 +1746,143 @@ The Bilayer LSP command provides commands for managing the in-process LSP server
 - `:Bilayer lsp completion disable_auto_trigger`: Disable auto-triggered `vim.lsp.completion` for the **current buffer**.
 - `:Bilayer lsp inline_completion enable_auto_trigger`: Enable `vim.lsp.inline_completion` auto-triggering for the **current buffer**.
 - `:Bilayer lsp inline_completion disable_auto_trigger`: Disable `vim.lsp.inline_completion` auto-triggering for the **current buffer**.
+
+## `Bilayer stats`
+
+Inspect or reset session telemetry and estimated spending:
+
+- `:Bilayer stats`: Print a summary of completed requests, errors, accept rate,
+  latency (last, time to first token, and moving average), token counts, prompt
+  cache hit ratio, and session cost in the active currency.
+- `:Bilayer stats reset`: Zero all counters for the current session.
+
+# Next Edit (Opt-in)
+
+Next-edit predicts a small follow-up edit from the current file, actual recent
+before/after changes, and bounded supporting context. It is disabled by default
+(`next_edit.enable = false`), with ordinary automatic triggering off
+(`next_edit.auto_trigger = false`). It uses the existing duet preview and
+requires explicit acceptance. It does not replace FIM completion.
+
+Prerequisites: Bilayer installed, Neovim with `vim.system` and `vim.fs.root`,
+`curl` available, and an API key for a hosted OpenAI-compatible **chat
+completions** endpoint. The current validation target is Linux with Neovim
+0.12.6; other versions and platforms have not been validated for this feature.
+In Git workspaces, `git` must also be available for ignore checks. Set
+`OPENAI_API_KEY` in the environment before starting Neovim; do not put the key
+itself in your config.
+
+Merge this into your existing setup, keeping your FIM provider settings:
+
+```lua
+require('bilayer').setup {
+    next_edit = {
+        enable = true,
+        auto_trigger = false,
+        provider = {
+            end_point = 'https://api.openai.com/v1/chat/completions',
+            model = 'gpt-4.1',
+            api_key = 'OPENAI_API_KEY', -- Environment variable name, not the key.
+            optional = { temperature = 0, max_tokens = 2048 },
+        },
+    },
+    duet = {
+        preview = {
+            keymap = { apply = '<A-a>', dismiss = '<A-x>' },
+        },
+    },
+}
+
+vim.keymap.set('n', '<leader>np', '<cmd>Bilayer next_edit predict<cr>',
+    { desc = 'Bilayer next-edit preview' })
+```
+
+`next_edit.provider` is a separate table, not a provider name. It does not use
+`provider_options`, `duet.provider`, or your FIM `/completions` endpoint. The
+example selects an API model; it is not a measured quality recommendation.
+
+Open a named, modifiable project file, make an edit, then run
+`:Bilayer next_edit predict`. Review the duet preview and use `<A-a>` or
+`:Bilayer next_edit apply` to accept it, or `<A-x>` or
+`:Bilayer next_edit dismiss` to reject it. Existing duet accept mappings work
+unchanged. If `duet.preview.keymap` is unset, it uses
+`virtualtext.keymap.accept` and `virtualtext.keymap.dismiss` when configured.
+
+Accepting a next-edit preview queues another prediction after the debounce
+interval, even with `auto_trigger = false`. This may offer the next related
+edit, but never applies it. To also request predictions after ordinary text
+changes, opt into `next_edit.auto_trigger = true`; `next_edit.debounce` defaults
+to 600 milliseconds. Each text change cancels older work.
+
+Optional switches change how a prediction is prepared:
+
+```lua
+next_edit = {
+    -- Stream the reply. The edit itself still arrives as one JSON object, so
+    -- this shows nothing earlier; it lets a malformed reply fail at once
+    -- instead of waiting for the whole timeout.
+    stream = false,
+    -- Limit the answer text and the raw non-streaming JSON separately.
+    max_response_chars = 64000,
+    max_response_bytes = 1048576,
+    -- Limit raw streaming data, including SSE framing and reasoning text.
+    max_stream_bytes = 1048576,
+    -- Also predict when the cursor rests, not only after a text change.
+    -- Useful before you start typing in a new place. Off by default because
+    -- each request costs a provider call.
+    prefetch_on_cursor_hold = false,
+    -- Minimum milliseconds between two cursor-rest predictions.
+    prefetch_cooldown_ms = 3000,
+    -- Send recent cursor positions and visited buffers as extra context.
+    -- Measured to add nothing on the current benchmark; off by default.
+    attention = { enable = false, max_buffers = 8, max_positions = 16 },
+    -- Rank recent edited files and suggest current-file candidate sites.
+    -- Idle preparation reads only local, allowed files; it never calls the model.
+    working_set = {
+        enable = false,
+        idle_prepare = true,
+        max_files = 6,
+        max_candidates = 3,
+        max_chars = 3000,
+    },
+},
+```
+
+The working set is off by default. When enabled, its local `CursorHold`
+preparation is separate from the paid `prefetch_on_cursor_hold` option. A
+prediction can add at most two candidate-site evidence items within the
+default six-item retrieval budget. These are suggestions, not automatic edits;
+their effect on model accuracy has not been measured on real user traces.
+
+Safety and scope:
+
+- At most 3 edits and 80 changed lines per prediction. Added and removed lines
+  count; unchanged matching context does not. A one-line replacement counts
+  as one removed line plus one added line. These limits can be lowered, not raised.
+- Edits only affect the current buffer after explicit acceptance. Next-edit
+  never saves the file, executes model-proposed commands, edits other files, or
+  requests a cursor jump. Neovim may adjust the cursor when edited text changes.
+- The workspace is `next_edit.root`, the nearest `.git` root, or the working
+  directory, in that order. Paths must remain inside the real root. Private
+  paths (including dotenv), ignored files, symlink escapes, unnamed buffers,
+  and special or non-modifiable buffers are excluded.
+- The hosted request contains source text, actual edit history, and optional
+  retrieved text from allowed files. Path checks are not secret-content
+  redaction. Review what your provider may receive before enabling this feature.
+- Source and retrieved evidence are checked before sending, before previewing,
+  and before accepting. Stale or invalid results are rejected, not rebased.
+  A valid `{"none":true}` response simply means no follow-up preview.
+
+Use `:Bilayer next_edit disable` to cancel work and clear next-edit history.
+Set `next_edit.enable = false` in your saved config to keep it off after restart.
+Your existing FIM completion remains the fallback when no next-edit preview is
+available; a rejected prediction is not converted into a FIM request.
+
+For configuration, privacy details, rollback, and offline validation limits,
+see the [next-edit user guide](docs/plan/next-edit-user-guide.md). Setup, command
+wiring, and full-bank offline oracle replay checks pass. These checks do not
+measure prediction quality or improvement over FIM. Paid benchmark process
+starts remain **0/20** at this checkpoint.
 
 # Duet (Next Edit Prediction)
 
@@ -1985,13 +2296,39 @@ The duet module provides functions to programmatically control duet prediction:
 }
 ```
 
+## Next Edit
+
+After setup, the command actions are also available from Lua:
+
+```lua
+local actions = require('bilayer.next_edit').action
+actions.enable()
+actions.predict() -- Request a preview, not an edit.
+-- Call one of these only after reviewing the preview:
+-- actions.apply()
+-- actions.dismiss()
+-- actions.disable()
+```
+
+`apply` and `dismiss` use the shared duet actions. `enable` starts fresh history;
+`disable` cancels pending work and clears next-edit history. Ordinary automatic
+triggering is controlled by `next_edit.auto_trigger`, not by `actions.enable()`.
+
 ## Lualine
 
-Bilayer provides a Lualine component that displays the current status of Bilayer requests. This component shows:
+Bilayer provides a Lualine component that displays live status, performance, and
+spending for your completion session:
 
-- The name of the active provider and model
-- The current request count (e.g., "1/3")
-- An animated spinner while processing
+- Animated status indicator (rotating spinner while waiting, wave while tokens
+  stream in, checkmark flash when you accept, and zero timer overhead when idle)
+- Configurable segments (`status`, `name`, `latency`, `tokens`, `cache`,
+  `cost`, `accepts`) with automatic compact mode on narrow windows
+- Multi-currency session cost, using published RMB prices for DeepSeek and Qwen
+  when `cost.currency = 'CNY'`
+- Colors that follow your active Neovim colorscheme (and refresh on
+  `:colorscheme`), plus per-state overrides
+- Fixed-width numeric formatting (`stable_width = true`) so the rest of the
+  status line does not jump around
 
 To use the Bilayer Lualine component, add it to your Lualine configuration:
 
@@ -2003,13 +2340,42 @@ require('lualine').setup {
         lualine_x = {
             {
                 require 'bilayer.lualine',
-                -- the follwing is the default configuration
-                -- the name displayed in the lualine. Set to "provider", "model" or "both"
-                -- display_name = 'both',
-                -- separator between provider and model name for option "both"
-                -- provider_model_separator = ':',
-                -- whether show display_name when no completion requests are active
-                -- display_on_idle = false,
+                -- Choose which segments to show and in what order:
+                -- 'status', 'name', 'latency', 'tokens', 'cost', 'cache', 'accepts'
+                show = { 'status', 'name', 'latency', 'cost' },
+                -- Collapse to fewer segments when the window is narrower than compact_width.
+                compact_show = { 'status', 'latency' },
+                compact_width = 100,
+                -- Pad numeric segments and keep component width monotonic to prevent statusline jitter.
+                stable_width = true,
+                -- Optional fixed minimum width (e.g. 34) to prevent even the first-request expansion.
+                min_width = 0,
+                -- 'provider', 'model', 'both', or 'none'
+                display_name = 'provider',
+                provider_model_separator = ':',
+                -- Keep showing the calm idle summary between requests.
+                display_on_idle = true,
+                -- Timer-driven spinner and streaming wave animation (stops completely when idle).
+                animation = {
+                    enable = true,
+                    style = 'braille', -- 'braille', 'dots', 'orbit', 'spark', or 'wave'
+                    interval_ms = 80,
+                    accept_flash_ms = 600,
+                    error_flash_ms = 3000,
+                },
+                -- 'last', 'ttft', 'ema', or 'both' (ttft/last)
+                latency = { mode = 'last' },
+                -- Set detail = true to show input/output tokens separately.
+                tokens = { detail = false },
+                -- Billing currency: 'USD', 'CNY' (native RMB rates for DeepSeek/Qwen),
+                -- 'EUR', 'GBP', 'JPY', 'HKD', 'TWD', 'KRW', or custom `rate` / `symbol`.
+                cost = { currency = 'USD' },
+                -- Per-state colors default to 'auto' (adapts to your active colorscheme
+                -- and updates on :colorscheme). You can also set a highlight group name
+                -- ('DiagnosticWarn'), hex string ('#e0af68'), or table ({ fg, bg, gui }).
+                -- colors = { idle = 'auto', fetching = 'DiagnosticWarn', error = '#f7768e' },
+                -- Override model prices (per 1M tokens in your billing currency, or set `currency`).
+                -- pricing = { input = 2.0, cache_hit = 0.2, output = 3.0 },
             },
             'encoding',
             'fileformat',
@@ -2018,6 +2384,10 @@ require('lualine').setup {
     },
 }
 ```
+
+Click the component (or run `:Bilayer stats`) to view the full session breakdown
+(requests, accept rate, latency, tokens, cache hit ratio, and estimated cost).
+Run `:Bilayer stats reset` to zero the counters.
 
 </details>
 
@@ -2030,7 +2400,13 @@ require('lualine').setup {
   the user interface.
 - **BilayerRequestStarted**: Triggered immediately after the completion request
   is dispatched, signaling that the request is in progress.
+- **BilayerRequestFirstToken**: Triggered when the first non-empty text chunk
+  arrives for a streaming request.
 - **BilayerRequestFinished**: Triggered upon completion of the request.
+- **BilayerSuggestionAccepted**: Triggered when a virtual-text suggestion is
+  accepted (full, line, or word).
+- **BilayerPreviewChanged**: Triggered when the virtual-text preview transitions
+  between hidden and visible.
 
 ### Duet Events
 
@@ -2053,6 +2429,17 @@ Each event includes a `data` field containing the following properties:
   providers make multiple requests.
 - `timestamp`: A Unix timestamp representing the start of the request cycle
   (corresponding to the `BilayerRequestStartedPre` event).
+- `latency_ms` (optional, on `BilayerRequestFinished`): Total request duration
+  in milliseconds.
+- `ttft_ms` (optional, on `BilayerRequestFirstToken` and
+  `BilayerRequestFinished`): Time to first streamed token in milliseconds.
+- `usage` (optional, on `BilayerRequestFinished`): Token counts reported by the
+  provider (`prompt_tokens`, `completion_tokens`, `cache_hit_tokens`,
+  `estimated`).
+- `aborted` (optional, on `BilayerRequestFinished`): `true` when the request was
+  cancelled because typing continued.
+- `error` (optional, on `BilayerRequestFinished`): Error kind when the request
+  failed (`'timeout'`, `'http'`, or `'spawn'`).
 
 # FAQ
 

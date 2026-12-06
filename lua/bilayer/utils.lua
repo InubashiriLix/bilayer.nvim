@@ -134,6 +134,23 @@ function M.get_or_eval_value(val)
     return val()
 end
 
+---@param rel_path string?
+---@return string
+function M.add_path_comment(rel_path)
+    if type(rel_path) ~= 'string' or rel_path == '' then
+        return ''
+    end
+    local path_string = 'Path: ' .. rel_path
+    local commentstring = vim.bo.commentstring
+    if commentstring == nil or commentstring == '' then
+        return '// ' .. path_string
+    end
+    if commentstring:find '%%s' then
+        return (commentstring:gsub('%%s', path_string))
+    end
+    return commentstring .. ' ' .. path_string
+end
+
 ---@return string
 function M.add_language_comment()
     if vim.bo.ft == nil or vim.bo.ft == '' then
@@ -283,6 +300,7 @@ function M.get_context(cmp_context)
     }
 
     if n_chars_before + n_chars_after > config.context_window then
+        local target_before = n_chars_before
         -- use some heuristic to decide the context length of before cursor and after cursor
         if n_chars_before < config.context_window * config.context_ratio then
             -- If the context length before cursor does not exceed the maximum
@@ -292,30 +310,135 @@ function M.get_context(cmp_context)
         elseif n_chars_after < config.context_window * (1 - config.context_ratio) then
             -- if the context length after cursor does not exceed the maximum
             -- size, we include the full content after the cursor.
-            lines_before = vim.fn.strcharpart(lines_before, n_chars_before + n_chars_after - config.context_window)
+            target_before = config.context_window - n_chars_after
+            lines_before = vim.fn.strcharpart(lines_before, n_chars_before - target_before)
             opts.is_incomplete_before = true
         else
             -- at the middle of the file, use the context_ratio to determine the allocation
             lines_after =
                 vim.fn.strcharpart(lines_after, 0, math.floor(config.context_window * (1 - config.context_ratio)))
-
-            lines_before = vim.fn.strcharpart(
-                lines_before,
-                n_chars_before - math.floor(config.context_window * config.context_ratio)
-            )
+            target_before = math.floor(config.context_window * config.context_ratio)
+            lines_before = vim.fn.strcharpart(lines_before, n_chars_before - target_before)
 
             opts.is_incomplete_before = true
             opts.is_incomplete_after = true
         end
+
+        -- When the top of the file was cut off, keep the file's leading imports
+        -- block so types and modules remain visible to the model.
+        if opts.is_incomplete_before and #lines_before_list > 0 then
+            local header_budget = math.min(math.floor(target_before * 0.35), 1600)
+            local header_lines = {}
+            local header_chars = 0
+            local in_multiline_import = false
+            local scan_end = math.min(#lines_before_list, 80)
+            for i = 1, scan_end do
+                local line = lines_before_list[i]
+                local trimmed = vim.trim(line)
+                local is_import = in_multiline_import
+                    or trimmed:match '^use%s+' ~= nil
+                    or trimmed:match '^pub%s+use%s+' ~= nil
+                    or trimmed:match '^mod%s+' ~= nil
+                    or trimmed:match '^pub%s+mod%s+' ~= nil
+                    or trimmed:match '^import%s+' ~= nil
+                    or trimmed:match '^from%s+[%w_%.]+%s+import%s+' ~= nil
+                    or trimmed:match '^#include%s+' ~= nil
+                    or trimmed:match '^package%s+' ~= nil
+                    or trimmed:match '^local%s+[%w_]+%s*=%s*require' ~= nil
+                if is_import then
+                    if trimmed:find('{', 1, true) and not trimmed:find('}', 1, true) then
+                        in_multiline_import = true
+                    elseif in_multiline_import and trimmed:find('}', 1, true) then
+                        in_multiline_import = false
+                    end
+                    local cost = vim.fn.strchars(line) + 1
+                    if header_chars + cost > header_budget then
+                        break
+                    end
+                    header_lines[#header_lines + 1] = line
+                    header_chars = header_chars + cost
+                elseif
+                    trimmed ~= ''
+                    and trimmed:sub(1, 2) ~= '//'
+                    and trimmed:sub(1, 1) ~= '#'
+                    and trimmed:sub(1, 2) ~= '--'
+                then
+                    if #header_lines > 0 then
+                        break
+                    end
+                end
+            end
+            if #header_lines > 0 then
+                local header = table.concat(header_lines, '\n')
+                -- Drop a partial leading line from the truncated tail and leave room for the header.
+                local tail = lines_before:match '^[^\n]*\n(.*)$' or lines_before
+                local tail_budget = math.max(0, target_before - header_chars - 6)
+                local tail_chars = vim.fn.strchars(tail)
+                if tail_chars > tail_budget then
+                    tail = vim.fn.strcharpart(tail, tail_chars - tail_budget)
+                    tail = tail:match '^[^\n]*\n(.*)$' or tail
+                end
+                if not tail:find(header_lines[1], 1, true) then
+                    lines_before = header .. '\n\n' .. tail
+                end
+            end
+        end
+    end
+
+    local buf_name = vim.api.nvim_buf_get_name(0)
+    if buf_name ~= '' then
+        local full = vim.fs.normalize(vim.fn.fnamemodify(buf_name, ':p'))
+        local root = vim.fs.root(full, {
+            '.git',
+            'Cargo.toml',
+            'pyproject.toml',
+            'setup.py',
+            'requirements.txt',
+            'package.json',
+            'tsconfig.json',
+            'CMakeLists.txt',
+            'compile_commands.json',
+            'go.mod',
+            'pom.xml',
+            'build.gradle',
+        })
+        if root and root ~= '' then
+            local prefix = vim.fs.normalize(root)
+            prefix = prefix == '/' and '/' or (prefix .. '/')
+            if full:sub(1, #prefix) == prefix then
+                opts.relative_path = full:sub(#prefix + 1)
+            end
+        end
+        opts.relative_path = opts.relative_path or vim.fs.basename(full)
     end
 
     local lsp_provider = config.context_providers and config.context_providers.lsp
     if lsp_provider and lsp_provider.enable then
-        local ok, lsp_context = pcall(function()
-            return require('bilayer.context.lsp').collect(0)
+        local ok, lsp_context, lsp_stats = pcall(function()
+            return require('bilayer.context.lsp').collect(0, {
+                lines_before = lines_before,
+                lines_after = lines_after,
+            })
         end)
-        if ok and lsp_context then
+        if ok then
             opts.lsp_context = lsp_context
+            opts.lsp_stats = lsp_stats
+        end
+    end
+
+    local repo_provider = config.context_providers and config.context_providers.repo
+    if repo_provider and repo_provider.enable then
+        local ok, repo_context, repo_stats = pcall(function()
+            return require('bilayer.context.repo').collect(0, {
+                lines_before = lines_before,
+                lines_after = lines_after,
+                cursor_line = cursor.line,
+                cursor_col = math.max((cursor.col or 1) - 1, 0),
+            })
+        end)
+        if ok then
+            opts.repo_context = repo_context
+            opts.repo_stats = repo_stats
         end
     end
 
@@ -572,6 +695,7 @@ function M.no_stream_decode(response, data_file, provider, get_text_fn)
         return
     end
 
+    local usage = require('bilayer.stats').extract_usage(json)
     local result_str
 
     success, result_str = pcall(get_text_fn, json)
@@ -582,10 +706,10 @@ function M.no_stream_decode(response, data_file, provider, get_text_fn)
         else
             M.notify(provider .. ' returns no text: ' .. vim.inspect(json), 'verbose', vim.log.levels.INFO)
         end
-        return
+        return nil, usage
     end
 
-    return result_str
+    return result_str, usage
 end
 
 ---Read every candidate from a reply that holds more than one.
@@ -628,6 +752,7 @@ function M.decode_all_choices(response, data_file, provider, get_text_fn)
         return
     end
 
+    local usage = require('bilayer.stats').extract_usage(json)
     local texts = {}
 
     for _, choice in ipairs(choices) do
@@ -637,7 +762,7 @@ function M.decode_all_choices(response, data_file, provider, get_text_fn)
         end
     end
 
-    return texts
+    return texts, usage
 end
 
 ---@param response vim.SystemCompleted
@@ -651,6 +776,9 @@ function M.stream_decode(response, data_file, provider, get_text_fn)
 
     local result = {}
     local responses = vim.split(response.stdout or '', '\n', { plain = true, trimempty = false })
+    local stats = require 'bilayer.stats'
+    ---@type bilayer.TokenUsage?
+    local usage = nil
 
     for _, line in ipairs(responses) do
         local success, json, text
@@ -659,6 +787,17 @@ function M.stream_decode(response, data_file, provider, get_text_fn)
         success, json = pcall(vim.json.decode, line)
         if not success then
             goto continue
+        end
+
+        local chunk_usage = stats.extract_usage(json)
+        if chunk_usage then
+            if usage then
+                usage.prompt_tokens = math.max(usage.prompt_tokens, chunk_usage.prompt_tokens)
+                usage.completion_tokens = math.max(usage.completion_tokens, chunk_usage.completion_tokens)
+                usage.cache_hit_tokens = math.max(usage.cache_hit_tokens, chunk_usage.cache_hit_tokens)
+            else
+                usage = chunk_usage
+            end
         end
 
         success, text = pcall(get_text_fn, json)
@@ -697,15 +836,16 @@ function M.stream_decode(response, data_file, provider, get_text_fn)
                 vim.log.levels.INFO
             )
         end
-        return
+        return nil, usage
     end
 
-    return result_str
+    return result_str, usage
 end
 
 ---@class bilayer.SseReader
 ---@field push fun(chunk: string)
 ---@field text fun(): string
+---@field usage fun(): bilayer.TokenUsage?
 
 ---Read the text out of a response that arrives in pieces.
 ---
@@ -716,6 +856,9 @@ end
 function M.new_sse_reader(get_text_fn)
     local parts = {}
     local pending = ''
+    local stats = require 'bilayer.stats'
+    ---@type bilayer.TokenUsage?
+    local usage = nil
 
     local function push(chunk)
         pending = pending .. chunk
@@ -739,6 +882,17 @@ function M.new_sse_reader(get_text_fn)
                 goto continue
             end
 
+            local chunk_usage = stats.extract_usage(json)
+            if chunk_usage then
+                if usage then
+                    usage.prompt_tokens = math.max(usage.prompt_tokens, chunk_usage.prompt_tokens)
+                    usage.completion_tokens = math.max(usage.completion_tokens, chunk_usage.completion_tokens)
+                    usage.cache_hit_tokens = math.max(usage.cache_hit_tokens, chunk_usage.cache_hit_tokens)
+                else
+                    usage = chunk_usage
+                end
+            end
+
             local text_ok, text = pcall(get_text_fn, json)
             if not text_ok or type(text) ~= 'string' or text == '' then
                 goto continue
@@ -753,6 +907,9 @@ function M.new_sse_reader(get_text_fn)
         push = push,
         text = function()
             return table.concat(parts)
+        end,
+        usage = function()
+            return usage
         end,
     }
 end
@@ -785,17 +942,34 @@ M.list_dedup = function(list)
 end
 
 ---@class bilayer.EventData
----@field provider string the name of the provider
----@field name string the name of the subprovider for openai-compatible and openai-fim-compatible
----@field model string the model name used during this event
----@field n_requests number the number of requests launched during this event
+---@field provider? string the name of the provider
+---@field name? string the name of the subprovider for openai-compatible and openai-fim-compatible
+---@field model? string the model name used during this event
+---@field n_requests? number the number of requests launched during this event
 ---@field request_idx? number the index of the current request
----@field timestamp number the timestamp of the event at MbilayerRequestStartedPre
+---@field timestamp? number the timestamp of the event at BilayerRequestStartedPre
+---@field latency_ms? integer request duration in milliseconds
+---@field ttft_ms? integer time to first streamed token in milliseconds
+---@field usage? bilayer.TokenUsage token usage reported by the provider
+---@field prompt_chars? integer prompt character count used for fallback token estimation
+---@field output_chars? integer output character count used for fallback token estimation
+---@field aborted? boolean true when the request was cancelled by newer user input
+---@field error? string error kind when the request failed (`timeout`, `http`, `spawn`)
 
 ---@param event string The bilayer event to run
----@param opts bilayer.EventData The bilayer data event
+---@param opts? bilayer.EventData The bilayer data event
 function M.run_event(event, opts)
     opts = opts or {}
+    local stats = require 'bilayer.stats'
+    if event == 'BilayerRequestStartedPre' then
+        stats.on_request_start_pre(opts)
+    elseif event == 'BilayerRequestStarted' then
+        stats.on_request_start(opts)
+    elseif event == 'BilayerRequestFirstToken' then
+        stats.on_first_token()
+    elseif event == 'BilayerRequestFinished' then
+        stats.on_request_finish(opts)
+    end
     vim.api.nvim_exec_autocmds('User', { pattern = event, data = opts })
 end
 
@@ -874,37 +1048,101 @@ function M.starts_with_typed_char(key)
     return expanded:sub(1, 1) ~= '<'
 end
 
----Whether a completion menu (nvim-cmp, blink-cmp, or the builtin popup menu)
+---Return the loaded `blink.cmp` module when available, without forcing a load
+---unless it is already on `package.loaded` or installed.
+---@return table?
+local function get_blink()
+    local loaded = package.loaded['blink.cmp'] or package.loaded['blink-cmp']
+    if type(loaded) == 'table' then
+        return loaded
+    end
+    local ok, blink = pcall(require, 'blink.cmp')
+    if ok and type(blink) == 'table' then
+        return blink
+    end
+    return nil
+end
+
+---Whether `blink.cmp` is currently showing its own inline ghost text.
+---@return boolean
+function M.blink_ghost_text_visible()
+    local blink = get_blink()
+    if blink and type(blink.is_ghost_text_visible) == 'function' then
+        local ok, visible = pcall(blink.is_ghost_text_visible)
+        return ok and visible == true
+    end
+    return false
+end
+
+---Whether a completion menu (nvim-cmp, blink.cmp, or the builtin popup menu)
 ---is currently visible.
 ---@return boolean
 function M.completion_menu_visible()
-    local has_cmp = pcall(require, 'cmp')
-    local cmp_visible = false
+    if vim.fn.pumvisible() == 1 then
+        return true
+    end
 
-    local has_blink = pcall(require, 'blink-cmp')
-    local blink_visible = false
-
-    if has_cmp then
-        local ok, _cmp_visible = pcall(function()
-            return require('cmp').core.view:visible()
-        end)
-
+    local cmp = package.loaded.cmp
+    if cmp == nil then
+        local ok, mod = pcall(require, 'cmp')
         if ok then
-            cmp_visible = _cmp_visible
+            cmp = mod
+        end
+    end
+    if type(cmp) == 'table' then
+        local ok, visible = pcall(function()
+            return cmp.core.view:visible()
+        end)
+        if ok and visible then
+            return true
         end
     end
 
-    if has_blink then
-        local ok, _blink_visible = pcall(function()
-            return require('blink-cmp').is_visible()
+    local blink = get_blink()
+    if blink then
+        local ok, visible = pcall(function()
+            if type(blink.is_visible) == 'function' then
+                return blink.is_visible()
+            end
+            if type(blink.is_menu_visible) == 'function' then
+                return blink.is_menu_visible()
+            end
+            return false
         end)
-
-        if ok then
-            blink_visible = _blink_visible
+        if ok and visible then
+            return true
         end
     end
 
-    return vim.fn.pumvisible() == 1 or cmp_visible or blink_visible
+    return false
+end
+
+---Close any visible completion popup menu (builtin pum, blink.cmp, or nvim-cmp).
+function M.close_completion_menu()
+    if vim.fn.pumvisible() == 1 then
+        vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<C-e>', true, true, true), 'n', true)
+    end
+
+    local blink = get_blink()
+    if blink and type(blink.hide) == 'function' then
+        local ok_vis, vis = pcall(function()
+            return (type(blink.is_visible) == 'function' and blink.is_visible())
+                or (type(blink.is_menu_visible) == 'function' and blink.is_menu_visible())
+        end)
+        if ok_vis and vis then
+            pcall(blink.hide)
+        end
+    end
+
+    local cmp = package.loaded.cmp
+    if type(cmp) == 'table' and type(cmp.abort) == 'function' then
+        local ok_vis, vis = pcall(function()
+            return cmp.core.view:visible()
+        end)
+        if ok_vis and vis then
+            pcall(cmp.abort)
+        end
+    end
 end
 
 return M

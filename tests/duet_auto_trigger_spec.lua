@@ -60,6 +60,57 @@ return {
         end,
     },
     {
+        name = 'duet auto trigger ignores a cancelled callback that was already queued',
+        run = function()
+            helpers.setup_root_config { duet = { provider = 'test', auto_trigger = { debounce = 20 } } }
+            local calls = 0
+            package.loaded['bilayer.duet.backends.test'] = {
+                complete = function()
+                    calls = calls + 1
+                end,
+            }
+            local duet = helpers.reload 'bilayer.duet'
+            duet.setup()
+            local bufnr = create_normal_buffer({ 'return 1' }, { 1, 8 })
+            duet.action.enable_auto_trigger()
+            local original = vim.defer_fn
+            local deferred = {}
+            vim.defer_fn = function(callback, timeout)
+                if timeout ~= 20 then
+                    return original(callback, timeout)
+                end
+                local fake = { callback = callback, stopped = false, closed = false }
+                function fake:stop()
+                    self.stopped = true
+                end
+                function fake:close()
+                    self.closed = true
+                end
+                function fake:is_closing()
+                    return self.closed
+                end
+                deferred[#deferred + 1] = fake
+                return fake
+            end
+            local ok, err = xpcall(function()
+                vim.api.nvim_exec_autocmds('TextChangedI', { buffer = bufnr })
+                vim.api.nvim_exec_autocmds('TextChangedI', { buffer = bufnr })
+                helpers.expect_equal(#deferred, 2)
+                helpers.expect_truthy(deferred[1].stopped)
+                deferred[1].callback()
+                helpers.expect_equal(calls, 0, 'a cancelled callback must not request a prediction')
+                deferred[2].callback()
+                helpers.expect_equal(calls, 1)
+            end, debug.traceback)
+            vim.defer_fn = original
+            duet.action.dismiss()
+            helpers.delete_buffer(bufnr)
+            if not ok then
+                error(err)
+            end
+        end,
+    },
+    {
         name = 'duet auto trigger stays quiet when disabled or gated by its own enable_predicates',
         run = function()
             helpers.setup_root_config {
@@ -209,6 +260,59 @@ return {
                 'manual predict should keep the default flush timeout'
             )
 
+            helpers.delete_buffer(bufnr)
+        end,
+    },
+    {
+        name = 'disabling Duet auto trigger cancels pending predictions',
+        run = function()
+            helpers.setup_root_config { duet = { provider = 'test', auto_trigger = { debounce = 20 } } }
+            local calls = 0
+            package.loaded['bilayer.duet.backends.test'] = {
+                complete = function()
+                    calls = calls + 1
+                end,
+            }
+            local duet = helpers.reload 'bilayer.duet'
+            duet.setup()
+            local bufnr = create_normal_buffer({ 'return 1' }, { 1, 8 })
+            duet.action.enable_auto_trigger()
+            vim.api.nvim_exec_autocmds('TextChangedI', { buffer = bufnr })
+            duet.action.disable_auto_trigger()
+            vim.wait(70, function()
+                return false
+            end, 5)
+            helpers.expect_equal(calls, 0, 'disabled auto trigger must not finish its pending prediction')
+            duet.action.enable_auto_trigger()
+            vim.api.nvim_exec_autocmds('TextChangedI', { buffer = bufnr })
+            duet.action.toggle_auto_trigger()
+            vim.wait(70, function()
+                return false
+            end, 5)
+            helpers.expect_equal(calls, 0, 'toggled-off auto trigger must not finish its pending prediction')
+            helpers.delete_buffer(bufnr)
+        end,
+    },
+    {
+        name = 'reconfiguring Duet cancels an earlier auto-trigger timer',
+        run = function()
+            helpers.setup_root_config { duet = { provider = 'test', auto_trigger = { debounce = 20 } } }
+            local calls = 0
+            package.loaded['bilayer.duet.backends.test'] = {
+                complete = function()
+                    calls = calls + 1
+                end,
+            }
+            local duet = helpers.reload 'bilayer.duet'
+            duet.setup()
+            local bufnr = create_normal_buffer({ 'return 1' }, { 1, 8 })
+            duet.action.enable_auto_trigger()
+            vim.api.nvim_exec_autocmds('TextChangedI', { buffer = bufnr })
+            duet.setup()
+            vim.wait(70, function()
+                return false
+            end, 5)
+            helpers.expect_equal(calls, 0, 'an old setup must not request after reconfiguration')
             helpers.delete_buffer(bufnr)
         end,
     },

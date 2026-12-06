@@ -7,6 +7,10 @@ local M = {}
 ---@field filename string home-relative buffer name ('~'-shortened), or '[No Name]'
 ---@field diff string unified diff hunks without file headers or trailing newline
 ---@field text string fully formatted prompt block for this event
+---@field seq integer? Shared actual change sequence.
+---@field path string? Canonical path for shared events.
+---@field first_line integer? First changed line, one-based.
+---@field last_line integer? Last changed line, one-based.
 
 ---@class bilayer.DuetEditBufferState
 ---@field snapshot_file string temp file holding the baseline text
@@ -44,9 +48,18 @@ local function get_config()
     return bilayer.config and bilayer.config.duet.recent_edits or nil
 end
 
+---@return table?
+local function shared_config()
+    local config = require('bilayer').config
+    return config and config.next_edit and config.next_edit.enable and config.next_edit or nil
+end
+
 ---@param bufnr integer
 ---@return boolean
 local function is_trackable(bufnr)
+    if shared_config() then
+        return false
+    end
     local config = get_config()
     if internal.disabled or not config or not config.enabled then
         return false
@@ -129,6 +142,10 @@ end
 ---an event. No-op if the buffer is already tracked or fails the guards.
 ---@param bufnr integer
 function M.track(bufnr)
+    if shared_config() then
+        require('bilayer.history').attach(bufnr)
+        return
+    end
     if internal.buffers[bufnr] or not is_trackable(bufnr) then
         return
     end
@@ -185,11 +202,100 @@ local function format_event(display_name, diff)
     return string.format('User edited "%s":\n\n%s', display_name, diff)
 end
 
+---@param bufnr integer?
+---@return bilayer.DuetEditEvent[]
+local function shared_events(bufnr)
+    local config = shared_config()
+    if not config then
+        return {}
+    end
+    bufnr = bufnr or api.nvim_get_current_buf()
+    local ok, snapshot = pcall(require('bilayer.next_edit.policy').check, bufnr, config)
+    if not ok or not snapshot then
+        return {}
+    end
+    local history = require 'bilayer.history'
+    history.attach(bufnr)
+    local actual = history.recent(snapshot, config.history)
+    local result = {} ---@type bilayer.DuetEditEvent[]
+    local options = get_config()
+    ---@diagnostic disable-next-line: deprecated
+    local diff = (vim.text and vim.text.diff) or vim.diff
+    for index = #actual, 1, -1 do
+        local event = actual[index]
+        local unified, first_line, last_line
+        if event.representation == 'ranges' then
+            local parts = {}
+            for _, range in ipairs(event.ranges or {}) do
+                local preceding, following = range.context_before or {}, range.context_after or {}
+                local old_count = #preceding + #range.before_lines + #following
+                local new_count = #preceding + #range.after_lines + #following
+                local old_start = range.before_start_row - #preceding
+                local new_start = range.after_start_row - #preceding
+                parts[#parts + 1] = ('@@ -%d,%d +%d,%d @@'):format(
+                    old_start + (old_count > 0 and 1 or 0),
+                    old_count,
+                    new_start + (new_count > 0 and 1 or 0),
+                    new_count
+                )
+                for _, line in ipairs(preceding) do
+                    parts[#parts + 1] = ' ' .. line
+                end
+                for _, line in ipairs(range.before_lines) do
+                    parts[#parts + 1] = '-' .. line
+                end
+                for _, line in ipairs(range.after_lines) do
+                    parts[#parts + 1] = '+' .. line
+                end
+                for _, line in ipairs(following) do
+                    parts[#parts + 1] = ' ' .. line
+                end
+                first_line = math.min(first_line or math.huge, range.after_start_row + 1)
+                last_line = math.max(last_line or 1, range.after_end_row, range.after_start_row + 1)
+            end
+            unified = table.concat(parts, '\n')
+        else
+            local before = table.concat(event.before_lines or {}, '\n') .. '\n'
+            local after = table.concat(event.after_lines or {}, '\n') .. '\n'
+            local diff_ok, rendered = pcall(diff, before, after, {
+                result_type = 'unified',
+                ctxlen = options and options.diff_context_lines or 3,
+            })
+            unified = diff_ok and type(rendered) == 'string' and rendered:gsub('\n$', '') or ''
+            local hunks_ok, hunks = pcall(diff, before, after, { result_type = 'indices' })
+            if hunks_ok and type(hunks) == 'table' then
+                for _, hunk in ipairs(hunks) do
+                    local start = hunk[3] - (hunk[4] > 0 and 1 or 0)
+                    first_line = math.min(first_line or math.huge, start + 1)
+                    last_line = math.max(last_line or 1, start + hunk[4], start + 1)
+                end
+            end
+        end
+        if unified ~= '' then
+            local filename = vim.fn.fnamemodify(event.path, ':~')
+            result[#result + 1] = {
+                bufnr = event.bufnr,
+                filename = filename,
+                diff = unified,
+                text = format_event(filename, unified),
+                seq = event.seq,
+                path = event.path,
+                first_line = first_line or 1,
+                last_line = last_line or first_line or 1,
+            }
+        end
+    end
+    return result
+end
+
 ---@param bufnr integer
 ---@param filename string captured when the diff was started, since the
 ---buffer may no longer exist by the time an orphaned diff completes
 ---@param unified string
 local function push_event(bufnr, filename, unified)
+    if shared_config() then
+        return
+    end
     local config = get_config()
     if not config then
         return
@@ -434,8 +540,9 @@ local function start_flush(bufnr)
     state.process = result
 end
 
----Flush the pending edit burst for a buffer: the burst is written to a temp
----file and diffed against the baseline snapshot by an external diff process,
+---Flush shared actual changes synchronously when next-edit is enabled.
+---The standalone recorder writes the burst to a temp file and compares it
+---against the baseline snapshot with an external diff process,
 ---asynchronously; its completion callback records an event when the diff is
 ---non-empty and rotates the baseline. Establishes the baseline without
 ---emitting an event when the buffer is not tracked yet.
@@ -450,6 +557,12 @@ end
 ---@param bufnr integer
 ---@param opts? { wait?: boolean, timeout?: integer }
 function M.flush(bufnr, opts)
+    if shared_config() then
+        local history = require 'bilayer.history'
+        history.attach(bufnr)
+        history.flush()
+        return
+    end
     start_flush(bufnr)
 
     local config = get_config()
@@ -516,8 +629,21 @@ function M.render()
     end
 
     local parts = {}
-    for _, event in ipairs(internal.events) do
-        table.insert(parts, event.text)
+    if shared_config() then
+        local available = shared_events()
+        local total = 0
+        for index = #available, 1, -1 do
+            local event = available[index]
+            if #parts >= config.max_events or total + #event.text > config.max_total_chars then
+                break
+            end
+            table.insert(parts, 1, event.text)
+            total = total + #event.text
+        end
+    else
+        for _, event in ipairs(internal.events) do
+            table.insert(parts, event.text)
+        end
     end
 
     local history = table.concat(parts, '\n\n')
@@ -528,9 +654,12 @@ function M.render()
     return '<edit_history>\n' .. history .. '\n</edit_history>'
 end
 
----@return bilayer.DuetEditEvent[] oldest first; a copy, so callers cannot
----corrupt the recorder's total_chars accounting by mutating it
-function M.get_events()
+---@param bufnr integer? Source buffer for shared root and privacy checks.
+---@return bilayer.DuetEditEvent[] oldest first; independent copies.
+function M.get_events(bufnr)
+    if shared_config() then
+        return shared_events(bufnr)
+    end
     return vim.deepcopy(internal.events)
 end
 
@@ -553,6 +682,11 @@ end
 ---@param info { buf: integer }
 local function on_text_changed(info)
     local bufnr = info.buf
+    if shared_config() then
+        drop_buffer_state(bufnr)
+        require('bilayer.history').attach(bufnr)
+        return
+    end
     local state = internal.buffers[bufnr]
 
     if not state then
@@ -576,6 +710,9 @@ function M.setup()
     api.nvim_create_augroup(augroup_name, { clear = true })
     internal.started = false
 
+    if shared_config() then
+        return
+    end
     local config = get_config()
     if config and config.enabled == true then
         M.ensure_setup()
@@ -587,6 +724,13 @@ end
 ---tri-state config or by an earlier failure. When the configured diff program
 ---is not executable, notifies once and leaves the recorder off.
 function M.ensure_setup()
+    if shared_config() then
+        if internal.started or next(internal.buffers) or next(internal.orphans) then
+            M.setup()
+        end
+        require('bilayer.history').attach(api.nvim_get_current_buf())
+        return
+    end
     local config = get_config()
     if internal.started or internal.disabled or not config or not config.enabled then
         return

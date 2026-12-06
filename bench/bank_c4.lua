@@ -1,0 +1,564 @@
+-- Builds and re-proves the diagnostic-dependent completion cases.
+--
+-- The pinned project cannot produce diagnostics offline because its
+-- dependencies are not cached, so these cases use a small dependency-free
+-- fixture crate instead. Every case records a diagnostic observed from a
+-- real rust-analyzer; a case without an observed diagnostic is never emitted.
+
+local M = {}
+
+local installed = '/home/inubashiri/.rustup/toolchains/stable-x86_64-unknown-linux-gnu'
+local pinned_parser = '/home/inubashiri/.local/share/nvim/site/parser/rust.so'
+
+local TIMEOUT_MS = 45000
+local INIT_TIMEOUT_MS = 60000
+--- Publishes are settled when none arrives for this long. The context pass
+--- uses the same quiet window; it is repeated here instead of imported
+--- because requiring bank_context would load the whole context pass.
+local QUIET_MS = 400
+--- The collector cuts a diagnostic message to this many characters.
+local MAX_PROBE_CHARS = 160
+
+---@class bench.c4.Def
+---@field field string Missing field name; it is the dependency token.
+---@field type string Field type.
+
+--- One case per field. Each file misses one field in a struct literal, and
+--- the cut line is the initializer that writes every field.
+---@type bench.c4.Def[]
+local DEFS = {
+    { field = 'title', type = 'String' },
+    { field = 'count', type = 'usize' },
+    { field = 'owner', type = 'String' },
+    { field = 'label', type = 'String' },
+    { field = 'color', type = 'u8' },
+    { field = 'path', type = 'String' },
+    { field = 'tag', type = 'u32' },
+    { field = 'body', type = 'String' },
+    { field = 'enabled', type = 'bool' },
+    { field = 'level', type = 'i32' },
+    { field = 'score', type = 'u64' },
+    { field = 'kind', type = 'String' },
+}
+
+---@param field string
+---@return string
+local function struct_name(field)
+    return field:sub(1, 1):upper() .. field:sub(2) .. 'Card'
+end
+
+---@param value string
+---@return string
+local function literal(value)
+    if value == 'String' then
+        return 'String::new()'
+    end
+    if value == 'bool' then
+        return 'false'
+    end
+    return '0'
+end
+
+---@param data string
+---@return string[] lines
+local function split_lines(data)
+    local lines, start = {}, 0
+    while true do
+        local newline = data:find('\n', start + 1, true)
+        if not newline then
+            lines[#lines + 1] = data:sub(start + 1)
+            return lines
+        end
+        lines[#lines + 1] = data:sub(start + 1, newline - 1)
+        start = newline
+    end
+end
+
+M.split_lines = split_lines
+
+---@param path string
+---@return string
+local function read_bytes(path)
+    local stat = assert(vim.uv.fs_stat(path), 'cannot stat ' .. path)
+    local fd = assert(vim.uv.fs_open(path, 'r', 438), 'cannot open ' .. path)
+    local data = assert(vim.uv.fs_read(fd, stat.size, 0), 'cannot read ' .. path)
+    assert(vim.uv.fs_close(fd))
+    return data
+end
+
+M.read_bytes = read_bytes
+
+---@class bench.c4.FixtureCase
+---@field index integer
+---@field struct string
+---@field path string
+---@field text string
+---@field token string
+---@field expected string
+---@field error_line integer Zero-based line of the injected error.
+---@field row integer Zero-based line of the completion cut.
+
+---@type bench.c4.FixtureCase[]
+local CASES = {}
+for index, def in ipairs(DEFS) do
+    local struct = struct_name(def.field)
+    local expected = ('    %s { %s: %s, slot: 40, note: String::new() }'):format(struct, def.field, literal(def.type))
+    local broken = ('    %s { slot: 40, note: String::new() }'):format(struct)
+    local text = table.concat({
+        'use crate::config::' .. struct .. ';',
+        '',
+        'pub fn broken() -> ' .. struct .. ' {',
+        broken,
+        '}',
+        '',
+        'pub fn fixed() -> ' .. struct .. ' {',
+        expected,
+        '}',
+        '',
+    }, '\n')
+    CASES[index] = {
+        index = index,
+        struct = struct,
+        path = ('src/case_%02d.rs'):format(index),
+        text = text,
+        token = def.field,
+        expected = expected,
+        error_line = 3,
+        row = 7,
+    }
+end
+
+---@return string
+local function config_text()
+    local lines = {}
+    for _, def in ipairs(DEFS) do
+        lines[#lines + 1] = ('pub struct %s {'):format(struct_name(def.field))
+        lines[#lines + 1] = ('    pub %s: %s,'):format(def.field, def.type)
+        lines[#lines + 1] = '    pub slot: u32,'
+        lines[#lines + 1] = '    pub note: String,'
+        lines[#lines + 1] = '}'
+        lines[#lines + 1] = ''
+    end
+    return table.concat(lines, '\n')
+end
+
+--- Every fixture file, keyed by project-relative path.
+---@return table<string, string>
+function M.files()
+    local mods = {}
+    for _, case in ipairs(CASES) do
+        mods[#mods + 1] = 'mod ' .. case.path:match 'src/(.+)%.rs$' .. ';'
+    end
+    local out = {
+        ['Cargo.toml'] = '[package]\nname = "c4-fixture"\nversion = "0.1.0"\nedition = "2021"\n',
+        ['Cargo.lock'] = '# This file is automatically @generated by Cargo.\n'
+            .. '# It is not intended for manual editing.\n'
+            .. 'version = 4\n\n'
+            .. '[[package]]\nname = "c4-fixture"\nversion = "0.1.0"\n',
+        ['src/lib.rs'] = 'mod config;\n' .. table.concat(mods, '\n') .. '\n',
+        ['src/config.rs'] = config_text(),
+    }
+    for _, case in ipairs(CASES) do
+        out[case.path] = case.text
+    end
+    return out
+end
+
+--- Write the fixture crate under `root` and return each file's sha256.
+---@param root string
+---@return table<string, string>
+function M.materialize(root)
+    local manifest = {}
+    local files = M.files()
+    for path, text in pairs(files) do
+        local target = root .. '/' .. path
+        vim.fn.mkdir(vim.fs.dirname(target), 'p')
+        local fd = assert(vim.uv.fs_open(target, 'w', 420), 'cannot write ' .. target)
+        assert(vim.uv.fs_write(fd, text, 0) == #text, 'incomplete write: ' .. target)
+        assert(vim.uv.fs_close(fd))
+        manifest[path] = vim.fn.sha256(text)
+    end
+    return manifest
+end
+
+--- Hash every fixture file as it currently sits under `root`.
+---@param root string
+---@return table<string, string>
+function M.root_manifest(root)
+    local manifest = {}
+    for path in pairs(M.files()) do
+        manifest[path] = vim.fn.sha256(read_bytes(root .. '/' .. path))
+    end
+    return manifest
+end
+
+---@param manifest table<string, string>
+---@return string
+function M.manifest_hash(manifest)
+    local paths = {}
+    for path in pairs(manifest) do
+        paths[#paths + 1] = path
+    end
+    table.sort(paths)
+    local lines = {}
+    for _, path in ipairs(paths) do
+        lines[#lines + 1] = path .. '\t' .. manifest[path]
+    end
+    return vim.fn.sha256(table.concat(lines, '\n'))
+end
+
+--- Completion candidates without any diagnostic evidence. The span and the
+--- observed message are filled in only by `prove`, from a real server.
+---@return table[]
+function M.candidates()
+    local out = {}
+    for _, case in ipairs(CASES) do
+        out[#out + 1] = {
+            group = 'C4',
+            experiment = 'line',
+            project = 'c4_fixture',
+            source_project = 'fixture',
+            path = case.path,
+            row = case.row,
+            col = 0,
+            expected = case.expected,
+            reference_suffix = case.expected .. '\n',
+            error_line = case.error_line,
+            token = case.token,
+            dependency = {
+                kind = 'diagnostic',
+                block = 'diagnostics',
+                token = case.token,
+                code = '',
+                probe = '',
+                note = ('the answer uses %s, and the diagnostics block carries the language server message about the missing field on line %d'):format(
+                    case.token,
+                    case.error_line + 1
+                ),
+            },
+            ablation = {
+                removed_span = case.path .. ':' .. (case.error_line + 1),
+                after_removal = 'unverified',
+            },
+        }
+    end
+    return out
+end
+
+--- Pinned server and parser paths.
+---@return table<string, string>
+function M.server_paths()
+    return {
+        rust_analyzer = vim.env.BENCH_C4_RUST_ANALYZER or (installed .. '/bin/rust-analyzer'),
+        parser = vim.env.BENCH_C4_PARSER or pinned_parser,
+        rustc = installed .. '/bin/rustc',
+        cargo = installed .. '/bin/cargo',
+    }
+end
+
+---@param path string
+---@return boolean
+local function exists(path)
+    return vim.uv.fs_stat(path) ~= nil
+end
+
+--- One observation request: a buffer's lines plus the diagnostic predicate.
+---@class bench.c4.Request
+---@field path string
+---@field lines string[]
+---@field match fun(item: table): boolean
+
+--- The text the collector shows for a diagnostic: its first line, trimmed and
+--- cut to the collector's limit.
+---@param item table
+---@return string
+local function probe_line(item)
+    local first = vim.trim((item.message or ''):match '^[^\n]*' or '')
+    return vim.fn.strcharpart(first, 0, MAX_PROBE_CHARS)
+end
+
+M.probe_line = probe_line
+
+--- The settled first lines of a diagnostic set, for a rejection message.
+---@param items table[]
+---@return string
+local function describe(items)
+    local seen, lines = {}, {}
+    for _, item in ipairs(items) do
+        local line = probe_line(item)
+        if not seen[line] then
+            seen[line] = true
+            lines[#lines + 1] = ('`%s`'):format(line)
+            if #lines == 3 then
+                break
+            end
+        end
+    end
+    return table.concat(lines, ', ')
+end
+
+--- Wait until no publish arrives for the buffer for QUIET_MS.
+---@param published table<integer, integer>
+---@param bufnr integer
+---@param timeout_ms integer
+---@return boolean settled
+local function wait_settled(published, bufnr, timeout_ms)
+    return vim.wait(timeout_ms, function()
+        local last = published[bufnr]
+        return last ~= nil and vim.uv.now() - last >= QUIET_MS
+    end, 20)
+end
+
+--- Open the buffers, ask rust-analyzer for diagnostics and collect the
+--- settled diagnostics of each request. The buffers start from the file on
+--- disk, the cut text is applied with the client attached, and the pushed
+--- diagnostics of the earlier text are dropped first, the way the benchmark
+--- clears them before it reads what the model sees. No file is saved and no
+--- cargo command is used: the server settings disable its built-in check.
+---@param root string
+---@param requests bench.c4.Request[]
+---@return table[] results
+local function observe(root, requests)
+    local paths = M.server_paths()
+    ---@type table<integer, integer>
+    local published = {}
+    local buffers, cut = {}, {}
+    for index, request in ipairs(requests) do
+        local buffer = vim.fn.bufadd(root .. '/' .. request.path)
+        vim.fn.bufload(buffer)
+        vim.bo[buffer].filetype = 'rust'
+        buffers[index] = buffer
+        cut[index] = request.lines
+    end
+    vim.api.nvim_set_current_buf(buffers[1])
+    local base = vim.lsp.handlers['textDocument/publishDiagnostics']
+    local settings = {
+        ['rust-analyzer'] = {
+            cargo = { offline = true, buildScripts = { enable = false } },
+            procMacro = { enable = false },
+            check = { enable = false },
+        },
+    }
+    local id = vim.lsp.start {
+        name = 'rust_analyzer',
+        cmd = { paths.rust_analyzer },
+        root_dir = root,
+        cmd_env = {
+            RUSTC = paths.rustc,
+            CARGO = paths.cargo,
+            CARGO_NET_OFFLINE = 'true',
+            RUSTUP_AUTO_INSTALL = '0',
+            RUSTUP_NO_UPDATE_CHECK = '1',
+        },
+        settings = settings,
+        handlers = {
+            ['textDocument/publishDiagnostics'] = function(err, response, ctx, conf)
+                if not err and response then
+                    published[vim.uri_to_bufnr(response.uri)] = vim.uv.now()
+                end
+                return base(err, response, ctx, conf)
+            end,
+        },
+    }
+    assert(id, 'rust-analyzer did not start')
+    local client = assert(vim.lsp.get_client_by_id(id), 'rust-analyzer client is unavailable')
+    local namespace = vim.lsp.diagnostic.get_namespace(id)
+    local results = {}
+    local ok, err = pcall(function()
+        local initialized = vim.wait(INIT_TIMEOUT_MS, function()
+            return client.initialized == true or client:is_stopped()
+        end, 20)
+        assert(initialized and client.initialized, 'rust-analyzer did not initialize')
+        for index = 2, #buffers do
+            vim.lsp.buf_attach_client(buffers[index], id)
+        end
+        local win = vim.api.nvim_get_current_win()
+        for index, request in ipairs(requests) do
+            local buffer = buffers[index]
+            vim.api.nvim_set_current_buf(buffer)
+            vim.api.nvim_buf_set_lines(buffer, 0, -1, false, cut[index])
+            vim.api.nvim_win_set_cursor(win, { 1, 0 })
+            if namespace then
+                vim.diagnostic.reset(namespace, buffer)
+            end
+            -- The server handles the queued change before it answers a
+            -- request, so the settled diagnostics belong to the cut text.
+            vim.lsp.buf_request_sync(
+                buffer,
+                'textDocument/documentSymbol',
+                { textDocument = vim.lsp.util.make_text_document_params(buffer) },
+                TIMEOUT_MS
+            )
+            local settled = wait_settled(published, buffer, TIMEOUT_MS)
+            local items = vim.diagnostic.get(buffer)
+            local matched
+            for _, item in ipairs(items) do
+                if request.match(item) then
+                    matched = item
+                    break
+                end
+            end
+            results[index] = {
+                path = request.path,
+                matched = matched,
+                settled = items,
+                count = #items,
+                error = settled and nil or 'the diagnostics did not settle before the timeout',
+            }
+        end
+    end, debug.traceback)
+    client:stop(true)
+    if not ok then
+        error(err, 0)
+    end
+    return results
+end
+
+---@return string[]
+local function cut_lines(root, path, row)
+    local lines = split_lines(read_bytes(root .. '/' .. path))
+    assert(lines[row + 1] ~= nil, 'cut row is past the end of ' .. path)
+    table.remove(lines, row + 1)
+    return lines
+end
+
+--- The wire range of a buffer diagnostic.
+---@param item table
+---@return table
+local function range_of(item)
+    return {
+        start = { line = item.lnum, character = item.col },
+        ['end'] = { line = item.end_lnum, character = item.end_col },
+    }
+end
+
+--- Observe a diagnostic for every candidate. A candidate keeps only a
+--- settled diagnostic whose first line carries the missing field name; the
+--- collapsed form the server also publishes reads the same for every case and
+--- is reported as rejected instead of becoming a case.
+---@param root string Fixture root.
+---@param candidates table[]
+---@return table[] proven
+---@return table[] failures
+---@return string? unavailable
+---@return table paths
+function M.prove(root, candidates)
+    local paths = M.server_paths()
+    if not exists(paths.rust_analyzer) then
+        return {}, {}, 'pinned rust-analyzer is unavailable: ' .. paths.rust_analyzer, paths
+    end
+    if not exists(paths.parser) then
+        return {}, {}, 'pinned parser is unavailable: ' .. paths.parser, paths
+    end
+    local requests = {}
+    for index, candidate in ipairs(candidates) do
+        requests[index] = {
+            path = candidate.path,
+            lines = cut_lines(root, candidate.path, candidate.row),
+            match = function(item)
+                return item.lnum == candidate.error_line
+                    and item.severity == 1
+                    and type(item.message) == 'string'
+                    and probe_line(item):find(candidate.token, 1, true) ~= nil
+            end,
+        }
+    end
+    local ok, results = pcall(observe, root, requests)
+    if not ok then
+        return {}, {}, 'rust-analyzer observation failed: ' .. tostring(results), paths
+    end
+    local proven, failures = {}, {}
+    for index, candidate in ipairs(candidates) do
+        local result = results[index] or {}
+        if result.matched then
+            local item = result.matched
+            local range = range_of(item)
+            candidate.dependency.code = tostring(item.code)
+            candidate.dependency.probe = probe_line(item)
+            candidate.diagnostic = {
+                code = tostring(item.code),
+                message = item.message,
+                severity = item.severity,
+                source = item.source or 'rust-analyzer',
+                method = 'textDocument/publishDiagnostics',
+                kind = 'publishDiagnostics',
+                range = range,
+                character_encoding = 'utf-16',
+            }
+            proven[#proven + 1] = candidate
+        elseif result.count and result.count > 0 then
+            failures[#failures + 1] = {
+                path = candidate.path,
+                token = candidate.token,
+                rejected = true,
+                reason = ('the settled diagnostics carry no message line with `%s`; they read: %s'):format(
+                    candidate.token,
+                    describe(result.settled)
+                ),
+            }
+        else
+            failures[#failures + 1] = {
+                path = candidate.path,
+                reason = result.error or 'no diagnostic arrived for the cut buffer',
+            }
+        end
+    end
+    return proven, failures, nil, paths
+end
+
+--- Re-observe every case and check that the recorded probe is still in the
+--- settled diagnostics.
+---@param root string
+---@param cases table[]
+---@return integer verified
+---@return table[] failures
+function M.verify(root, cases)
+    local paths = M.server_paths()
+    assert(exists(paths.rust_analyzer), 'pinned rust-analyzer is unavailable: ' .. paths.rust_analyzer)
+    assert(exists(paths.parser), 'pinned parser is unavailable: ' .. paths.parser)
+    local requests = {}
+    for index, case in ipairs(cases) do
+        local record = case.diagnostic
+        requests[index] = {
+            path = case.path,
+            lines = cut_lines(root, case.path, case.row),
+            match = function(item)
+                return tostring(item.code) == record.code
+                    and item.severity == record.severity
+                    and type(item.message) == 'string'
+                    and item.message == record.message
+                    and probe_line(item) == case.dependency.probe
+            end,
+        }
+    end
+    local ok, results = pcall(observe, root, requests)
+    if not ok then
+        error('rust-analyzer observation failed: ' .. tostring(results), 0)
+    end
+    local verified, failures = 0, {}
+    for index, case in ipairs(cases) do
+        local result = results[index] or {}
+        if result.matched then
+            verified = verified + 1
+        else
+            local reason = result.error
+            if not reason then
+                if result.count and result.count > 0 then
+                    reason = ('the probe is not in the settled diagnostics; they read: %s'):format(
+                        describe(result.settled)
+                    )
+                else
+                    reason = 'the settled diagnostics are empty'
+                end
+            end
+            failures[#failures + 1] = {
+                id = case.id,
+                path = case.path,
+                reason = reason,
+            }
+        end
+    end
+    return verified, failures
+end
+
+return M

@@ -4,6 +4,22 @@ local utils = require 'bilayer.utils'
 -- Currently running completion jobs, basically forked curl processes.
 M.current_jobs = {}
 
+---@type table<integer, boolean>
+local aborted_pids = {}
+
+---Return whether `job` was deliberately terminated by Bilayer and clear its flag.
+---@param job? vim.SystemObj
+---@return boolean
+function M.consume_aborted(job)
+    local pid = job and job.pid
+    if not pid then
+        return false
+    end
+    local was_aborted = aborted_pids[pid] == true
+    aborted_pids[pid] = nil
+    return was_aborted
+end
+
 ---@param job vim.SystemObj
 function M.register_job(job)
     table.insert(M.current_jobs, job)
@@ -36,6 +52,9 @@ end
 
 function M.terminate_all_jobs()
     for _, job in ipairs(M.current_jobs) do
+        if job.pid then
+            aborted_pids[job.pid] = true
+        end
         terminate_job(job)
     end
 
@@ -97,8 +116,9 @@ function M.start_job(command, args, handlers)
         return nil
     end
 
+    ---@cast result vim.SystemObj
     job = result
-    M.register_job(job)
+    M.register_job(result)
 
     return job
 end
