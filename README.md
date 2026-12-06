@@ -825,6 +825,25 @@ default_config = {
         -- the menu closes. When true, multi-line suggestions collapse to a
         -- single inline line and floating boxes move around the menu.
         show_on_completion_menu = false,
+        -- Refuse accept / accept_word / accept_line when no preview is visible.
+        accept_only_when_visible = true,
+        -- When true, insert-mode virtualtext keys pass through to Neovim's native
+        -- binding (e.g. <C-u> deleting to line start) if no preview is visible.
+        keymap_fallback = false,
+        -- Fallback preview shown when blink.cmp ghost_text occupies the inline
+        -- slot or a below-cursor menu would hide a leading-newline suggestion.
+        fallback_preview = {
+            -- 'float' (card placed opposite the menu, degrades to 'eol' if tight),
+            -- 'eol' (compact end-of-line pill), or 'none' (hide while blocked).
+            style = 'float',
+            -- 'auto' | 'menu' | 'ghost'
+            trigger = 'auto',
+            max_lines = 6,
+            max_width = 72,
+            -- 'none', 'padded', 'rounded', 'single', 'double', 'solid', 'shadow', or 'bold'
+            border = 'rounded',
+            blend = 0,
+        },
         trigger = {
             -- How long typing has to pause, in milliseconds, before a request
             -- is sent.

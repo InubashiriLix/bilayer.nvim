@@ -199,6 +199,9 @@ local function border_padding(border)
     if not border or border == 'none' or border == '' then
         return 0, 0
     end
+    if border == 'shadow' then
+        return 1, 1
+    end
     return 2, 2
 end
 

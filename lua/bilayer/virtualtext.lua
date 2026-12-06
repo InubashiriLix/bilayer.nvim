@@ -2,6 +2,7 @@
 local M = {}
 local utils = require 'bilayer.utils'
 local candidates = require 'bilayer.candidates'
+local preview_float = require 'bilayer.preview_float'
 local common = require 'bilayer.backends.common'
 local api = vim.api
 local uv = vim.uv or vim.loop
@@ -121,6 +122,8 @@ local internal = {
     streaming = false,
     candidates_pending = false,
     candidates_request_id = 0,
+    ---@type 'inline' | 'float' | 'eol' | nil
+    preview_mode = nil,
     -- Where the answer on screen or on its way was asked for.
     ---@type { bufnr: integer, row: integer }?
     request_position = nil,
@@ -705,13 +708,90 @@ local function clear_preview()
     -- A batch still on its way belongs to the suggestion that is going away.
     internal.candidates_request_id = internal.candidates_request_id + 1
     internal.candidates_pending = false
+    internal.preview_mode = nil
 
     api.nvim_buf_del_extmark(0, internal.ns_id, internal.extmark_id)
     api.nvim_buf_del_extmark(0, internal.ns_id, internal.suffix_extmark_id)
+    preview_float.hide()
     require('bilayer.stats').on_preview_state(false)
     M.show_current_line_blame 'suggestion'
     hide_candidates()
     M.hide_accept_hint()
+end
+
+---Build compact end-of-line pill chunks when inline virtual text is occupied.
+---@param suggestion string
+---@param annot string
+---@param keymap table
+---@param avail_cols integer
+---@return { [1]: string, [2]: string }[]?
+local function build_eol_pill_chunks(suggestion, annot, keymap, avail_cols)
+    local raw_lines = vim.split(suggestion, '\n', { plain = true })
+    if #raw_lines > 1 and raw_lines[#raw_lines] == '' then
+        table.remove(raw_lines)
+    end
+    local leading_nl = #raw_lines > 1 and raw_lines[1] == ''
+    if leading_nl then
+        table.remove(raw_lines, 1)
+    end
+    local head = ''
+    for _, line in ipairs(raw_lines) do
+        local t = vim.trim(line)
+        if t ~= '' then
+            head = t
+            break
+        end
+    end
+    if head == '' then
+        return nil
+    end
+    if leading_nl then
+        head = '↵ ' .. head
+    end
+
+    local extra = math.max(0, #raw_lines - 1)
+    local extra_str = extra > 0 and (' (+%dL)'):format(extra) or ''
+    local annot_str = annot ~= '' and (' ' .. annot) or ''
+    local keys = {}
+    if keymap.accept then
+        keys[#keys + 1] = keymap.accept
+    end
+    if keymap.accept_word then
+        keys[#keys + 1] = keymap.accept_word
+    end
+    local key_str = #keys > 0 and ('  ' .. table.concat(keys, ' · ')) or ''
+
+    local prefix = '  ✦ ▸ '
+    local fixed_w = vim.fn.strdisplaywidth(prefix .. extra_str .. annot_str .. key_str)
+    local max_head = avail_cols > 0 and math.max(8, avail_cols - fixed_w) or 48
+    max_head = math.min(max_head, 48)
+    if vim.fn.strdisplaywidth(head) > max_head then
+        local parts, w = {}, 0
+        for _, ch in ipairs(vim.fn.split(head, '\\zs')) do
+            local cw = vim.fn.strdisplaywidth(ch)
+            if w + cw > max_head - 1 then
+                break
+            end
+            w = w + cw
+            parts[#parts + 1] = ch
+        end
+        head = table.concat(parts) .. '…'
+    end
+
+    local chunks = {
+        { prefix, 'BilayerVirtualTextHintKey' },
+        { head, 'BilayerVirtualText' },
+    }
+    if extra_str ~= '' then
+        chunks[#chunks + 1] = { extra_str, 'BilayerVirtualTextHint' }
+    end
+    if annot_str ~= '' then
+        chunks[#chunks + 1] = { annot_str, 'BilayerVirtualTextHint' }
+    end
+    if key_str ~= '' then
+        chunks[#chunks + 1] = { key_str, 'BilayerVirtualTextHintKey' }
+    end
+    return chunks
 end
 
 -- Stop the request the plugin is waiting for. Nothing it still delivers can
@@ -809,13 +889,11 @@ local function update_preview(ctx)
     local config = require('bilayer').config
     local show_on_completion_menu = config.virtualtext.show_on_completion_menu
     local menu_visible = utils.completion_menu_visible()
+    local blink_ghost = utils.blink_ghost_text_visible()
 
-    if
-        not suggestion
-        or #display_lines == 0
-        or utils.blink_ghost_text_visible()
-        or (not show_on_completion_menu and menu_visible)
-    then
+    if not suggestion or #display_lines == 0 or (not show_on_completion_menu and menu_visible) then
+        internal.preview_mode = nil
+        preview_float.hide()
         require('bilayer.stats').on_preview_state(false)
         M.show_current_line_blame 'suggestion'
         hide_candidates()
@@ -827,6 +905,8 @@ local function update_preview(ctx)
     local typed_text = typed and table.concat(typed, '\n') or ''
 
     if not M.should_display(suggestion, get_text_after_cursor(#display_lines), typed_text) then
+        internal.preview_mode = nil
+        preview_float.hide()
         require('bilayer.stats').on_preview_state(false)
         M.show_current_line_blame 'suggestion'
         hide_candidates()
@@ -837,6 +917,8 @@ local function update_preview(ctx)
     -- This exact suggestion was dismissed here, and nothing has changed since.
     local dismissed = ctx.dismissed
     if dismissed and dismissed.text == suggestion and dismissed.key == position_key(api.nvim_get_current_buf()) then
+        internal.preview_mode = nil
+        preview_float.hide()
         require('bilayer.stats').on_preview_state(false)
         M.show_current_line_blame 'suggestion'
         hide_candidates()
@@ -855,10 +937,86 @@ local function update_preview(ctx)
     local cursor_col = vim.fn.col '.'
     local cursor_line = vim.fn.line '.'
 
+    local fb = config.virtualtext.fallback_preview or {}
+    local fb_style = fb.style or 'float'
+    local fb_trigger = fb.trigger or 'auto'
+    local menu_below = menu_visible and candidates.obstacle_bounds(hint.winid, 1).menu_below
+    local leading_nl_blocked = menu_below and #display_lines > 1 and display_lines[1] == ''
+    local multiline_menu = fb_trigger == 'menu' and menu_below and #display_lines > 1
+    local needs_fallback = blink_ghost or (fb_trigger ~= 'ghost' and leading_nl_blocked) or multiline_menu
+
+    if needs_fallback then
+        if fb_style == 'none' then
+            internal.preview_mode = nil
+            preview_float.hide()
+            require('bilayer.stats').on_preview_state(false)
+            M.show_current_line_blame 'suggestion'
+            hide_candidates()
+            M.hide_accept_hint()
+            return
+        end
+
+        M.hide_accept_hint()
+
+        local used_float = false
+        if fb_style == 'float' and not shown then
+            used_float = preview_float.show {
+                text = suggestion,
+                annot = annot,
+                max_lines = fb.max_lines,
+                max_width = fb.max_width,
+                border = fb.border,
+                blend = fb.blend,
+                keymap = config.virtualtext.keymap,
+                exclude = hint.winid,
+            }
+        else
+            preview_float.hide()
+        end
+
+        if used_float then
+            internal.preview_mode = 'float'
+        else
+            local textoff = vim.fn.getwininfo(api.nvim_get_current_win())[1]
+            local gutter = textoff and textoff.textoff or 0
+            local line_w = vim.fn.strdisplaywidth(api.nvim_get_current_line())
+            local avail_cols = math.max(16, api.nvim_win_get_width(0) - gutter - line_w - 1)
+            local pill = build_eol_pill_chunks(suggestion, annot, config.virtualtext.keymap, avail_cols)
+            if not pill then
+                internal.preview_mode = nil
+                require('bilayer.stats').on_preview_state(false)
+                return
+            end
+            api.nvim_buf_set_extmark(0, internal.ns_id, cursor_line - 1, 0, {
+                id = internal.suffix_extmark_id,
+                virt_text = pill,
+                virt_text_pos = 'eol',
+                hl_mode = 'combine',
+            })
+            internal.preview_mode = 'eol'
+        end
+
+        if M.gitsigns_blame_visible() then
+            M.hide_current_line_blame 'suggestion'
+        end
+
+        local is_new = not ctx.shown_choices[suggestion]
+        if is_new then
+            ctx.shown_choices[suggestion] = true
+        end
+        require('bilayer.stats').on_preview_state(true, is_new)
+        ctx.last_pos = api.nvim_win_get_cursor(0)
+        M.update_candidates(ctx, 1)
+        return
+    end
+
+    preview_float.hide()
+    internal.preview_mode = 'inline'
+
     -- When coexisting with a below-cursor completion menu (blink.cmp / nvim-cmp / pum),
     -- collapse multi-line virt_lines so they never collide with the menu dropdown.
     local hidden_extra_lines = 0
-    if menu_visible and #display_lines > 1 and candidates.obstacle_bounds(hint.winid, 1).menu_below then
+    if menu_below and #display_lines > 1 then
         hidden_extra_lines = #display_lines - 1
         display_lines = { display_lines[1] }
     end
@@ -1527,6 +1685,11 @@ end
 ---If n_lines is provided, only the first n_lines of the suggestion are inserted.
 ---After insertion, moves the cursor to the end of the inserted text.
 function action.accept(n_lines)
+    local config = require('bilayer').config
+    if config.virtualtext.accept_only_when_visible ~= false and not action.is_visible() then
+        return
+    end
+
     local ctx = get_ctx()
 
     local suggestion = get_current_suggestion(ctx)
@@ -1572,6 +1735,11 @@ end
 ---Leading whitespace and punctuation stay with the word, so accepting one word
 ---of `"hello world"` inserts `"hello`.
 function action.accept_word()
+    local config = require('bilayer').config
+    if config.virtualtext.accept_only_when_visible ~= false and not action.is_visible() then
+        return
+    end
+
     local ctx = get_ctx()
 
     local suggestion = get_current_suggestion(ctx)
@@ -1642,7 +1810,19 @@ function action.dismiss()
 end
 
 function action.is_visible()
-    return not not api.nvim_buf_get_extmark_by_id(0, internal.ns_id, internal.extmark_id, { details = false })[1]
+    if internal.preview_mode == 'float' and preview_float.is_open() then
+        return true
+    end
+    if api.nvim_buf_get_extmark_by_id(0, internal.ns_id, internal.extmark_id, { details = false })[1] then
+        return true
+    end
+    if
+        internal.preview_mode == 'eol'
+        and api.nvim_buf_get_extmark_by_id(0, internal.ns_id, internal.suffix_extmark_id, { details = false })[1]
+    then
+        return true
+    end
+    return false
 end
 
 function action.disable_auto_trigger()
@@ -1763,8 +1943,11 @@ function autocmd.on_menu_open()
 
     local config = require('bilayer').config
     if not config.virtualtext.show_on_completion_menu then
+        internal.preview_mode = nil
         api.nvim_buf_del_extmark(0, internal.ns_id, internal.extmark_id)
         api.nvim_buf_del_extmark(0, internal.ns_id, internal.suffix_extmark_id)
+        preview_float.hide()
+        require('bilayer.stats').on_preview_state(false)
         M.show_current_line_blame 'suggestion'
         hide_candidates()
         M.hide_accept_hint()
@@ -1773,6 +1956,12 @@ function autocmd.on_menu_open()
 
     if M.is_active() then
         update_preview(get_ctx())
+        -- blink.cmp draws its inline ghost text inside vim.schedule, one tick after BlinkCmpShow.
+        vim.schedule(function()
+            if M.is_active() then
+                update_preview(get_ctx())
+            end
+        end)
     end
 end
 
@@ -1906,31 +2095,54 @@ local function create_autocmds()
     end
 end
 
+---Build an insert-mode expression keymap that runs `fn` when a suggestion is
+---visible, or optionally passes `lhs` through to Neovim when hidden.
+---@param lhs string
+---@param fn function
+---@return fun(): string
+local function make_guarded_keymap(lhs, fn)
+    local fallback = api.nvim_replace_termcodes(lhs, true, true, true)
+    return function()
+        if action.is_visible() then
+            vim.schedule(fn)
+            return ''
+        end
+        if require('bilayer').config.virtualtext.keymap_fallback then
+            return fallback
+        end
+        return ''
+    end
+end
+
 local function set_keymaps(keymap)
     if keymap.accept then
-        vim.keymap.set('i', keymap.accept, action.accept, {
+        vim.keymap.set('i', keymap.accept, make_guarded_keymap(keymap.accept, action.accept), {
             desc = '[bilayer.virtualtext] accept suggestion',
+            expr = true,
             silent = true,
         })
     end
 
     if keymap.accept_line then
-        vim.keymap.set('i', keymap.accept_line, action.accept_line, {
+        vim.keymap.set('i', keymap.accept_line, make_guarded_keymap(keymap.accept_line, action.accept_line), {
             desc = '[bilayer.virtualtext] accept suggestion (line)',
+            expr = true,
             silent = true,
         })
     end
 
     if keymap.accept_word then
-        vim.keymap.set('i', keymap.accept_word, action.accept_word, {
+        vim.keymap.set('i', keymap.accept_word, make_guarded_keymap(keymap.accept_word, action.accept_word), {
             desc = '[bilayer.virtualtext] accept suggestion (word)',
+            expr = true,
             silent = true,
         })
     end
 
     if keymap.accept_n_lines then
-        vim.keymap.set('i', keymap.accept_n_lines, action.accept_n_lines, {
+        vim.keymap.set('i', keymap.accept_n_lines, make_guarded_keymap(keymap.accept_n_lines, action.accept_n_lines), {
             desc = '[bilayer.virtualtext] accept suggestion (n lines)',
+            expr = true,
             silent = true,
         })
     end
@@ -1950,8 +2162,9 @@ local function set_keymaps(keymap)
     end
 
     if keymap.dismiss then
-        vim.keymap.set('i', keymap.dismiss, action.dismiss, {
+        vim.keymap.set('i', keymap.dismiss, make_guarded_keymap(keymap.dismiss, action.dismiss), {
             desc = '[bilayer.virtualtext] dismiss suggestion',
+            expr = true,
             silent = true,
         })
     end
