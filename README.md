@@ -833,9 +833,14 @@ default_config = {
         -- Fallback preview shown when blink.cmp ghost_text occupies the inline
         -- slot or a below-cursor menu would hide a leading-newline suggestion.
         fallback_preview = {
+            -- 'after_blink' (inline right after blink.cmp ghost text),
+            -- 'takeover' (clear blink.cmp ghost text and keep its menu open),
             -- 'float' (card placed opposite the menu, degrades to 'eol' if tight),
             -- 'eol' (compact end-of-line pill), or 'none' (hide while blocked).
-            style = 'float',
+            style = 'after_blink',
+            -- Separator inserted before Bilayer text in 'after_blink' mode when
+            -- Bilayer diverges from blink.cmp ghost text or starts with a newline.
+            separator = '  │ ✦ ',
             -- 'auto' | 'menu' | 'ghost'
             trigger = 'auto',
             max_lines = 6,

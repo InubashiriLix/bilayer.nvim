@@ -122,7 +122,7 @@ local internal = {
     streaming = false,
     candidates_pending = false,
     candidates_request_id = 0,
-    ---@type 'inline' | 'float' | 'eol' | nil
+    ---@type 'inline' | 'after_blink' | 'float' | 'eol' | nil
     preview_mode = nil,
     -- Where the answer on screen or on its way was asked for.
     ---@type { bufnr: integer, row: integer }?
@@ -938,8 +938,13 @@ local function update_preview(ctx)
     local cursor_line = vim.fn.line '.'
 
     local fb = config.virtualtext.fallback_preview or {}
-    local fb_style = fb.style or 'float'
+    local fb_style = fb.style or 'after_blink'
     local fb_trigger = fb.trigger or 'auto'
+    if fb_style == 'takeover' and blink_ghost then
+        if utils.clear_blink_ghost_text() then
+            blink_ghost = false
+        end
+    end
     local menu_below = menu_visible and candidates.obstacle_bounds(hint.winid, 1).menu_below
     local leading_nl_blocked = menu_below and #display_lines > 1 and display_lines[1] == ''
     local multiline_menu = fb_trigger == 'menu' and menu_below and #display_lines > 1
@@ -957,6 +962,124 @@ local function update_preview(ctx)
         end
 
         M.hide_accept_hint()
+
+        if fb_style == 'after_blink' then
+            preview_float.hide()
+            local blink_info = blink_ghost and utils.blink_ghost_text_info(api.nvim_get_current_buf()) or nil
+            local blink_text = blink_info and blink_info.text or ''
+            local anchor_col = (blink_info and blink_info.row == cursor_line - 1 and blink_info.col) or (cursor_col - 1)
+            local sep = type(fb.separator) == 'string' and fb.separator or '  │ ✦ '
+            local chunks = {}
+            local meta_suffix = {}
+
+            if display_lines[1] == '' then
+                local first_line = ''
+                local first_idx = #display_lines
+                for i = 2, #display_lines do
+                    if display_lines[i] ~= '' then
+                        first_line = display_lines[i]
+                        first_idx = i
+                        break
+                    end
+                end
+                if sep ~= '' then
+                    table.insert(chunks, { sep, 'BilayerVirtualTextHint' })
+                end
+                table.insert(chunks, { '↵ ' .. vim.trim(first_line), 'BilayerVirtualText' })
+                local extra = #display_lines - first_idx
+                if extra > 0 then
+                    table.insert(meta_suffix, {
+                        (' (+%d %s)'):format(extra, extra == 1 and 'line' or 'lines'),
+                        'BilayerVirtualTextHint',
+                    })
+                end
+            elseif blink_text ~= '' and display_lines[1]:sub(1, #blink_text) == blink_text then
+                local tail = display_lines[1]:sub(#blink_text + 1)
+                if tail ~= '' then
+                    table.insert(chunks, { tail, 'BilayerVirtualText' })
+                    if #display_lines > 1 then
+                        local extra = #display_lines - 1
+                        table.insert(meta_suffix, {
+                            (' (+%d %s)'):format(extra, extra == 1 and 'line' or 'lines'),
+                            'BilayerVirtualTextHint',
+                        })
+                    end
+                elseif #display_lines > 1 then
+                    local next_line = ''
+                    local next_idx = #display_lines
+                    for i = 2, #display_lines do
+                        if display_lines[i] ~= '' then
+                            next_line = display_lines[i]
+                            next_idx = i
+                            break
+                        end
+                    end
+                    if sep ~= '' then
+                        table.insert(chunks, { sep, 'BilayerVirtualTextHint' })
+                    end
+                    table.insert(chunks, { '↵ ' .. vim.trim(next_line), 'BilayerVirtualText' })
+                    local extra = #display_lines - next_idx
+                    if extra > 0 then
+                        table.insert(meta_suffix, {
+                            (' (+%d %s)'):format(extra, extra == 1 and 'line' or 'lines'),
+                            'BilayerVirtualTextHint',
+                        })
+                    end
+                else
+                    table.insert(chunks, { sep ~= '' and sep or ' ', 'BilayerVirtualTextHint' })
+                end
+            else
+                if sep ~= '' then
+                    table.insert(chunks, { sep, 'BilayerVirtualTextHint' })
+                end
+                table.insert(chunks, { display_lines[1], 'BilayerVirtualText' })
+                if #display_lines > 1 then
+                    local extra = #display_lines - 1
+                    table.insert(meta_suffix, {
+                        (' (+%d %s)'):format(extra, extra == 1 and 'line' or 'lines'),
+                        'BilayerVirtualTextHint',
+                    })
+                end
+            end
+
+            if #annot > 0 then
+                table.insert(meta_suffix, { ' ' .. annot, 'BilayerVirtualTextHint' })
+            end
+
+            local after_cursor = api.nvim_get_current_line():sub(cursor_col)
+            if after_cursor ~= '' and #meta_suffix > 0 then
+                api.nvim_buf_set_extmark(0, internal.ns_id, cursor_line - 1, 0, {
+                    id = internal.suffix_extmark_id,
+                    virt_text = meta_suffix,
+                    virt_text_pos = 'eol',
+                    hl_mode = 'combine',
+                })
+            elseif #meta_suffix > 0 then
+                vim.list_extend(chunks, meta_suffix)
+            end
+
+            api.nvim_buf_set_extmark(0, internal.ns_id, cursor_line - 1, anchor_col, {
+                id = internal.extmark_id,
+                virt_text = chunks,
+                virt_text_pos = 'inline',
+                priority = 8000,
+                hl_mode = 'replace',
+            })
+            internal.preview_mode = 'after_blink'
+
+            if M.gitsigns_blame_visible() then
+                M.hide_current_line_blame 'suggestion'
+            end
+
+            local is_new = not ctx.shown_choices[suggestion]
+            if is_new then
+                ctx.shown_choices[suggestion] = true
+            end
+            require('bilayer.stats').on_preview_state(true, is_new)
+            ctx.last_pos = api.nvim_win_get_cursor(0)
+            M.update_candidates(ctx, 1)
+            return
+        end
 
         local used_float = false
         if fb_style == 'float' and not shown then
@@ -1976,6 +2099,26 @@ function autocmd.on_menu_update()
     end
 end
 
+---Refresh inline preview after blink.cmp changes the selected menu item.
+function autocmd.on_menu_select()
+    if not M.is_active() then
+        return
+    end
+    local ctx = get_ctx()
+    if not ctx.suggestions then
+        return
+    end
+    update_preview(ctx)
+    vim.schedule(function()
+        if M.is_active() then
+            local next_ctx = get_ctx()
+            if next_ctx.suggestions then
+                update_preview(next_ctx)
+            end
+        end
+    end)
+end
+
 ---Restore cached preview or schedule a fresh completion when the menu closes.
 function autocmd.on_menu_close()
     vim.schedule(function()
@@ -2069,6 +2212,13 @@ local function create_autocmds()
         pattern = 'BlinkCmpMenuPositionUpdate',
         callback = autocmd.on_menu_update,
         desc = '[bilayer.virtualtext] reposition around blink.cmp menu',
+    })
+
+    api.nvim_create_autocmd('User', {
+        group = internal.augroup,
+        pattern = 'BlinkCmpListSelect',
+        callback = autocmd.on_menu_select,
+        desc = '[bilayer.virtualtext] refresh preview on blink.cmp selection change',
     })
 
     api.nvim_create_autocmd('User', {

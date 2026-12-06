@@ -203,15 +203,17 @@ return {
             helpers.expect_falsy(details.virt_lines, 'multi-line virt_lines must collapse when blink menu is below')
             helpers.expect_match(details.virt_text[2][1], '%+%d+ lines')
 
-            -- If blink.cmp also shows its own ghost text, Bilayer yields the inline slot
-            -- and moves its suggestion to the fallback preview instead.
+            -- If blink.cmp also shows its own ghost text, default fallback_preview.style = 'after_blink'
+            -- renders Bilayer's inline preview at priority 8000 right after blink's ghost text.
             ghost_open = true
             vim.api.nvim_exec_autocmds('User', { pattern = 'BlinkCmpMenuPositionUpdate' })
-            local inline_after = vim.api.nvim_buf_get_extmark_by_id(bufnr, module.ns_id, 1, {})
-            helpers.expect_equal(inline_after[1], nil, 'must yield inline slot when blink ghost text is visible')
-            helpers.expect_truthy(
+            local inline_after = vim.api.nvim_buf_get_extmark_by_id(bufnr, module.ns_id, 1, { details = true })
+            helpers.expect_truthy(inline_after[1] ~= nil, 'after_blink should render inline extmark')
+            helpers.expect_equal(inline_after[3].virt_text_pos, 'inline')
+            helpers.expect_equal(inline_after[3].priority, 8000)
+            helpers.expect_falsy(
                 require('bilayer.preview_float').is_open(),
-                'fallback Ghost Card should display AI text'
+                'after_blink should not open a floating card'
             )
 
             teardown(module, bufnr, { blink_menu_win })
