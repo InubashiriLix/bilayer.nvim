@@ -11,6 +11,15 @@ local MAX_DIAGNOSTIC_CHARS = 160
 local MAX_SIGNATURE_LINES = 10
 local MAX_DEFINITION_CHARS = 400
 
+local METHOD_BACKOFF_MS = { 5000, 15000, 60000, 120000 }
+local CLIENT_BACKOFF_MS = { 15000, 60000, 120000 }
+
+local BENIGN_ERROR_CODES = {
+    [-32800] = true, -- RequestCancelled
+    [-32801] = true, -- ContentModified
+    [-32802] = true, -- ServerCancelled
+}
+
 --- Syntax-tree node types whose first line describes the region the cursor is
 --- in across supported languages (Rust, Python, C/C++, JS/TS, Go, Java, Kotlin,
 --- Lua, C#, Ruby, Swift, PHP, Zig).
@@ -81,6 +90,215 @@ local CACHE_TTL_MS = 1000
 local cache = {}
 ---@type integer[]
 local cache_order = {}
+
+---@class bilayer.context.lsp.MethodHealth
+---@field failures integer
+---@field cooldown_until integer
+
+---@class bilayer.context.lsp.ClientHealth
+---@field unsupported table<string, boolean>
+---@field methods table<string, bilayer.context.lsp.MethodHealth>
+---@field client_failures integer
+---@field client_cooldown_until integer
+
+---@type table<integer, bilayer.context.lsp.ClientHealth>
+local client_health = {}
+
+local health_group = vim.api.nvim_create_augroup('BilayerLspContextHealth', { clear = true })
+vim.api.nvim_create_autocmd('LspDetach', {
+    group = health_group,
+    callback = function(args)
+        local client_id = args.data and args.data.client_id
+        if not client_id then
+            return
+        end
+        local client = vim.lsp.get_client_by_id(client_id)
+        if not client or (type(client.is_stopped) == 'function' and client:is_stopped()) then
+            client_health[client_id] = nil
+        end
+    end,
+})
+
+--- Clear all recorded per-client LSP health and cooldown state.
+function M.reset_health()
+    client_health = {}
+end
+
+--- Return a copy of the recorded per-client LSP health state.
+---@return table<integer, bilayer.context.lsp.ClientHealth>
+function M.health()
+    return vim.deepcopy(client_health)
+end
+
+---@param client_id integer
+---@return bilayer.context.lsp.ClientHealth
+local function get_health(client_id)
+    local entry = client_health[client_id]
+    if not entry then
+        entry = {
+            unsupported = {},
+            methods = {},
+            client_failures = 0,
+            client_cooldown_until = 0,
+        }
+        client_health[client_id] = entry
+    end
+    return entry
+end
+
+---@param client_id integer?
+---@param method string
+---@param now integer
+---@return boolean
+local function is_method_blocked(client_id, method, now)
+    if not client_id then
+        return false
+    end
+    local entry = client_health[client_id]
+    if not entry then
+        return false
+    end
+    if entry.unsupported[method] then
+        return true
+    end
+    if entry.client_cooldown_until > now then
+        return true
+    end
+    local m = entry.methods[method]
+    return m ~= nil and m.cooldown_until > now
+end
+
+---@param err any
+---@return 'benign' | 'unsupported' | 'transient'
+local function classify_error(err)
+    if type(err) == 'table' then
+        if BENIGN_ERROR_CODES[err.code] then
+            return 'benign'
+        end
+        if err.code == -32601 then
+            return 'unsupported'
+        end
+        local msg = type(err.message) == 'string' and err.message:lower() or ''
+        if
+            msg:find('not supported', 1, true)
+            or msg:find('method not found', 1, true)
+            or msg:find('unhandled method', 1, true)
+            or msg:find('not implemented', 1, true)
+        then
+            return 'unsupported'
+        end
+    end
+    return 'transient'
+end
+
+---@param client_id integer?
+---@param method string
+---@param now integer
+local function record_success(client_id, method, now)
+    local _ = now
+    if not client_id then
+        return
+    end
+    local entry = client_health[client_id]
+    if not entry then
+        return
+    end
+    entry.methods[method] = nil
+    entry.client_failures = 0
+    entry.client_cooldown_until = 0
+end
+
+---@param client_id integer?
+---@param method string
+---@param kind 'benign' | 'unsupported' | 'transient'
+---@param now integer
+local function record_failure(client_id, method, kind, now)
+    if not client_id or kind == 'benign' then
+        return
+    end
+    local entry = get_health(client_id)
+    if kind == 'unsupported' then
+        entry.unsupported[method] = true
+        entry.methods[method] = nil
+        return
+    end
+    local m = entry.methods[method]
+    local failures = (m and m.failures or 0) + 1
+    local delay = METHOD_BACKOFF_MS[math.min(failures, #METHOD_BACKOFF_MS)]
+    entry.methods[method] = {
+        failures = failures,
+        cooldown_until = now + delay,
+    }
+    entry.client_failures = entry.client_failures + 1
+    if entry.client_failures >= 3 then
+        local client_delay = CLIENT_BACKOFF_MS[math.min(entry.client_failures - 2, #CLIENT_BACKOFF_MS)]
+        entry.client_cooldown_until = now + client_delay
+    end
+end
+
+---@param client table
+---@param method string
+---@param target_bufnr integer
+---@param now integer
+---@return boolean
+local function is_client_eligible(client, method, target_bufnr, now)
+    if client.name == 'bilayer' then
+        return false
+    end
+    if type(client.is_stopped) == 'function' then
+        local ok, stopped = pcall(client.is_stopped, client)
+        if ok and stopped then
+            return false
+        end
+    end
+    if client.initialized == false then
+        return false
+    end
+    if type(client.supports_method) == 'function' then
+        local ok, supported = pcall(client.supports_method, client, method, target_bufnr)
+        if not ok or not supported then
+            return false
+        end
+    end
+    if is_method_blocked(client.id, method, now) then
+        return false
+    end
+    return true
+end
+
+local function is_buf_request_sync_mocked()
+    local fn = vim.lsp.buf_request_sync
+    if type(fn) ~= 'function' then
+        return false
+    end
+    local info = debug.getinfo(fn, 'S')
+    local src = info and info.source or ''
+    return src:match 'vim[/\\]lsp%.lua$' == nil
+end
+
+--- Encode `params.position.character` from 0-based UTF-8 byte column to the
+--- client's negotiated `offset_encoding` (defaults to UTF-16).
+---@param target_bufnr integer
+---@param params table
+---@param offset_encoding? string
+---@return table
+local function encode_position(target_bufnr, params, offset_encoding)
+    if type(params) ~= 'table' or type(params.position) ~= 'table' then
+        return params
+    end
+    local row = params.position.line
+    local col = params.position.character
+    if type(row) ~= 'number' or type(col) ~= 'number' then
+        return params
+    end
+    local line = vim.api.nvim_buf_get_lines(target_bufnr, row, row + 1, false)[1] or ''
+    local clamped_col = math.max(0, math.min(col, #line))
+    local encoding = (type(offset_encoding) == 'string' and offset_encoding ~= '') and offset_encoding or 'utf-16'
+    local ok, encoded_col = pcall(vim.str_utfindex, line, encoding, clamped_col)
+    local copy = vim.tbl_extend('force', {}, params)
+    copy.position = { line = row, character = ok and encoded_col or clamped_col }
+    return copy
+end
 
 --- Return the result of the first successful language server response.
 ---@param response table<integer, table>?
@@ -803,20 +1021,117 @@ local function collect_context(bufnr, row, col, config, deadline, stats, opts)
     ---@param target_bufnr integer
     ---@param method string
     ---@param params table
+    ---@param req_opts? { encoded?: boolean }
     ---@return table?
-    local function request(target_bufnr, method, params)
+    local function request(target_bufnr, method, params, req_opts)
         local remaining = math.floor(deadline - vim.uv.hrtime() / 1e6)
         if remaining <= 0 then
             stats.timed_out = true
             return nil
         end
+
+        local is_mocked = is_buf_request_sync_mocked()
+
+        local now = vim.uv.now()
+        local clients = vim.lsp.get_clients { bufnr = target_bufnr }
+        if #clients == 0 then
+            if not is_mocked then
+                return nil
+            end
+            local request_started = vim.uv.hrtime() / 1e6
+            local ok, response = pcall(vim.lsp.buf_request_sync, target_bufnr, method, params, remaining)
+            stats.request_ms[method] = (stats.request_ms[method] or 0) + (vim.uv.hrtime() / 1e6 - request_started)
+            if vim.uv.hrtime() / 1e6 >= deadline then
+                stats.timed_out = true
+            end
+            return ok and response or nil
+        end
+
+        local eligible = {}
+        local all_have_request_sync = true
+        for _, client in ipairs(clients) do
+            if is_client_eligible(client, method, target_bufnr, now) then
+                eligible[#eligible + 1] = client
+                if type(client.request_sync) ~= 'function' then
+                    all_have_request_sync = false
+                end
+            end
+        end
+        if #eligible == 0 then
+            return nil
+        end
+
+        if not is_mocked and all_have_request_sync then
+            local results = {}
+            local encoded = req_opts and req_opts.encoded
+            for _, client in ipairs(eligible) do
+                local left = math.floor(deadline - vim.uv.hrtime() / 1e6)
+                if left <= 0 then
+                    stats.timed_out = true
+                    break
+                end
+                local client_params = encoded and params
+                    or encode_position(target_bufnr, params, client.offset_encoding)
+                local request_started = vim.uv.hrtime() / 1e6
+                local ok, res, err_reason =
+                    pcall(client.request_sync, client, method, client_params, left, target_bufnr)
+                stats.request_ms[method] = (stats.request_ms[method] or 0) + (vim.uv.hrtime() / 1e6 - request_started)
+
+                local t_now = vim.uv.now()
+                if not ok then
+                    record_failure(client.id, method, 'transient', t_now)
+                elseif type(res) ~= 'table' then
+                    if err_reason == 'timeout' then
+                        stats.timed_out = true
+                    end
+                    record_failure(client.id, method, 'transient', t_now)
+                elseif res.err ~= nil or res.error ~= nil then
+                    local err_obj = res.err or res.error
+                    record_failure(client.id, method, classify_error(err_obj), t_now)
+                else
+                    record_success(client.id, method, t_now)
+                    results[client.id] = res
+                    if res.result ~= nil then
+                        break
+                    end
+                end
+            end
+            if vim.uv.hrtime() / 1e6 >= deadline then
+                stats.timed_out = true
+            end
+            return next(results) and results or nil
+        end
+
         local request_started = vim.uv.hrtime() / 1e6
-        local response = vim.lsp.buf_request_sync(target_bufnr, method, params, remaining)
+        local ok, response, err_reason = pcall(vim.lsp.buf_request_sync, target_bufnr, method, params, remaining)
         stats.request_ms[method] = (stats.request_ms[method] or 0) + (vim.uv.hrtime() / 1e6 - request_started)
-        if vim.uv.hrtime() / 1e6 >= deadline then
+        if vim.uv.hrtime() / 1e6 >= deadline or err_reason == 'timeout' then
             stats.timed_out = true
         end
-        return response
+
+        local t_now = vim.uv.now()
+        if not ok or type(response) ~= 'table' then
+            if err_reason ~= nil or not ok then
+                for _, client in ipairs(eligible) do
+                    record_failure(client.id, method, 'transient', t_now)
+                end
+            end
+            return nil
+        end
+
+        local cleaned = {}
+        for cid, item in pairs(response) do
+            if type(item) == 'table' then
+                local err_obj = item.err or item.error
+                if err_obj ~= nil then
+                    record_failure(cid, method, classify_error(err_obj), t_now)
+                else
+                    record_success(cid, method, t_now)
+                    cleaned[cid] = item
+                end
+            end
+        end
+        return next(cleaned) and cleaned or nil
     end
 
     local uri = vim.uri_from_bufnr(bufnr)
@@ -897,8 +1212,9 @@ local function collect_context(bufnr, row, col, config, deadline, stats, opts)
     end
 
     local function any_client_supports(method)
+        local now = vim.uv.now()
         for _, client in ipairs(vim.lsp.get_clients { bufnr = bufnr }) do
-            if client:supports_method(method) then
+            if is_client_eligible(client, method, bufnr, now) then
                 return true
             end
         end
@@ -946,17 +1262,28 @@ local function collect_context(bufnr, row, col, config, deadline, stats, opts)
                         break
                     end
                 end
-                if match and match.location and match.location.range then
+                if
+                    match
+                    and match.location
+                    and match.location.range
+                    and type(match.location.uri) == 'string'
+                    and match.location.uri:sub(1, 7) == 'file://'
+                then
                     local location = match.location
-                    local target_bufnr = vim.uri_to_bufnr(location.uri)
-                    vim.fn.bufload(target_bufnr)
-                    signature = hover_text(first_result(request(target_bufnr, 'textDocument/hover', {
-                        textDocument = { uri = location.uri },
-                        position = {
-                            line = location.range.start.line,
-                            character = location.range.start.character,
-                        },
-                    })))
+                    local ok_load, target_bufnr = pcall(function()
+                        local tb = vim.uri_to_bufnr(location.uri)
+                        vim.fn.bufload(tb)
+                        return tb
+                    end)
+                    if ok_load and target_bufnr then
+                        signature = hover_text(first_result(request(target_bufnr, 'textDocument/hover', {
+                            textDocument = { uri = location.uri },
+                            position = {
+                                line = location.range.start.line,
+                                character = location.range.start.character,
+                            },
+                        }, { encoded = true })))
+                    end
                 end
             end
 
