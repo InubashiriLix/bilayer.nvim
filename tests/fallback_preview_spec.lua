@@ -25,7 +25,41 @@ local function install_fake_blink(opts)
         menu_open = opts.menu_open == true,
         ghost_open = opts.ghost_open == true,
         hide_calls = 0,
+        clear_preview_calls = 0,
     }
+    local blink_ns = vim.api.nvim_create_namespace 'fake_blink_ghost_text'
+    local ghost_mod = {
+        ns = blink_ns,
+        extmark_id = nil,
+        extmark_buf = nil,
+    }
+
+    function ghost_mod.set_text(bufnr, row, col, text)
+        ghost_mod.extmark_buf = bufnr
+        ghost_mod.extmark_id = vim.api.nvim_buf_set_extmark(bufnr, blink_ns, row, col, {
+            id = ghost_mod.extmark_id,
+            virt_text = { { text, 'Comment' } },
+            virt_text_pos = 'inline',
+            priority = 4096,
+        })
+        state.ghost_open = true
+    end
+
+    function ghost_mod.clear_preview()
+        state.clear_preview_calls = state.clear_preview_calls + 1
+        if ghost_mod.extmark_buf and ghost_mod.extmark_id and vim.api.nvim_buf_is_valid(ghost_mod.extmark_buf) then
+            pcall(vim.api.nvim_buf_del_extmark, ghost_mod.extmark_buf, blink_ns, ghost_mod.extmark_id)
+        end
+        ghost_mod.extmark_id = nil
+        ghost_mod.extmark_buf = nil
+        state.ghost_open = false
+    end
+
+    if opts.ghost_buf and opts.ghost_text then
+        ghost_mod.set_text(opts.ghost_buf, opts.ghost_row or 0, opts.ghost_col or 0, opts.ghost_text)
+    end
+
+    package.loaded['blink.cmp.completion.windows.ghost_text'] = ghost_mod
     package.loaded['blink.cmp'] = {
         is_visible = function()
             return state.menu_open or state.ghost_open
@@ -39,10 +73,10 @@ local function install_fake_blink(opts)
         hide = function()
             state.hide_calls = state.hide_calls + 1
             state.menu_open = false
-            state.ghost_open = false
+            ghost_mod.clear_preview()
         end,
     }
-    return state
+    return state, ghost_mod
 end
 
 local function setup(overrides)
@@ -107,6 +141,7 @@ local function teardown(module, preview_float, bufnr, extra_wins, extra_bufs)
         end
     end
     package.loaded['blink.cmp'] = nil
+    package.loaded['blink.cmp.completion.windows.ghost_text'] = nil
     helpers.delete_buffer(bufnr)
     vim.opt.virtualedit = ''
 end
@@ -395,6 +430,189 @@ return {
             bufnr = helpers.create_buffer({ 'local x = 1' }, { 1, 11 })
             map = vim.fn.maparg('<C-u>', 'i', false, true)
             helpers.expect_equal(map.callback(), vim.api.nvim_replace_termcodes('<C-u>', true, true, true))
+
+            teardown(module, preview_float, bufnr)
+        end,
+    },
+    {
+        name = 'after_blink continues matching blink ghost prefix in strict left-to-right screen order',
+        run = function()
+            local saved_lines, saved_cols = vim.o.lines, vim.o.columns
+            vim.o.lines, vim.o.columns = 20, 80
+            local module, preview_float, backend = setup {
+                virtualtext = {
+                    fallback_preview = { style = 'after_blink' },
+                },
+            }
+            local bufnr = helpers.create_buffer({ 'local a = foo_' }, { 1, 14 })
+            install_fake_blink {
+                menu_open = true,
+                ghost_open = true,
+                ghost_buf = bufnr,
+                ghost_row = 0,
+                ghost_col = 14,
+                ghost_text = 'bar',
+            }
+
+            deliver(module, backend, 'bar(x, y)')
+
+            helpers.expect_falsy(preview_float.is_open())
+            local mark = vim.api.nvim_buf_get_extmark_by_id(bufnr, module.ns_id, 1, { details = true })
+            helpers.expect_equal(mark[3].virt_text_pos, 'inline')
+            helpers.expect_equal(mark[3].priority, 8000)
+            helpers.expect_equal(mark[3].virt_text[1][1], '(x, y)')
+
+            vim.cmd 'redraw'
+            local row_chars = {}
+            for col = 1, 30 do
+                row_chars[col] = vim.fn.screenstring(1, col)
+            end
+            local rendered = table.concat(row_chars)
+            helpers.expect_truthy(rendered:find('local a = foo_bar(x, y)', 1, true), 'got: ' .. rendered)
+
+            module.action.accept()
+            helpers.wait_until(function()
+                return vim.api.nvim_buf_get_lines(bufnr, 0, 1, false)[1] == 'local a = foo_bar(x, y)'
+            end, 500, 'accept() should insert full Bilayer suggestion including blink prefix')
+
+            teardown(module, preview_float, bufnr)
+            vim.o.lines, vim.o.columns = saved_lines, saved_cols
+        end,
+    },
+    {
+        name = 'after_blink renders custom separator when Bilayer diverges from blink ghost text',
+        run = function()
+            local saved_lines, saved_cols = vim.o.lines, vim.o.columns
+            vim.o.lines, vim.o.columns = 20, 80
+            local module, preview_float, backend = setup {
+                virtualtext = {
+                    fallback_preview = {
+                        style = 'after_blink',
+                        separator = '  >> ',
+                    },
+                },
+            }
+            local bufnr = helpers.create_buffer({ 'local a = foo_' }, { 1, 14 })
+            install_fake_blink {
+                menu_open = true,
+                ghost_open = true,
+                ghost_buf = bufnr,
+                ghost_row = 0,
+                ghost_col = 14,
+                ghost_text = 'bar',
+            }
+
+            deliver(module, backend, 'baz(1)')
+
+            local mark = vim.api.nvim_buf_get_extmark_by_id(bufnr, module.ns_id, 1, { details = true })
+            helpers.expect_equal(mark[3].priority, 8000)
+            helpers.expect_equal(mark[3].virt_text[1][1], '  >> ')
+            helpers.expect_equal(mark[3].virt_text[2][1], 'baz(1)')
+
+            vim.cmd 'redraw'
+            local row_chars = {}
+            for col = 1, 36 do
+                row_chars[col] = vim.fn.screenstring(1, col)
+            end
+            local rendered = table.concat(row_chars)
+            helpers.expect_truthy(rendered:find('foo_bar  >> baz(1)', 1, true), 'got: ' .. rendered)
+
+            teardown(module, preview_float, bufnr)
+            vim.o.lines, vim.o.columns = saved_lines, saved_cols
+        end,
+    },
+    {
+        name = 'after_blink renders leading newline inline with separator and line count',
+        run = function()
+            local module, preview_float, backend = setup {
+                virtualtext = {
+                    fallback_preview = {
+                        style = 'after_blink',
+                        separator = ' | ',
+                    },
+                },
+            }
+            local bufnr = helpers.create_buffer({ 'local a = 1' }, { 1, 11 })
+            install_fake_blink {
+                menu_open = true,
+                ghost_open = true,
+                ghost_buf = bufnr,
+                ghost_row = 0,
+                ghost_col = 11,
+                ghost_text = '23',
+            }
+
+            deliver(module, backend, '\n// comment\nline2')
+
+            local mark = vim.api.nvim_buf_get_extmark_by_id(bufnr, module.ns_id, 1, { details = true })
+            helpers.expect_equal(mark[3].priority, 8000)
+            helpers.expect_equal(mark[3].virt_text[1][1], ' | ')
+            helpers.expect_equal(mark[3].virt_text[2][1], '↵ // comment')
+            helpers.expect_equal(mark[3].virt_text[3][1], ' (+1 line)')
+
+            teardown(module, preview_float, bufnr)
+        end,
+    },
+    {
+        name = 'BlinkCmpListSelect updates after_blink preview when selected item changes',
+        run = function()
+            local module, preview_float, backend = setup {
+                virtualtext = {
+                    fallback_preview = {
+                        style = 'after_blink',
+                        separator = ' | ',
+                    },
+                },
+            }
+            local bufnr = helpers.create_buffer({ 'local a = foo_' }, { 1, 14 })
+            local _, ghost_mod = install_fake_blink {
+                menu_open = true,
+                ghost_open = true,
+                ghost_buf = bufnr,
+                ghost_row = 0,
+                ghost_col = 14,
+                ghost_text = 'bar',
+            }
+
+            deliver(module, backend, 'bar(1)')
+            local mark1 = vim.api.nvim_buf_get_extmark_by_id(bufnr, module.ns_id, 1, { details = true })
+            helpers.expect_equal(mark1[3].virt_text[1][1], '(1)')
+
+            ghost_mod.set_text(bufnr, 0, 14, 'baz')
+            vim.api.nvim_exec_autocmds('User', { pattern = 'BlinkCmpListSelect' })
+            local mark2 = vim.api.nvim_buf_get_extmark_by_id(bufnr, module.ns_id, 1, { details = true })
+            helpers.expect_equal(mark2[3].virt_text[1][1], ' | ')
+            helpers.expect_equal(mark2[3].virt_text[2][1], 'bar(1)')
+
+            teardown(module, preview_float, bufnr)
+        end,
+    },
+    {
+        name = 'style = takeover clears blink ghost text while keeping completion menu open',
+        run = function()
+            local module, preview_float, backend = setup {
+                virtualtext = {
+                    fallback_preview = { style = 'takeover' },
+                },
+            }
+            local bufnr = helpers.create_buffer({ 'local a = foo_' }, { 1, 14 })
+            local blink_state = install_fake_blink {
+                menu_open = true,
+                ghost_open = true,
+                ghost_buf = bufnr,
+                ghost_row = 0,
+                ghost_col = 14,
+                ghost_text = 'bar',
+            }
+
+            deliver(module, backend, 'custom_ai()')
+
+            helpers.expect_equal(blink_state.clear_preview_calls, 1)
+            helpers.expect_truthy(blink_state.menu_open, 'takeover should keep blink menu open')
+            helpers.expect_equal(blink_state.hide_calls, 0)
+            local mark = vim.api.nvim_buf_get_extmark_by_id(bufnr, module.ns_id, 1, { details = true })
+            helpers.expect_equal(mark[3].virt_text[1][1], 'custom_ai()')
+            helpers.expect_equal(mark[3].virt_text_pos, 'inline')
 
             teardown(module, preview_float, bufnr)
         end,

@@ -327,8 +327,11 @@ local M = {
         -- Fallback AI preview used when blink.cmp ghost text occupies the inline slot
         -- or a below-cursor menu would hide a leading-newline suggestion.
         fallback_preview = {
-            -- 'float' | 'eol' | 'none'
-            style = 'float',
+            -- 'after_blink' | 'takeover' | 'float' | 'eol' | 'none'
+            style = 'after_blink',
+            -- Separator inserted before Bilayer text in 'after_blink' mode when
+            -- Bilayer diverges from blink.cmp's ghost text or starts with a newline.
+            separator = '  │ ✦ ',
             -- 'auto' | 'menu' | 'ghost'
             trigger = 'auto',
             max_lines = 6,

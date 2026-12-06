@@ -1074,6 +1074,64 @@ function M.blink_ghost_text_visible()
     return false
 end
 
+---Read `blink.cmp`'s active inline ghost text extmark for `bufnr`.
+---Returns `{ text = string, row = integer, col = integer }` when visible, or `nil`.
+---@param bufnr integer?
+---@return { text: string, row: integer, col: integer }?
+function M.blink_ghost_text_info(bufnr)
+    if not M.blink_ghost_text_visible() then
+        return nil
+    end
+    bufnr = bufnr or vim.api.nvim_get_current_buf()
+    local ok_gt, ghost_text = pcall(require, 'blink.cmp.completion.windows.ghost_text')
+    if not ok_gt or type(ghost_text) ~= 'table' then
+        return nil
+    end
+    local extmark_id = ghost_text.extmark_id
+    if not extmark_id or (ghost_text.extmark_buf and ghost_text.extmark_buf ~= bufnr) then
+        return nil
+    end
+    local ns = ghost_text.ns
+    if not ns then
+        local ok_cfg, cfg = pcall(require, 'blink.cmp.config')
+        ns = ok_cfg and cfg and cfg.appearance and cfg.appearance.highlight_ns or nil
+    end
+    if not ns then
+        return nil
+    end
+    local ok_mark, mark = pcall(vim.api.nvim_buf_get_extmark_by_id, bufnr, ns, extmark_id, { details = true })
+    if not ok_mark or type(mark) ~= 'table' or mark[1] == nil or mark[2] == nil then
+        return nil
+    end
+    local details = mark[3]
+    local virt_text = type(details) == 'table' and details.virt_text or nil
+    if type(virt_text) ~= 'table' then
+        return nil
+    end
+    local parts = {}
+    for _, chunk in ipairs(virt_text) do
+        if type(chunk) == 'table' and type(chunk[1]) == 'string' then
+            table.insert(parts, chunk[1])
+        end
+    end
+    return {
+        text = table.concat(parts),
+        row = mark[1],
+        col = mark[2],
+    }
+end
+
+---Clear `blink.cmp`'s inline ghost text without closing its completion menu.
+---@return boolean
+function M.clear_blink_ghost_text()
+    local ok_gt, ghost_text = pcall(require, 'blink.cmp.completion.windows.ghost_text')
+    if ok_gt and type(ghost_text) == 'table' and type(ghost_text.clear_preview) == 'function' then
+        local ok = pcall(ghost_text.clear_preview)
+        return ok
+    end
+    return false
+end
+
 ---Whether a completion menu (nvim-cmp, blink.cmp, or the builtin popup menu)
 ---is currently visible.
 ---@return boolean
