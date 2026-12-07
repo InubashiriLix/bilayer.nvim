@@ -1,3 +1,4 @@
+local uv = vim.uv or vim.loop
 local M = {}
 local policy = require 'bilayer.next_edit.policy'
 
@@ -98,7 +99,7 @@ function M.snapshot(bufnr, opts)
         return nil, err
     end
     local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-    if #table.concat(lines, '\n') > (opts.max_buffer_chars or 40000) then
+    if #table.concat(lines, '\n') > (opts.max_buffer_chars or 262144) then
         return nil, 'size_limit'
     end
     for _, line in ipairs(lines) do
@@ -213,13 +214,23 @@ end
 
 ---@param source string
 ---@param needle string
+---@param window_bounds? { start_byte: integer, end_byte: integer }
 ---@return integer?, integer?, string?
-local function unique_match(source, needle)
+local function unique_match(source, needle, window_bounds)
     local first, last = source:find(needle, 1, true)
     if not first then
         return nil, nil, 'missing_match'
     end
     if source:find(needle, first + 1, true) then
+        if window_bounds then
+            local win_first, win_last = source:find(needle, window_bounds.start_byte + 1, true)
+            if win_first and win_last <= window_bounds.end_byte then
+                local next_first, next_last = source:find(needle, win_first + 1, true)
+                if not next_first or next_last > window_bounds.end_byte then
+                    return win_first - 1, win_last
+                end
+            end
+        end
         return nil, nil, 'ambiguous_match'
     end
     return first - 1, last
@@ -243,50 +254,85 @@ local function changed_lines(source, start_offset, end_offset, replacement)
     return count
 end
 
----@param text string
----@param snapshot bilayer.NextEditSnapshot
----@param opts? table
----@return table?, string?
-function M.parse(text, snapshot, opts)
-    opts = opts or {}
-    if not valid_snapshot(snapshot) then
-        return nil, 'invalid_snapshot'
-    end
-    local path_error = snapshot_path_error(snapshot)
-    if path_error then
-        return nil, path_error
-    end
-    if type(text) ~= 'string' or text:find '%z' then
-        return nil, 'invalid_json'
-    end
-    if #text > (opts.max_response_chars or 64000) then
-        return nil, 'size_limit'
-    end
-    local source = table.concat(snapshot.lines, '\n')
-    if #source > (opts.max_buffer_chars or 40000) then
-        return nil, 'size_limit'
-    end
-    local ok, response = pcall(vim.json.decode, text, { luanil = { object = false, array = false } })
-    if not ok then
-        return nil, 'invalid_json'
-    end
-    if not unique_keys(text) or not object_fields(response, { none = true, edits = true }) then
-        return nil, 'invalid_schema'
-    end
-    if response.none ~= nil then
-        if response.none == true and response.edits == nil then
-            return { none = true }
+---@param original_lines string[]
+---@param proposed_lines string[]
+---@return integer
+local function first_hunk_row(original_lines, proposed_lines)
+    local original = #original_lines > 0 and (table.concat(original_lines, '\n') .. '\n') or ''
+    local proposed = #proposed_lines > 0 and (table.concat(proposed_lines, '\n') .. '\n') or ''
+    ---@diagnostic disable-next-line: deprecated
+    local diff = (vim.text and vim.text.diff) or vim.diff
+    local hunks = diff(original, proposed, { result_type = 'indices', algorithm = 'histogram', linematch = true })
+    if type(hunks) == 'table' and #hunks > 0 then
+        local start_row = hunks[1][1]
+        if start_row and start_row > 0 then
+            return math.min(start_row, math.max(1, #original_lines))
         end
-        return nil, 'invalid_schema'
     end
-    if type(response.edits) ~= 'table' or not vim.islist(response.edits) or #response.edits == 0 then
-        return nil, 'invalid_schema'
+    return 1
+end
+
+---@param original_lines string[]
+---@param proposed_lines string[]
+---@param max_lines? integer
+---@return { text: string, kind: 'del' | 'add' }[]
+local function compact_diff_lines(original_lines, proposed_lines, max_lines)
+    local original = #original_lines > 0 and (table.concat(original_lines, '\n') .. '\n') or ''
+    local proposed = #proposed_lines > 0 and (table.concat(proposed_lines, '\n') .. '\n') or ''
+    ---@diagnostic disable-next-line: deprecated
+    local diff = (vim.text and vim.text.diff) or vim.diff
+    local hunks = diff(original, proposed, { result_type = 'indices', algorithm = 'histogram', linematch = true })
+    if type(hunks) ~= 'table' then
+        return {}
     end
-    if #response.edits > limit(opts, 'max_edits', 3) then
-        return nil, 'edit_limit'
+    local cap = max_lines or 8
+    local out = {}
+    for _, hunk in ipairs(hunks) do
+        local os, oc, ps, pc = unpack(hunk)
+        for i = 0, oc - 1 do
+            out[#out + 1] = { text = '- ' .. (original_lines[os + i] or ''), kind = 'del' }
+            if #out >= cap then
+                return out
+            end
+        end
+        for i = 0, pc - 1 do
+            out[#out + 1] = { text = '+ ' .. (proposed_lines[ps + i] or ''), kind = 'add' }
+            if #out >= cap then
+                return out
+            end
+        end
+    end
+    return out
+end
+
+---@param target_lines string[]
+---@param cursor integer[]
+---@param response_edits table[]
+---@param opts table
+---@return table?, string?
+local function resolve_edits(target_lines, cursor, response_edits, opts)
+    local source = table.concat(target_lines, '\n')
+    if #source > (opts.max_buffer_chars or 262144) then
+        return nil, 'size_limit'
+    end
+    local window_bounds
+    local cw = opts.context_window
+    if cw and cw.enable and #target_lines > (cw.min_file_lines or 160) then
+        local cur_row = math.max(1, math.min(cursor[1], #target_lines))
+        local start_line = math.max(1, cur_row - (cw.lines_before or 60))
+        local end_line = math.min(#target_lines, cur_row + (cw.lines_after or 60))
+        local start_byte, end_byte = 0, 0
+        for i = 1, end_line do
+            local line_bytes = #target_lines[i] + (i < #target_lines and 1 or 0)
+            if i < start_line then
+                start_byte = start_byte + line_bytes
+            end
+            end_byte = end_byte + line_bytes
+        end
+        window_bounds = { start_byte = start_byte, end_byte = end_byte }
     end
     local edits, changed = {}, 0
-    for _, operation in ipairs(response.edits) do
+    for _, operation in ipairs(response_edits) do
         if type(operation) ~= 'table' then
             return nil, 'invalid_schema'
         end
@@ -318,7 +364,7 @@ function M.parse(text, snapshot, opts)
         if old == new then
             return nil, 'no_change'
         end
-        local start_offset, end_offset, err = unique_match(source, needle)
+        local start_offset, end_offset, err = unique_match(source, needle, window_bounds)
         if not start_offset or not end_offset then
             return nil, err
         end
@@ -351,10 +397,21 @@ function M.parse(text, snapshot, opts)
     table.sort(edits, function(a, b)
         return a.start_offset > b.start_offset
     end)
-    local row = math.max(1, math.min(snapshot.cursor[1], #snapshot.lines))
-    local cursor_offset = math.min(snapshot.cursor[2], #snapshot.lines[row])
+    local ordered_edits = {}
+    for index = #edits, 1, -1 do
+        local e = edits[index]
+        ordered_edits[#ordered_edits + 1] = {
+            op = e.op,
+            old = e.old,
+            new = e.new,
+            anchor = e.anchor,
+            position = e.position,
+        }
+    end
+    local row = math.max(1, math.min(cursor[1], #target_lines))
+    local cursor_offset = math.min(cursor[2], #target_lines[row])
     for index = 1, row - 1 do
-        cursor_offset = cursor_offset + #snapshot.lines[index] + 1
+        cursor_offset = cursor_offset + #target_lines[index] + 1
     end
     local proposed = source
     for _, edit in ipairs(edits) do
@@ -368,7 +425,7 @@ function M.parse(text, snapshot, opts)
     if proposed == source then
         return nil, 'no_change'
     end
-    if #proposed > (opts.max_buffer_chars or 40000) then
+    if #proposed > (opts.max_buffer_chars or 262144) then
         return nil, 'size_limit'
     end
     local lines = vim.split(proposed, '\n', { plain = true })
@@ -384,12 +441,271 @@ function M.parse(text, snapshot, opts)
         byte = lines[cursor_row + 1]:byte(cursor_col + 1)
     end
     return {
-        range = { start_row = 0, end_row = #snapshot.lines },
-        original_lines = vim.deepcopy(snapshot.lines),
+        range = { start_row = 0, end_row = #target_lines },
+        original_lines = vim.deepcopy(target_lines),
         lines = lines,
         cursor = { row_offset = cursor_row, col = cursor_col },
         edits = edits,
+        ordered_edits = ordered_edits,
+        first_row = first_hunk_row(target_lines, lines),
+        preview_diff = compact_diff_lines(target_lines, lines, 8),
     }
+end
+
+---Resolve a single raw edit operation against `lines` for hunk-by-hunk queueing.
+---@param lines string[]
+---@param cursor integer[]
+---@param edit table
+---@param opts? table
+---@return table?, string?
+function M.build_single_edit(lines, cursor, edit, opts)
+    local res, err = resolve_edits(lines, cursor, { edit }, opts or {})
+    if not res then
+        return nil, err
+    end
+    res.cross_file = false
+    return res
+end
+
+---@param snapshot bilayer.NextEditSnapshot
+---@param rel_path string
+---@param abs_path string
+---@return boolean
+local function path_in_evidence(snapshot, rel_path, abs_path)
+    if type(snapshot.evidence) ~= 'table' then
+        return false
+    end
+    for _, item in ipairs(snapshot.evidence) do
+        if type(item) == 'table' and type(item.path) == 'string' then
+            if item.path == rel_path or item.path == abs_path then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+---@param text string
+---@param snapshot bilayer.NextEditSnapshot
+---@param opts? table
+---@return table?, string?
+function M.parse(text, snapshot, opts)
+    opts = opts or {}
+    if not valid_snapshot(snapshot) then
+        return nil, 'invalid_snapshot'
+    end
+    local path_error = snapshot_path_error(snapshot)
+    if path_error then
+        return nil, path_error
+    end
+    if type(text) ~= 'string' or text:find '%z' then
+        return nil, 'invalid_json'
+    end
+    if #text > (opts.max_response_chars or 64000) then
+        return nil, 'size_limit'
+    end
+    local source = table.concat(snapshot.lines, '\n')
+    if #source > (opts.max_buffer_chars or 262144) then
+        return nil, 'size_limit'
+    end
+    local ok, response = pcall(vim.json.decode, text, { luanil = { object = false, array = false } })
+    if not ok then
+        return nil, 'invalid_json'
+    end
+    if not unique_keys(text) or not object_fields(response, { none = true, path = true, edits = true }) then
+        return nil, 'invalid_schema'
+    end
+    if response.none ~= nil then
+        if response.none == true and response.edits == nil and response.path == nil then
+            return { none = true }
+        end
+        return nil, 'invalid_schema'
+    end
+    if type(response.edits) ~= 'table' or not vim.islist(response.edits) or #response.edits == 0 then
+        return nil, 'invalid_schema'
+    end
+    if #response.edits > limit(opts, 'max_edits', 3) then
+        return nil, 'edit_limit'
+    end
+
+    local prefix = snapshot.root == '/' and '/' or snapshot.root:gsub('/+$', '') .. '/'
+    local current_rel = snapshot.path:sub(1, #prefix) == prefix and snapshot.path:sub(#prefix + 1) or snapshot.path
+    local target_rel = response.path
+    if target_rel ~= nil then
+        if
+            type(target_rel) ~= 'string'
+            or target_rel == ''
+            or target_rel:sub(1, 1) == '/'
+            or target_rel:find '[%z\r\n]'
+            or target_rel:find('://', 1, true)
+            or ('/' .. target_rel .. '/'):find('/../', 1, true)
+        then
+            return nil, 'invalid_path'
+        end
+    end
+
+    if target_rel == nil or target_rel == current_rel then
+        local result, err = resolve_edits(snapshot.lines, snapshot.cursor, response.edits, opts)
+        if not result then
+            return nil, err
+        end
+        result.cross_file = false
+        return result
+    end
+
+    if not (opts.cross_file and opts.cross_file.enable) then
+        return nil, 'cross_file_disabled'
+    end
+
+    local abs_path = vim.fs.normalize(prefix .. target_rel)
+    if abs_path:sub(1, #prefix) ~= prefix then
+        return nil, 'invalid_path'
+    end
+    if not path_in_evidence(snapshot, target_rel, abs_path) then
+        return nil, 'ungrounded_path'
+    end
+    local allowed, policy_err = policy.allowed(abs_path, snapshot.root, opts)
+    if not allowed then
+        return nil, policy_err or 'privacy_denied'
+    end
+
+    local loaded_bufnr = vim.fn.bufnr(abs_path)
+    local target_lines, target_changedtick, target_mtime
+    if loaded_bufnr > 0 and vim.api.nvim_buf_is_loaded(loaded_bufnr) then
+        target_lines = vim.api.nvim_buf_get_lines(loaded_bufnr, 0, -1, false)
+        target_changedtick = vim.api.nvim_buf_get_changedtick(loaded_bufnr)
+    else
+        loaded_bufnr = nil
+        local stat = uv.fs_stat(abs_path)
+        if not stat or stat.type ~= 'file' then
+            return nil, 'missing_target'
+        end
+        target_mtime = stat.mtime and (stat.mtime.sec * 1e9 + (stat.mtime.nsec or 0)) or nil
+        local ok_read, file_lines = pcall(vim.fn.readfile, abs_path)
+        if not ok_read or type(file_lines) ~= 'table' or #file_lines == 0 then
+            return nil, 'missing_target'
+        end
+        target_lines = file_lines
+    end
+    for _, line in ipairs(target_lines) do
+        if type(line) ~= 'string' or line:find '%z' then
+            return nil, 'privacy_denied'
+        end
+    end
+
+    local result, err = resolve_edits(target_lines, { 1, 0 }, response.edits, opts)
+    if not result then
+        return nil, err
+    end
+    result.cross_file = true
+    result.target_path = abs_path
+    result.rel_path = target_rel
+    result.target_bufnr = loaded_bufnr
+    result.target_changedtick = target_changedtick
+    result.target_mtime = target_mtime
+    return result
+end
+
+---@param before_lines string[]?
+---@param after_lines string[]?
+---@param added_lines table<string, boolean>
+---@param reversals { after: string, before: string }[]
+local function record_recent_changes(before_lines, after_lines, added_lines, reversals)
+    if type(after_lines) ~= 'table' then
+        return
+    end
+    local before_set = {}
+    if type(before_lines) == 'table' then
+        for _, line in ipairs(before_lines) do
+            local trimmed = vim.trim(line)
+            if trimmed ~= '' then
+                before_set[trimmed] = true
+            end
+        end
+    end
+    for _, line in ipairs(after_lines) do
+        local trimmed = vim.trim(line)
+        if trimmed ~= '' and not before_set[trimmed] then
+            added_lines[trimmed] = true
+        end
+    end
+    if type(before_lines) == 'table' then
+        local before_text = vim.trim(table.concat(before_lines, '\n'))
+        local after_text = vim.trim(table.concat(after_lines, '\n'))
+        if before_text ~= '' and after_text ~= '' and before_text ~= after_text then
+            reversals[#reversals + 1] = { after = after_text, before = before_text }
+        end
+    end
+end
+
+---Whether `prediction` merely deletes or reverts edits the user just made in `snapshot.history_events`.
+---@param prediction table?
+---@param snapshot bilayer.NextEditSnapshot?
+---@return boolean
+function M.reverts_recent_history(prediction, snapshot)
+    if
+        not prediction
+        or prediction.none
+        or prediction.cross_file
+        or type(snapshot) ~= 'table'
+        or type(snapshot.history_events) ~= 'table'
+        or #snapshot.history_events == 0
+        or type(prediction.edits) ~= 'table'
+        or #prediction.edits == 0
+    then
+        return false
+    end
+
+    local added_lines = {}
+    local reversals = {}
+    for _, event in ipairs(snapshot.history_events) do
+        if type(event) == 'table' and event.path == snapshot.path then
+            if event.representation == 'full' then
+                if type(event.before_lines) == 'table' and vim.deep_equal(prediction.lines, event.before_lines) then
+                    return true
+                end
+                record_recent_changes(event.before_lines, event.after_lines, added_lines, reversals)
+            elseif event.representation == 'ranges' and type(event.ranges) == 'table' then
+                for _, range in ipairs(event.ranges) do
+                    record_recent_changes(range.before_lines, range.after_lines, added_lines, reversals)
+                end
+            end
+        end
+    end
+
+    for _, edit in ipairs(prediction.edits) do
+        local is_deletion = edit.op == 'delete' or (edit.op == 'replace' and vim.trim(edit.new or '') == '')
+        local matched = false
+        if is_deletion and type(edit.old) == 'string' then
+            local has_nonempty = false
+            local all_recent = true
+            for _, line in ipairs(vim.split(edit.old, '\n', { plain = true })) do
+                local trimmed = vim.trim(line)
+                if trimmed ~= '' then
+                    has_nonempty = true
+                    if not added_lines[trimmed] then
+                        all_recent = false
+                        break
+                    end
+                end
+            end
+            matched = has_nonempty and all_recent
+        elseif edit.op == 'replace' and type(edit.old) == 'string' and type(edit.new) == 'string' then
+            local old_trimmed = vim.trim(edit.old)
+            local new_trimmed = vim.trim(edit.new)
+            for _, pair in ipairs(reversals) do
+                if old_trimmed == pair.after and new_trimmed == pair.before then
+                    matched = true
+                    break
+                end
+            end
+        end
+        if not matched then
+            return false
+        end
+    end
+
+    return true
 end
 
 return M

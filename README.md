@@ -1751,8 +1751,10 @@ These commands require `require('bilayer').setup()` and a configured
 
 - `:Bilayer next_edit enable`: Enable next-edit for the session and start fresh history.
 - `:Bilayer next_edit predict`: Request a preview for the current file, if enabled.
+- `:Bilayer next_edit jump`: Jump to a remote same-file hunk or open the predicted cross-file target and preview it.
+- `:Bilayer next_edit accept_or_jump`: Two-step action: jump when far away or cross-file, apply when at the target.
 - `:Bilayer next_edit apply`: Accept the shared duet preview after validation.
-- `:Bilayer next_edit dismiss`: Cancel pending next-edit work and dismiss the shared preview.
+- `:Bilayer next_edit dismiss`: Cancel pending next-edit work and dismiss the shared preview or cross-file box.
 - `:Bilayer next_edit disable`: Cancel next-edit, dismiss the preview, and reset its history.
 
 Apply and dismiss share the duet actions and keys. They act on the current
@@ -1803,16 +1805,52 @@ require('bilayer').setup {
     next_edit = {
         enable = true,
         auto_trigger = false,
+        cross_file = { enable = true },
+        triggers = {
+            on_edit = true,
+            on_insert_leave = true,
+            after_fim_accept = true,
+            on_diagnostic = false,
+            diagnostic_cooldown_ms = 2500,
+        },
+        keymap = {
+            accept_or_jump = '<A-a>',
+            jump = false,
+            apply = false,
+            dismiss = '<A-x>',
+            predict = false,
+            share_virtualtext_accept = false,
+        },
+        ui = {
+            sign = { enable = true, text = '✦', hl_group = 'BilayerNextEditSign', priority = 20 },
+            jump_cue = { enable = true, min_distance = 5, icon = '⇥' },
+            cross_file_box = {
+                position = 'top_right', -- 'top_right' | 'cursor'
+                border = 'rounded',     -- 'none' | 'padded' | 'rounded' | ...
+                max_lines = 8,
+                max_width = 64,
+                blend = 0,
+                title = '✦ Next Edit',
+            },
+        },
         provider = {
             end_point = 'https://api.openai.com/v1/chat/completions',
             model = 'gpt-4.1',
             api_key = 'OPENAI_API_KEY', -- Environment variable name, not the key.
             optional = { temperature = 0, max_tokens = 2048 },
+            -- Or route to a local CLI agent: transport = 'cli', preset = 'gemini' | 'opencode' | 'codex'
         },
     },
     duet = {
         preview = {
             keymap = { apply = '<A-a>', dismiss = '<A-x>' },
+        },
+        repair = {
+            -- Optional provider override just for :Bilayer duet repair (e.g. 'cli')
+            provider = nil,
+        },
+        provider_options = {
+            cli = { preset = 'gemini', timeout_ms = 25000 },
         },
     },
 }

@@ -355,6 +355,8 @@ local M = {
         -- Say which key repairs a line, in the suggestion shown on that line.
         key_hint = true,
         keymap = false,
+        -- Optional provider override used only for repair (e.g. 'cli' or 'openai_compatible').
+        provider = nil,
     },
     markers = vim.deepcopy(default_markers),
     preview = {
@@ -369,6 +371,13 @@ local M = {
         claude = make_claude_options(),
         gemini = make_gemini_options(),
         openai_compatible = make_openai_compatible_options(),
+        cli = {
+            preset = 'gemini',
+            model = nil,
+            cmd = nil,
+            extra_args = {},
+            timeout_ms = 25000,
+        },
     },
 }
 
