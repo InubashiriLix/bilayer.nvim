@@ -45,6 +45,11 @@ local function clear_state(bufnr, state)
     state.proposed_lines = nil
     state.proposed_cursor = nil
     state.next_edit_snapshot = nil
+    state.next_edit_sign = nil
+    state.next_edit_inline_diff = nil
+    state.is_repair = nil
+    state.first_hunk_row = nil
+    state.jump_cue_extmark_id = nil
     state.on_accept = nil
 end
 
@@ -76,7 +81,7 @@ local function predict(opts)
     edits.flush(bufnr, { wait = true, timeout = opts and opts.flush_timeout })
 
     local current_context = context.build(bufnr, opts)
-    local provider_name = current_provider()
+    local provider_name = (opts and opts.provider) or current_provider()
     local ok, backend = pcall(require, 'bilayer.duet.backends.' .. provider_name)
 
     if not ok then
@@ -123,6 +128,16 @@ local function predict(opts)
                 state.original_lines = current_context.original_lines
                 state.proposed_lines = parsed.lines
                 state.proposed_cursor = parsed.cursor
+                if opts and opts.diagnostic then
+                    state.is_repair = true
+                    state.next_edit_inline_diff = true
+                    state.next_edit_sign = {
+                        enable = true,
+                        text = '✦',
+                        hl_group = 'BilayerNextEditSign',
+                        priority = 20,
+                    }
+                end
 
                 preview.render(bufnr, state)
             end
@@ -161,7 +176,14 @@ local function apply()
     end
 
     local on_accept = state.on_accept
+    local was_repair = state.is_repair == true
     local keep_cursor = state.next_edit_snapshot ~= nil
+    if keep_cursor then
+        -- Seal an undo boundary so each applied hunk can be undone in one step.
+        pcall(function()
+            vim.o.undolevels = vim.o.undolevels
+        end)
+    end
     api.nvim_buf_set_lines(bufnr, state.range.start_row, state.range.end_row, false, state.proposed_lines)
 
     if not keep_cursor then
@@ -175,6 +197,13 @@ local function apply()
     clear_state(bufnr, state)
     if on_accept then
         on_accept()
+    elseif was_repair then
+        local ne_cfg = require('bilayer').config.next_edit
+        if ne_cfg and ne_cfg.enable then
+            pcall(function()
+                require('bilayer.next_edit').on_fim_accepted(bufnr)
+            end)
+        end
     end
 end
 
@@ -256,6 +285,7 @@ local function repair()
 
     predict {
         diagnostic = target,
+        provider = require('bilayer').config.duet.repair.provider,
         on_done = function()
             if unanswered and not unanswered:is_closing() then
                 unanswered:stop()
@@ -372,9 +402,45 @@ function M.present(snapshot, prediction, on_accept)
     state.proposed_lines = prediction.lines
     state.proposed_cursor = prediction.cursor
     state.next_edit_snapshot = snapshot
+    local next_edit_ui = require('bilayer').config.next_edit and require('bilayer').config.next_edit.ui
+    state.next_edit_sign = next_edit_ui and next_edit_ui.sign or nil
+    state.next_edit_inline_diff = not (next_edit_ui and next_edit_ui.inline_diff == false)
+    state.first_hunk_row = prediction.first_row
     state.on_accept = on_accept
     preview.render(snapshot.bufnr, state)
     return true
+end
+
+---@param bufnr? integer
+---@return integer?
+function M.first_hunk_row(bufnr)
+    bufnr = bufnr or api.nvim_get_current_buf()
+    local state = internal.states[bufnr]
+    if not state then
+        return nil
+    end
+    return state.first_hunk_row or preview.first_hunk_row(state)
+end
+
+---@param bufnr? integer
+---@param target_row integer
+---@param key_label? string
+---@param icon? string
+function M.render_jump_cue(bufnr, target_row, key_label, icon)
+    bufnr = bufnr or api.nvim_get_current_buf()
+    local state = internal.states[bufnr]
+    if state then
+        preview.render_jump_cue(bufnr, state, target_row, key_label, icon)
+    end
+end
+
+---@param bufnr? integer
+function M.clear_jump_cue(bufnr)
+    bufnr = bufnr or api.nvim_get_current_buf()
+    local state = internal.states[bufnr]
+    if state then
+        preview.clear_jump_cue(bufnr, state)
+    end
 end
 
 --- Return a short statusline hint for the current buffer, or an empty string.
@@ -448,8 +514,11 @@ function M.setup()
         group = M.augroup,
         callback = function(info)
             local state = internal.states[info.buf]
-            if state and state.next_edit_snapshot
-                and not require('bilayer.next_edit').current(state.next_edit_snapshot) then
+            if
+                state
+                and state.next_edit_snapshot
+                and not require('bilayer.next_edit').current(state.next_edit_snapshot)
+            then
                 clear_state(info.buf, state)
             elseif state and preview.is_visible(info.buf, state) then
                 preview.render(info.buf, state)

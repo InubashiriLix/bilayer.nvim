@@ -1,6 +1,7 @@
 local M = {}
 
-local MAX_DIAGNOSTIC_CHARS = 160
+local MAX_DIAGNOSTIC_CHARS = 600
+local MAX_DIAGNOSTIC_LINES = 6
 
 ---@class bilayer.DuetContextRange
 ---@field start_row integer
@@ -50,10 +51,49 @@ local function render_diagnostics(bufnr, diagnostic, config)
 
     local lines = { 'The language server reports these problems in the code below:' }
     for index = 1, math.min(#diagnostics, max_diagnostics) do
-        local message = vim.trim((diagnostics[index].message or ''):match '^[^\n]*' or '')
-        message = vim.fn.strcharpart(message, 0, MAX_DIAGNOSTIC_CHARS)
-        table.insert(lines, ('- line %d: %s'):format(diagnostics[index].lnum + 1, message))
+        local diag = diagnostics[index]
+        local raw_lines = vim.split(diag.message or '', '\n', { plain = true })
+        local kept = {}
+        for _, raw in ipairs(raw_lines) do
+            local trimmed = vim.trim(raw)
+            if trimmed ~= '' then
+                kept[#kept + 1] = trimmed
+                if #kept >= MAX_DIAGNOSTIC_LINES then
+                    break
+                end
+            end
+        end
+        local message = vim.fn.strcharpart(table.concat(kept, ' | '), 0, MAX_DIAGNOSTIC_CHARS)
+        table.insert(lines, ('- line %d: %s'):format(diag.lnum + 1, message))
+
+        local rel_info = diag.user_data and diag.user_data.lsp and diag.user_data.lsp.relatedInformation
+        if type(rel_info) == 'table' then
+            for r_idx = 1, math.min(#rel_info, 3) do
+                local rel = rel_info[r_idx]
+                local loc = rel and rel.location
+                local r_msg = rel and vim.trim((rel.message or ''):match '^[^\n]*' or '')
+                if loc and type(loc.uri) == 'string' and r_msg ~= '' then
+                    local ok_fname, fname = pcall(vim.uri_to_fname, loc.uri)
+                    local base = ok_fname and vim.fs.basename(fname) or loc.uri
+                    local r_line = loc.range and loc.range.start and (loc.range.start.line + 1) or 1
+                    table.insert(lines, ('  note (%s:%d): %s'):format(base, r_line, vim.fn.strcharpart(r_msg, 0, 160)))
+                end
+            end
+        end
     end
+
+    local ok_lsp, lsp_ctx = pcall(function()
+        return require('bilayer.context.lsp').collect(bufnr, {
+            max_chars = 800,
+            definition_body_lines = 8,
+        })
+    end)
+    if ok_lsp and type(lsp_ctx) == 'string' and vim.trim(lsp_ctx) ~= '' then
+        table.insert(lines, '')
+        table.insert(lines, 'Related symbol definitions:')
+        table.insert(lines, lsp_ctx)
+    end
+
     table.insert(lines, 'Fix them. Keep everything else unchanged.')
 
     return table.concat(lines, '\n')

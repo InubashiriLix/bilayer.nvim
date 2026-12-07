@@ -213,8 +213,18 @@ end
 ---Whether the animation timer should stay active for `state`.
 ---@param state string
 ---@return boolean
+local function next_edit_is_pending()
+    local ok, ne = pcall(require, 'bilayer.next_edit')
+    return ok and type(ne.lualine_state) == 'function' and ne.lualine_state().state == 'pending'
+end
+
+---@return boolean
 local function state_needs_timer(state)
-    return state == 'fetching' or state == 'streaming' or state == 'accepted' or state == 'error'
+    return state == 'fetching'
+        or state == 'streaming'
+        or state == 'accepted'
+        or state == 'error'
+        or next_edit_is_pending()
 end
 
 ---Stop and release the animation timer.
@@ -336,6 +346,22 @@ function M:format_segment(segment, state, now)
             return icons.disabled or '○'
         end
         return icons.idle or '✦'
+    end
+
+    if segment == 'next_edit' then
+        local ok, ne = pcall(require, 'bilayer.next_edit')
+        if not ok or type(ne.lualine_state) ~= 'function' then
+            return nil
+        end
+        local info = ne.lualine_state()
+        if not info or info.state == 'idle' or not info.label or info.label == '' then
+            return nil
+        end
+        if info.state == 'pending' then
+            local frames = self._spinner_frames
+            return frames[(self.spinner_index % #frames) + 1] .. ' ' .. info.label
+        end
+        return '✦ ' .. info.label
     end
 
     if segment == 'name' then
@@ -563,6 +589,7 @@ function M:init(options)
             'BilayerRequestFinished',
             'BilayerSuggestionAccepted',
             'BilayerPreviewChanged',
+            'BilayerNextEditChanged',
         },
         group = group,
         callback = function()

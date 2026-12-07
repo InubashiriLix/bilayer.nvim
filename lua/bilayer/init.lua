@@ -205,7 +205,15 @@ local function bilayer_complete(arglead, cmdline, _)
             disable = true,
             toggle = true,
         },
-        next_edit = { predict = true, apply = true, dismiss = true, enable = true, disable = true },
+        next_edit = {
+            predict = true,
+            apply = true,
+            jump = true,
+            accept_or_jump = true,
+            dismiss = true,
+            enable = true,
+            disable = true,
+        },
         virtualtext = { enable = true, disable = true, toggle = true },
         stats = { show = true, reset = true },
         lsp = {

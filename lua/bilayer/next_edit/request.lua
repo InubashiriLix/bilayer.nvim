@@ -29,18 +29,29 @@ local function changed_ranges(before, after, maximum)
 
     local ranges, size, previous_before, previous_after = {}, 0, 0, 0
     for _, hunk in ipairs(hunks) do
-        if type(hunk) ~= 'table' or #hunk < 4
-            or type(hunk[1]) ~= 'number' or type(hunk[2]) ~= 'number'
-            or type(hunk[3]) ~= 'number' or type(hunk[4]) ~= 'number' then
+        if
+            type(hunk) ~= 'table'
+            or #hunk < 4
+            or type(hunk[1]) ~= 'number'
+            or type(hunk[2]) ~= 'number'
+            or type(hunk[3]) ~= 'number'
+            or type(hunk[4]) ~= 'number'
+        then
             return nil
         end
         local before_start = hunk[1] - (hunk[2] > 0 and 1 or 0)
         local after_start = hunk[3] - (hunk[4] > 0 and 1 or 0)
         local before_end = before_start + hunk[2]
         local after_end = after_start + hunk[4]
-        if before_start < previous_before or after_start < previous_after
-            or before_start < 0 or after_start < 0 or before_end > #before or after_end > #after
-            or (hunk[2] == 0 and hunk[4] == 0) then
+        if
+            before_start < previous_before
+            or after_start < previous_after
+            or before_start < 0
+            or after_start < 0
+            or before_end > #before
+            or after_end > #after
+            or (hunk[2] == 0 and hunk[4] == 0)
+        then
             return nil
         end
         ---@type bilayer.HistoryRange
@@ -103,7 +114,7 @@ Examples:
 {"edits":[{"op":"replace","old":"user_count += 1","new":"active_users += 1"}]}
 {"edits":[{"op":"insert","anchor":"return result","position":"before","text":"log_request(result);"}]}
 {"edits":[{"op":"delete","old":"console.log(value);"}]}
-The history lists the user's real recent edits in the order they were made. An unfinished pattern is the strongest signal: when a rename, a signature change, or a rule was already applied in some places, expect the next place that still needs it and apply it there. Return {"none":true} when the history shows no unfinished pattern, when nothing related is pending, or when the current file already shows the pattern's change everywhere it applies. Do not fall back to none out of caution.]]
+The history lists the user's real recent edits in the order they were made. An unfinished pattern is the strongest signal: when a rename, a signature change, or a rule was already applied in some places, expect the next place that still needs it and apply it there. Never revert, undo, or delete code the user just added in recent history; newly written functions, models, types, or definitions that are not yet referenced anywhere are in-progress work, not dead code to delete. Return {"none":true} when the history shows no unfinished pattern, when nothing related is pending, or when the current file already shows the pattern's change everywhere it applies. Do not fall back to none out of caution.]]
 
 ---@type string
 local grounded_system_prompt =
@@ -118,7 +129,7 @@ Examples:
 {"edits":[{"op":"replace","old":"user_count += 1","new":"active_users += 1"}]}
 {"edits":[{"op":"insert","anchor":"return result","position":"before","text":"log_request(result);"}]}
 {"edits":[{"op":"delete","old":"console.log(value);"}]}
-The history records genuine recent edits in the order they were made, oldest to newest. Read each before/after change as an edit that has already been applied; check that the latest relevant change is present in the ORIGINAL current file, not a step to repeat. An unfinished repeated pattern is strong evidence, but is not required. Even a single latest edit may support a direct continuation only when the current file visibly contains a related, unresolved location. The cursor is only a weak location hint, not a target or permission to edit. Do not invent a candidate site, path, target, future edit, or cleanup from history or evidence. Return {"none":true} when history is absent or unrelated, the change is already complete, the location or intent is ambiguous, or no small uniquely anchored edit is visibly pending. One history event alone never forces an edit.]]
+The history records genuine recent edits in the order they were made, oldest to newest. Read each before/after change as an edit that has already been applied; check that the latest relevant change is present in the ORIGINAL current file, not a step to repeat. Never revert, undo, or delete code the user just added in recent history; newly written functions, models, types, or definitions that are not yet referenced anywhere are in-progress work, not dead code to delete. An unfinished repeated pattern is strong evidence, but is not required. Even a single latest edit may support a direct continuation only when the current file visibly contains a related, unresolved location. The cursor is only a weak location hint, not a target or permission to edit. Do not invent a candidate site, path, target, future edit, or cleanup from history or evidence. Return {"none":true} when history is absent or unrelated, the change is already complete, the location or intent is ambiguous, or no small uniquely anchored edit is visibly pending. One history event alone never forces an edit.]]
 
 ---@param snapshot table
 ---@param history table[]
@@ -131,7 +142,11 @@ function M.build(snapshot, history, evidence, config, attention)
     if config.prompt_variant == 'grounded_v1' then
         system_prompt = grounded_system_prompt
     elseif config.prompt_variant ~= nil then
-        error('invalid_prompt_variant')
+        error 'invalid_prompt_variant'
+    end
+    if config.cross_file and config.cross_file.enable and type(evidence) == 'table' and #evidence > 0 then
+        system_prompt = system_prompt
+            .. '\nWhen the next edit clearly belongs in one of the provided evidence files rather than the current file, you may include "path":"<exact relative path from evidence>" at the top level of the JSON object and resolve all edits uniquely against that file. Never invent a path that is not listed in evidence.'
     end
 
     local prefix = snapshot.root == '/' and '/' or snapshot.root:gsub('/+$', '') .. '/'
@@ -179,8 +194,10 @@ function M.build(snapshot, history, evidence, config, attention)
                 if type(event.before_lines) ~= 'table' or type(event.after_lines) ~= 'table' then
                     item = nil
                 elseif line_bytes(event.before_lines) + line_bytes(event.after_lines) > full_limit then
-                    if event.before_line_count ~= #event.before_lines
-                        or event.after_line_count ~= #event.after_lines then
+                    if
+                        event.before_line_count ~= #event.before_lines
+                        or event.after_line_count ~= #event.after_lines
+                    then
                         item = nil
                     else
                         local ranges = changed_ranges(event.before_lines, event.after_lines, maximum)
@@ -232,15 +249,28 @@ function M.build(snapshot, history, evidence, config, attention)
             }
         end
     end
+    local current_file_text = table.concat(snapshot.lines, '\n')
+    local window_meta
+    local cw = config.context_window
+    if cw and cw.enable and #snapshot.lines > (cw.min_file_lines or 160) then
+        local cur_row = snapshot.cursor[1]
+        local start_line = math.max(1, cur_row - (cw.lines_before or 60))
+        local end_line = math.min(#snapshot.lines, cur_row + (cw.lines_after or 60))
+        current_file_text = table.concat(vim.list_slice(snapshot.lines, start_line, end_line), '\n')
+        window_meta = { start_line = start_line, end_line = end_line, total_lines = #snapshot.lines }
+    end
     local prompt = {
         file = relative_path(snapshot.path),
         language = snapshot.filetype,
         cursor = { row = snapshot.cursor[1], byte_column = snapshot.cursor[2] },
-        current_file = table.concat(snapshot.lines, '\n'),
+        current_file = current_file_text,
         history = ordered_history,
         evidence = supporting,
         limits = { max_edits = config.max_edits, max_changed_lines = config.max_changed_lines },
     }
+    if window_meta then
+        prompt.window = window_meta
+    end
     if attention ~= nil then
         prompt.attention = attention
     end
@@ -283,6 +313,29 @@ end
 ---@param is_current? fun(): boolean Guard before starting the transport.
 ---@return fun() cancel
 function M.start(body, config, callback, on_delta, is_current)
+    local provider = config and config.provider or {}
+    if provider.transport == 'cli' or type(provider.cli) == 'table' then
+        local cli_runner = require 'bilayer.cli_runner'
+        local cli_opts = vim.tbl_extend('force', {
+            preset = provider.preset or 'gemini',
+            model = provider.model,
+            timeout_ms = config.timeout_ms or 20000,
+        }, type(provider.cli) == 'table' and provider.cli or {})
+        local parts = {}
+        for _, msg in ipairs(type(body) == 'table' and body.messages or {}) do
+            if type(msg) == 'table' and type(msg.content) == 'string' then
+                parts[#parts + 1] = msg.content
+            end
+        end
+        local prompt = table.concat(parts, '\n\n')
+        return cli_runner.run(prompt, cli_opts, function(out, err)
+            if err then
+                callback(nil, err, { transport = 'cli' })
+                return
+            end
+            callback(cli_runner.strip_code_fence(out), nil, { transport = 'cli' })
+        end)
+    end
     local cancelled, finished, stream_stopped = false, false, false
     local job
     local function deliver(text, err, metadata)

@@ -1799,6 +1799,13 @@ local function insert_text(text, opts)
             end
 
             update_preview(get_ctx())
+        else
+            local ne_cfg = require('bilayer').config.next_edit
+            if ne_cfg and ne_cfg.enable and ne_cfg.triggers and ne_cfg.triggers.after_fim_accept then
+                pcall(function()
+                    require('bilayer.next_edit').on_fim_accepted(target_bufnr)
+                end)
+            end
         end
     end)
 end
@@ -2249,13 +2256,26 @@ end
 ---visible, or optionally passes `lhs` through to Neovim when hidden.
 ---@param lhs string
 ---@param fn function
+---@param allow_next_edit? boolean
 ---@return fun(): string
-local function make_guarded_keymap(lhs, fn)
+local function make_guarded_keymap(lhs, fn, allow_next_edit)
     local fallback = api.nvim_replace_termcodes(lhs, true, true, true)
     return function()
         if action.is_visible() then
             vim.schedule(fn)
             return ''
+        end
+        if allow_next_edit then
+            local ne_cfg = require('bilayer').config.next_edit
+            if ne_cfg and ne_cfg.enable and ne_cfg.keymap and ne_cfg.keymap.share_virtualtext_accept then
+                local next_edit = require 'bilayer.next_edit'
+                if next_edit.action.is_visible() then
+                    vim.schedule(function()
+                        next_edit.action.accept_or_jump()
+                    end)
+                    return ''
+                end
+            end
         end
         if require('bilayer').config.virtualtext.keymap_fallback then
             return fallback
@@ -2266,7 +2286,7 @@ end
 
 local function set_keymaps(keymap)
     if keymap.accept then
-        vim.keymap.set('i', keymap.accept, make_guarded_keymap(keymap.accept, action.accept), {
+        vim.keymap.set('i', keymap.accept, make_guarded_keymap(keymap.accept, action.accept, true), {
             desc = '[bilayer.virtualtext] accept suggestion',
             expr = true,
             silent = true,
