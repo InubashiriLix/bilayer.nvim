@@ -108,6 +108,7 @@
 ---@field adaptive_tuning boolean
 ---@field context_window bilayer.NextEditContextWindowConfig
 ---@field smart_abstain bilayer.NextEditSmartAbstainConfig
+---@field situation bilayer.NextEditSituationConfig
 ---@field triggers bilayer.NextEditTriggersConfig
 ---@field keymap bilayer.NextEditKeymapConfig
 ---@field ui bilayer.NextEditUIConfig
@@ -158,6 +159,19 @@ local M = {
         require_signal_on_idle = true,
         dismiss_backoff_ms = 2000,
         max_backoff_ms = 8000,
+    },
+    situation = {
+        enable = true,
+        -- The insert-leave fast trigger fires 60 ms after the escape, so this has to stay under it.
+        min_idle_ms = 40,
+        scroll_settle_ms = 250,
+        undo_settle_ms = 300,
+        paste_settle_ms = 400,
+        max_per_minute = 8,
+        backoff = {
+            base_ms = 2000,
+            max_ms = 30000,
+        },
     },
     triggers = {
         on_edit = true,

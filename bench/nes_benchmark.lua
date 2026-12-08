@@ -247,6 +247,11 @@ local function check_trigger_gate(c, events, bufnr)
     if not profile.use_abstain_gates then
         return false, nil
     end
+    local held, hold_reason =
+        require('bilayer.next_edit.situation').should_hold(bufnr, require('bilayer').config.next_edit)
+    if held then
+        return true, 'gate_situation_' .. hold_reason
+    end
     local has_diags = c.diagnostics and #c.diagnostics > 0
     if c.trigger == 'cursor_hold' then
         if not has_diags and not protocol.has_meaningful_history(events) then
@@ -302,6 +307,7 @@ if not is_live then
     local sanitize_checks, sanitize_passed = 0, 0
     local bank_parsed_ok = 0
 
+    require('bilayer.next_edit.situation').reset()
     for _, c in ipairs(all_cases) do
         local base_dir, ws, bufnr = mount_case(c)
         local opts = require('bilayer').config.next_edit

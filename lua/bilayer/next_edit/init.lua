@@ -1,4 +1,5 @@
 local api = vim.api
+local situation = require 'bilayer.next_edit.situation'
 local M = {}
 local pending
 local timer
@@ -176,6 +177,19 @@ local last_request
 
 local function config()
     return require('bilayer').config.next_edit
+end
+
+---Whether the situation gate holds a prediction, recording the reason in stats.
+---@param bufnr integer
+---@param opts table
+---@return boolean
+local function situation_holds(bufnr, opts)
+    local hold, reason = situation.should_hold(bufnr, opts)
+    if hold then
+        stats.reason = 'situation:' .. (reason or 'held')
+        emit_state_changed()
+    end
+    return hold
 end
 
 ---Whether a cursor hold may start a prediction in this buffer.
@@ -436,6 +450,7 @@ local function present_next_file_target(opts)
         if box.show(next_target, box_opts) then
             active_cross_file = next_target
             stats.shown = stats.shown + 1
+            situation.note_shown()
             stats.reason = 'cross_file_preview'
             emit_state_changed()
             return true
@@ -453,10 +468,13 @@ function M.predict()
     if not opts.enable or require('bilayer.utils').completion_menu_visible() then
         return
     end
+    local bufnr = api.nvim_get_current_buf()
+    if situation_holds(bufnr, opts) then
+        return
+    end
 
     local protocol = require 'bilayer.next_edit.protocol'
     local history = require 'bilayer.history'
-    local bufnr = api.nvim_get_current_buf()
     history.attach(bufnr)
     history.flush(bufnr)
     local snapshot, err = protocol.snapshot(bufnr, opts)
@@ -557,6 +575,7 @@ function M.predict()
                         local shown = require('bilayer.duet').present(snapshot, single_pred, function()
                             consecutive_dismisses = 0
                             stats.accepted = stats.accepted + 1
+                            situation.note_accepted()
                             last_applied = { bufnr = bufnr, before = before_lines, sig = sig }
                             history.flush(bufnr)
                             emit_state_changed()
@@ -565,6 +584,7 @@ function M.predict()
                             maybe_render_jump_cue(bufnr, single_pred, opts)
                             stats.fast_path_hits = stats.fast_path_hits + 1
                             stats.shown = stats.shown + 1
+                            situation.note_shown()
                             stats.elapsed_ms = (vim.uv.hrtime() - started) / 1e6
                             stats.reason = 'fast_path'
                             emit_state_changed()
@@ -716,6 +736,16 @@ function M.predict()
             emit_state_changed()
             return
         end
+        if situation_holds(bufnr, opts) then
+            if
+                last_request
+                and last_request.bufnr == snapshot.bufnr
+                and last_request.changedtick == snapshot.changedtick
+            then
+                last_request.failed = true
+            end
+            return
+        end
         if type(prediction.queued_targets) == 'table' and #prediction.queued_targets > 0 then
             pending_file_targets = vim.deepcopy(prediction.queued_targets)
         end
@@ -735,6 +765,7 @@ function M.predict()
             end
             active_cross_file = prediction
             stats.shown = stats.shown + 1
+            situation.note_shown()
             stats.reason = 'cross_file_preview'
             emit_state_changed()
             return
@@ -833,6 +864,7 @@ function M.predict()
         local shown = duet.present(snapshot, prediction, function()
             consecutive_dismisses = 0
             stats.accepted = stats.accepted + 1
+            situation.note_accepted()
             if single_sig then
                 last_applied = { bufnr = bufnr, before = before_lines, sig = single_sig }
             end
@@ -860,6 +892,7 @@ function M.predict()
         end
         maybe_render_jump_cue(bufnr, prediction, opts)
         stats.shown = stats.shown + 1
+        situation.note_shown()
         stats.reason = 'preview'
         emit_state_changed()
     end
@@ -1203,6 +1236,7 @@ function M._present_queue_item()
     local shown = duet.present(snap, single_pred, function()
         consecutive_dismisses = 0
         stats.accepted = stats.accepted + 1
+        situation.note_accepted()
         if sig then
             last_applied = { bufnr = bufnr, before = before_lines, sig = sig }
         end
@@ -1241,6 +1275,7 @@ function M._present_queue_item()
     if q.index == 1 and not q.counted then
         q.counted = true
         stats.shown = stats.shown + 1
+        situation.note_shown()
     end
     emit_state_changed()
     return true
@@ -1253,6 +1288,7 @@ function M.setup()
     local history = require 'bilayer.history'
     history.setup(config())
     require('bilayer.next_edit.attention').setup(config())
+    situation.setup(config())
     local working = config().working_set
     if config().enable and working and working.enable then
         local index = require 'bilayer.next_edit.workspace_index'
@@ -1755,6 +1791,9 @@ M.action = {
         return true
     end,
     dismiss = function()
+        -- A dismiss that only walks the hunk queue is navigation; only a dismiss
+        -- that removes the visible prediction without accepting it is an ignore.
+        local ignored = active_queue == nil and M.action.is_visible()
         consecutive_dismisses = consecutive_dismisses + 1
         stats.dismissed = stats.dismissed + 1
         if active_queue and active_queue.index <= active_queue.total then
@@ -1775,12 +1814,16 @@ M.action = {
         require('bilayer.next_edit.cross_file_box').hide()
         active_cross_file = nil
         require('bilayer.duet').action.dismiss()
+        if ignored then
+            situation.note_ignored()
+        end
         if present_next_file_target(config()) then
             return
         end
         emit_state_changed()
     end,
     dismiss_all = function()
+        local ignored = M.action.is_visible()
         consecutive_dismisses = consecutive_dismisses + 1
         stats.dismissed = stats.dismissed + 1
         active_queue = nil
@@ -1789,6 +1832,9 @@ M.action = {
         require('bilayer.next_edit.cross_file_box').hide()
         active_cross_file = nil
         require('bilayer.duet').action.dismiss()
+        if ignored then
+            situation.note_ignored()
+        end
         emit_state_changed()
     end,
     enable = function()
