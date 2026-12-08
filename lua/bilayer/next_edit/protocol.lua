@@ -10,6 +10,7 @@ local policy = require 'bilayer.next_edit.policy'
 ---@field lines string[]
 ---@field cursor integer[]
 ---@field filetype string
+---@field diagnostics? { line: integer, severity: string, message: string }[]
 ---@field history_seq? integer
 ---@field history_events? bilayer.HistoryEvent[]
 ---@field attention_context? {recent_buffers:bilayer.AttentionBuffer[], recent_cursor:bilayer.AttentionCursor[]}
@@ -756,7 +757,7 @@ end
 ---Reject a proposal that adds parse errors the original file did not have.
 ---@param original_lines string[]
 ---@param proposed_lines string[]
----@param snapshot? bilayer.NextEditSnapshot
+---@param snapshot? table Snapshot-like table; only the fields the check reads.
 ---@return string? error
 function M.validate_syntax(original_lines, proposed_lines, snapshot)
     local filetype = type(snapshot) == 'table' and snapshot.filetype or nil
@@ -951,7 +952,7 @@ end
 ---edits that are empty, whitespace-only, corrupt, duplicated, or break the file's
 ---syntax, plus edits unrelated to any recent edit or diagnostic.
 ---@param prediction table?
----@param snapshot? bilayer.NextEditSnapshot
+---@param snapshot? table Snapshot-like table; only the fields the check reads.
 ---@return table?, string?
 function M.sanitize_prediction(prediction, snapshot)
     if not prediction or prediction.none then

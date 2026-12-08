@@ -30,6 +30,7 @@
 ---@field share_virtualtext_dismiss boolean
 
 ---@class bilayer.NextEditSignConfig
+---@field reserve_column? boolean
 ---@field enable boolean
 ---@field text string
 ---@field hl_group string
