@@ -1757,6 +1757,30 @@ These commands require `require('bilayer').setup()` and a configured
 - `:Bilayer next_edit dismiss`: Cancel pending next-edit work and dismiss the shared preview or cross-file box.
 - `:Bilayer next_edit disable`: Cancel next-edit, dismiss the preview, and reset its history.
 
+### Situation gates
+
+Next Edit stays quiet while you are busy elsewhere. `next_edit.situation`
+controls when it may request or show a suggestion:
+
+| Key | Default | Meaning |
+|---|---:|---|
+| `enable` | `true` | Turn the gates off entirely. |
+| `min_idle_ms` | `40` | Wait this long after a key press. |
+| `scroll_settle_ms` | `250` | Wait this long after a scroll or an insert-mode motion. |
+| `undo_settle_ms` | `300` | Wait this long after an undo. |
+| `paste_settle_ms` | `400` | Wait this long after a yank or a paste. |
+| `max_per_minute` | `8` | Most suggestions shown per minute. |
+| `backoff` | `{ base_ms = 2000, max_ms = 30000 }` | Delay after a dismissed suggestion; it doubles each time. |
+
+It also holds while a macro is being recorded, the completion menu is open,
+the command-line window is open, the buffer cannot be edited, the buffer is
+special, or the window is in diff mode. `:Bilayer status` counts how often each
+reason fired, and the benchmark records a hold as `gate_situation_<reason>`.
+
+`next_edit.ui.sign.reserve_column` (default `true`) reserves one sign column
+before the first Next Edit preview, so the text does not shift sideways when
+the gutter marker appears. Set it to `false` to leave `signcolumn` alone.
+
 Apply and dismiss share the duet actions and keys. They act on the current
 shared preview, not a separate next-edit window. Unlike `Bilayer duet enable`,
 `Bilayer next_edit enable` enables the feature, not per-buffer auto-triggering.

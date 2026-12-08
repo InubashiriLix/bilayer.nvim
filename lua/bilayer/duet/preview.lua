@@ -658,6 +658,19 @@ end
 
 function M.render(bufnr, state)
     local config = require('bilayer').config.duet
+    -- Reserve the sign column up front, so the text does not shift sideways when
+    -- the first gutter marker of a Next Edit preview appears.
+    if type(state.next_edit_snapshot) == 'table' then
+        local sign = ((require('bilayer').config.next_edit or {}).ui or {}).sign or {}
+        if sign.reserve_column ~= false then
+            pcall(function()
+                local current = vim.wo.signcolumn
+                if current == 'auto' or current:match '^auto:' then
+                    vim.wo.signcolumn = 'yes:1'
+                end
+            end)
+        end
+    end
     -- Only Next Edit previews are kept from scrolling the window; the plain Duet
     -- preview places the cursor itself and keeps its old behaviour.
     local keep_view = state.next_edit_snapshot ~= nil

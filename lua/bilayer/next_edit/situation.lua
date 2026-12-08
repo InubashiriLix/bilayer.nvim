@@ -67,12 +67,27 @@ function M.setup(opts)
             last_scroll_ms = M._now()
         end,
     })
-    -- Neovim has no UndoRedo event, so this listener is installed only on builds
-    -- that define it and the undo cooldown stays dormant elsewhere.
     pcall(api.nvim_create_autocmd, 'UndoRedo', {
         group = augroup,
         callback = function()
             last_undo_ms = M._now()
+        end,
+    })
+    -- Neovim has no UndoRedo event, so an undo is recognised by the undo
+    -- sequence moving backwards.
+    local last_seq = nil
+    api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI' }, {
+        group = augroup,
+        callback = function()
+            local tree = vim.fn.undotree()
+            local seq = type(tree) == 'table' and tree.seq_cur or nil
+            if type(seq) ~= 'number' then
+                return
+            end
+            if last_seq and seq < last_seq then
+                last_undo_ms = M._now()
+            end
+            last_seq = seq
         end,
     })
     api.nvim_create_autocmd('TextYankPost', {
