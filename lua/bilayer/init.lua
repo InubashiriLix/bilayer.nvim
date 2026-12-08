@@ -208,14 +208,19 @@ local function bilayer_complete(arglead, cmdline, _)
         next_edit = {
             predict = true,
             apply = true,
+            apply_all = true,
             jump = true,
             accept_or_jump = true,
+            next_hunk = true,
+            prev_hunk = true,
             dismiss = true,
+            dismiss_all = true,
             enable = true,
             disable = true,
         },
         virtualtext = { enable = true, disable = true, toggle = true },
         stats = { show = true, reset = true },
+        status = true,
         lsp = {
             attach = true,
             detach = true,
@@ -334,6 +339,42 @@ vim.api.nvim_create_user_command('Bilayer', function(args)
         M.change_model(fargs[2])
     elseif command == 'change_preset' then
         M.change_preset(fargs[2])
+    elseif command == 'status' then
+        local core_ok, core = pcall(require, 'bilayer.core_client')
+        local engine = (core_ok and core.is_running()) and 'Rust Core (running)' or 'Lua (Rust Core idle)'
+        local fim = require('bilayer.stats').snapshot()
+        local ne = require 'bilayer.next_edit'
+        local ne_state = ne.lualine_state()
+        local m = ne.metrics()
+        local duet = require 'bilayer.duet'
+        local repair_str = duet.is_repairing() and 'repairing'
+            or (duet.is_repair_visible() and 'preview ready' or 'idle')
+        local lines = {
+            ('Bilayer Status [%s]'):format(engine),
+            ('  FIM: %s | req=%d err=%d acc=%d%%'):format(
+                fim.status or 'idle',
+                fim.n_requests or 0,
+                fim.n_errors or 0,
+                math.floor((fim.accept_rate or 0) * 100 + 0.5)
+            ),
+            ('  Next Edit: %s (%s) | req=%d shown=%d acc=%s surv=%s stale=%s avg=%s'):format(
+                ne_state.state,
+                m.reason or '-',
+                m.requests or 0,
+                m.shown or 0,
+                m.accept_rate and string.format('%d%%', math.floor(m.accept_rate * 100 + 0.5)) or '-',
+                m.survival_rate and string.format('%d%%', math.floor(m.survival_rate * 100 + 0.5)) or '-',
+                m.stale_rate and string.format('%d%%', math.floor(m.stale_rate * 100 + 0.5)) or '-',
+                m.avg_latency_ms and string.format('%dms', math.floor(m.avg_latency_ms + 0.5)) or '-'
+            ),
+            ('  Next Edit Guards: abstained=%d revert_rejected=%d undone=%d'):format(
+                m.abstained or 0,
+                m.revert_rejected or 0,
+                m.undone or 0
+            ),
+            ('  Repair: %s'):format(repair_str),
+        }
+        vim.notify(table.concat(lines, '\n'), vim.log.levels.INFO)
     elseif command == 'stats' then
         local stats = require 'bilayer.stats'
         if fargs[2] == 'reset' then

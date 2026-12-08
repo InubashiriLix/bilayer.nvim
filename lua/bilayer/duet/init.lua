@@ -37,6 +37,7 @@ end
 
 local function clear_state(bufnr, state)
     state = state or get_state(bufnr)
+    local had_repair = state.is_repair == true
     preview.clear(bufnr, state)
     state.pending_seq = nil
     state.changedtick = nil
@@ -50,7 +51,11 @@ local function clear_state(bufnr, state)
     state.is_repair = nil
     state.first_hunk_row = nil
     state.jump_cue_extmark_id = nil
+    state.queued_sign_ids = nil
     state.on_accept = nil
+    if had_repair then
+        pcall(api.nvim_exec_autocmds, 'User', { pattern = 'BilayerNextEditChanged', modeline = false })
+    end
 end
 
 local function current_provider()
@@ -140,6 +145,9 @@ local function predict(opts)
                 end
 
                 preview.render(bufnr, state)
+                if state.is_repair then
+                    pcall(api.nvim_exec_autocmds, 'User', { pattern = 'BilayerNextEditChanged', modeline = false })
+                end
             end
 
             apply_result()
@@ -270,6 +278,7 @@ local function repair()
 
     internal.repair_in_flight = true
     api.nvim_echo({ { 'Bilayer: repairing diagnostics…', 'WarningMsg' } }, false, {})
+    pcall(api.nvim_exec_autocmds, 'User', { pattern = 'BilayerNextEditChanged', modeline = false })
 
     -- A backend that never answers would keep the echo on screen and leave the
     -- repair key ignored for the rest of the session.
@@ -280,6 +289,7 @@ local function repair()
 
         internal.repair_in_flight = false
         api.nvim_echo({ { '' } }, false, {})
+        pcall(api.nvim_exec_autocmds, 'User', { pattern = 'BilayerNextEditChanged', modeline = false })
         utils.notify('Bilayer duet stopped waiting for an answer', 'warn', vim.log.levels.WARN)
     end, require('bilayer').config.unanswered_timeout_ms)
 
@@ -294,6 +304,7 @@ local function repair()
 
             internal.repair_in_flight = false
             api.nvim_echo({ { '' } }, false, {})
+            pcall(api.nvim_exec_autocmds, 'User', { pattern = 'BilayerNextEditChanged', modeline = false })
         end,
     }
 end
@@ -411,6 +422,19 @@ function M.present(snapshot, prediction, on_accept)
     return true
 end
 
+---@return boolean
+function M.is_repairing()
+    return internal.repair_in_flight == true
+end
+
+---@param bufnr? integer
+---@return boolean
+function M.is_repair_visible(bufnr)
+    bufnr = bufnr or api.nvim_get_current_buf()
+    local state = internal.states[bufnr]
+    return state ~= nil and state.is_repair == true and preview.is_visible(bufnr, state)
+end
+
 ---@param bufnr? integer
 ---@return integer?
 function M.first_hunk_row(bufnr)
@@ -440,6 +464,26 @@ function M.clear_jump_cue(bufnr)
     local state = internal.states[bufnr]
     if state then
         preview.clear_jump_cue(bufnr, state)
+    end
+end
+
+---@param bufnr? integer
+---@param rows integer[]
+---@param sign_cfg? table
+function M.render_queued_signs(bufnr, rows, sign_cfg)
+    bufnr = bufnr or api.nvim_get_current_buf()
+    local state = internal.states[bufnr]
+    if state then
+        preview.render_queued_signs(bufnr, state, rows, sign_cfg)
+    end
+end
+
+---@param bufnr? integer
+function M.clear_queued_signs(bufnr)
+    bufnr = bufnr or api.nvim_get_current_buf()
+    local state = internal.states[bufnr]
+    if state then
+        preview.clear_queued_signs(bufnr, state)
     end
 end
 

@@ -315,6 +315,8 @@ local M = {
             -- Switch to the previous answer.
             prev = nil,
             dismiss = nil,
+            -- Toggle Insert-mode <C-n>/<C-p> focus between completion menu and FIM.
+            toggle_focus = nil,
         },
         -- Whether show virtual text suggestion when the completion menu
         -- (nvim-cmp or blink-cmp) is visible.

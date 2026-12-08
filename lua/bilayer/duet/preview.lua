@@ -10,6 +10,7 @@ local default_highlights = {
     BilayerDuetComment = 'Comment',
     BilayerDuetCursor = 'IncSearch',
     BilayerNextEditSign = 'Special',
+    BilayerNextEditQueuedSign = 'Comment',
     BilayerNextEditJumpCue = 'Comment',
 }
 
@@ -131,6 +132,9 @@ end
 --- Return the cursor column if the proposed line at `proposed_idx` (0-based)
 --- carries the cursor, otherwise nil.
 local function cursor_col_for(state, proposed_idx)
+    if state.next_edit_snapshot ~= nil then
+        return nil
+    end
     local c = state.proposed_cursor
     if not c then
         return nil
@@ -183,36 +187,38 @@ local function render_hunk(bufnr, state, hunk, cursor_char)
         local buffer_line = api.nvim_buf_get_lines(bufnr, buffer_row, buffer_row + 1, false)[1] or ''
         local proposed_line = state.proposed_lines[proposed_start + offset] or ''
         local proposed_idx = proposed_start + offset - 1 -- 0-based index into proposed_lines
-        local used_inline = false
-        if state.next_edit_inline_diff and buffer_line ~= proposed_line and #buffer_line > 0 then
-            local del_start, del_end, ins_text, common_bytes = compute_inline_diff(buffer_line, proposed_line)
-            if common_bytes > 0 and (del_end - del_start) <= math.floor(#buffer_line * 0.75) then
-                used_inline = true
-                if del_end > del_start then
-                    add_extmark(bufnr, state, buffer_row, {
-                        end_col = del_end,
-                        hl_group = 'BilayerDuetDelete',
-                    }, del_start)
-                end
-                if ins_text ~= '' then
-                    add_extmark(bufnr, state, buffer_row, {
-                        virt_text = { { ins_text, 'BilayerDuetAdd' } },
-                        virt_text_pos = 'inline',
-                        hl_mode = 'replace',
-                    }, del_end)
+        local col = cursor_col_for(state, proposed_idx)
+        if not (buffer_line == proposed_line and col == nil) then
+            local used_inline = false
+            if state.next_edit_inline_diff and buffer_line ~= proposed_line and #buffer_line > 0 then
+                local del_start, del_end, ins_text, common_bytes = compute_inline_diff(buffer_line, proposed_line)
+                if common_bytes > 0 and (del_end - del_start) <= math.floor(#buffer_line * 0.75) then
+                    used_inline = true
+                    if del_end > del_start then
+                        add_extmark(bufnr, state, buffer_row, {
+                            end_col = del_end,
+                            hl_group = 'BilayerDuetDelete',
+                        }, del_start)
+                    end
+                    if ins_text ~= '' then
+                        add_extmark(bufnr, state, buffer_row, {
+                            virt_text = { { ins_text, 'BilayerDuetAdd' } },
+                            virt_text_pos = 'inline',
+                            hl_mode = 'replace',
+                        }, del_end)
+                    end
                 end
             end
-        end
-        if not used_inline then
-            local col = cursor_col_for(state, proposed_idx)
-            local chunks = make_chunks(proposed_line, 'BilayerDuetAdd', col, cursor_char)
+            if not used_inline then
+                local chunks = make_chunks(proposed_line, 'BilayerDuetAdd', col, cursor_char)
 
-            add_extmark(bufnr, state, buffer_row, {
-                end_col = #buffer_line,
-                hl_group = 'BilayerDuetDelete',
-                virt_text = chunks,
-                virt_text_pos = 'eol',
-            })
+                add_extmark(bufnr, state, buffer_row, {
+                    end_col = #buffer_line,
+                    hl_group = 'BilayerDuetDelete',
+                    virt_text = chunks,
+                    virt_text_pos = 'eol',
+                })
+            end
         end
     end
 
@@ -507,6 +513,51 @@ local function update_hint(bufnr, state)
     hint.drawn = signature
 end
 
+function M.clear_queued_signs(bufnr, state)
+    if not state then
+        return
+    end
+    for _, extmark_id in ipairs(state.queued_sign_ids or {}) do
+        pcall(api.nvim_buf_del_extmark, bufnr, M.ns_id, extmark_id)
+    end
+    state.queued_sign_ids = nil
+end
+
+---@param bufnr integer
+---@param state table
+---@param rows integer[] 1-based line numbers
+---@param sign_cfg? table
+function M.render_queued_signs(bufnr, state, rows, sign_cfg)
+    if not state or not api.nvim_buf_is_loaded(bufnr) then
+        return
+    end
+    M.clear_queued_signs(bufnr, state)
+    if sign_cfg and sign_cfg.enable == false then
+        return
+    end
+    local line_count = api.nvim_buf_line_count(bufnr)
+    if line_count == 0 or type(rows) ~= 'table' or #rows == 0 then
+        return
+    end
+    state.queued_sign_ids = {}
+    local seen = {}
+    local text = (sign_cfg and sign_cfg.queued_text) or '✧'
+    local hl = (sign_cfg and sign_cfg.queued_hl_group) or 'BilayerNextEditQueuedSign'
+    local prio = math.max(1, ((sign_cfg and sign_cfg.priority) or 20) - 1)
+    for _, r in ipairs(rows) do
+        local row0 = math.max(0, math.min((r or 1) - 1, line_count - 1))
+        if not seen[row0] then
+            seen[row0] = true
+            local id = api.nvim_buf_set_extmark(bufnr, M.ns_id, row0, 0, {
+                sign_text = text,
+                sign_hl_group = hl,
+                priority = prio,
+            })
+            state.queued_sign_ids[#state.queued_sign_ids + 1] = id
+        end
+    end
+end
+
 function M.clear_jump_cue(bufnr, state)
     if state and state.jump_cue_extmark_id then
         pcall(api.nvim_buf_del_extmark, bufnr, M.ns_id, state.jump_cue_extmark_id)
@@ -560,6 +611,7 @@ function M.clear(bufnr, state)
     for _, extmark_id in ipairs(state.extmark_ids or {}) do
         pcall(api.nvim_buf_del_extmark, bufnr, M.ns_id, extmark_id)
     end
+    M.clear_queued_signs(bufnr, state)
     M.clear_jump_cue(bufnr, state)
 
     state.extmark_ids = nil
@@ -578,16 +630,20 @@ function M.render(bufnr, state)
     local cursor_char = config.preview.cursor
 
     if #hunks == 0 then
-        render_cursor_on_unchanged_line(bufnr, state, hunks, cursor_char)
-        if not state.proposed_cursor then
-            utils.notify('Bilayer duet predicts no text changes.', 'warn', vim.log.levels.WARN)
+        if state.next_edit_snapshot == nil then
+            render_cursor_on_unchanged_line(bufnr, state, hunks, cursor_char)
+            if not state.proposed_cursor then
+                utils.notify('Bilayer duet predicts no text changes.', 'warn', vim.log.levels.WARN)
+            end
         end
     else
         for _, hunk in ipairs(hunks) do
             render_hunk(bufnr, state, hunk, cursor_char)
         end
 
-        render_cursor_on_unchanged_line(bufnr, state, hunks, cursor_char)
+        if state.next_edit_snapshot == nil then
+            render_cursor_on_unchanged_line(bufnr, state, hunks, cursor_char)
+        end
     end
 
     if M.is_visible(bufnr, state) then

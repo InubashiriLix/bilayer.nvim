@@ -467,6 +467,135 @@ function M.build_single_edit(lines, cursor, edit, opts)
     return res
 end
 
+---Resolve a list of raw edit operations against `lines` for atomic batch apply.
+---@param lines string[]
+---@param cursor integer[]
+---@param edits table[]
+---@param opts? table
+---@return table?, string?
+function M.build_edits(lines, cursor, edits, opts)
+    local res, err = resolve_edits(lines, cursor, edits, opts or {})
+    if not res then
+        return nil, err
+    end
+    res.cross_file = false
+    return res
+end
+
+---Heal trailing-whitespace-only drift inside a resolved prediction and reject
+---purely whitespace, blank-line, or formatting-only edits.
+---@param prediction table?
+---@return table?, string?
+function M.sanitize_prediction(prediction)
+    if not prediction or prediction.none then
+        return prediction
+    end
+    local orig = prediction.original_lines
+    local raw_prop = prediction.lines
+    if type(orig) ~= 'table' or type(raw_prop) ~= 'table' then
+        return prediction
+    end
+
+    local prop = vim.deepcopy(raw_prop)
+    ---@diagnostic disable-next-line: deprecated
+    local diff = (vim.text and vim.text.diff) or vim.diff
+    local orig_str = #orig > 0 and (table.concat(orig, '\n') .. '\n') or ''
+    local prop_str = #prop > 0 and (table.concat(prop, '\n') .. '\n') or ''
+    local hunks = diff(orig_str, prop_str, {
+        result_type = 'indices',
+        algorithm = 'histogram',
+        linematch = true,
+    })
+    if type(hunks) ~= 'table' or #hunks == 0 then
+        return nil, 'trivial_edit'
+    end
+
+    for _, hunk in ipairs(hunks) do
+        local os, oc, ps, pc = unpack(hunk)
+        for offset = 0, math.min(oc, pc) - 1 do
+            local o_line = orig[os + offset]
+            local p_line = prop[ps + offset]
+            if o_line and p_line and o_line ~= p_line and o_line:gsub('%s+$', '') == p_line:gsub('%s+$', '') then
+                prop[ps + offset] = o_line
+            end
+        end
+    end
+
+    prop_str = #prop > 0 and (table.concat(prop, '\n') .. '\n') or ''
+    hunks = diff(orig_str, prop_str, {
+        result_type = 'indices',
+        algorithm = 'histogram',
+        linematch = true,
+    })
+    if type(hunks) ~= 'table' or #hunks == 0 then
+        return nil, 'trivial_edit'
+    end
+
+    local del_parts, add_parts = {}, {}
+    for _, hunk in ipairs(hunks) do
+        local os, oc, ps, pc = unpack(hunk)
+        for i = 0, oc - 1 do
+            del_parts[#del_parts + 1] = orig[os + i] or ''
+        end
+        for i = 0, pc - 1 do
+            add_parts[#add_parts + 1] = prop[ps + i] or ''
+        end
+    end
+    local del_compact = table.concat(del_parts, ''):gsub('%s+', '')
+    local add_compact = table.concat(add_parts, ''):gsub('%s+', '')
+    if del_compact == add_compact then
+        return nil, 'trivial_edit'
+    end
+
+    prediction.lines = prop
+    prediction.first_row = first_hunk_row(orig, prop)
+    prediction.preview_diff = compact_diff_lines(orig, prop, 8)
+
+    if type(prediction.queued_targets) == 'table' then
+        local kept = {}
+        for _, target in ipairs(prediction.queued_targets) do
+            local clean_target = M.sanitize_prediction(target)
+            if clean_target then
+                kept[#kept + 1] = clean_target
+            end
+        end
+        prediction.queued_targets = #kept > 0 and kept or nil
+    end
+
+    return prediction
+end
+
+---Whether `events` contains at least one non-whitespace edit.
+---@param events table[]?
+---@return boolean
+function M.has_meaningful_history(events)
+    if type(events) ~= 'table' then
+        return false
+    end
+    for _, ev in ipairs(events) do
+        if type(ev) == 'table' then
+            if ev.representation == 'full' and type(ev.before_lines) == 'table' and type(ev.after_lines) == 'table' then
+                local before_compact = table.concat(ev.before_lines, ''):gsub('%s+', '')
+                local after_compact = table.concat(ev.after_lines, ''):gsub('%s+', '')
+                if before_compact ~= after_compact then
+                    return true
+                end
+            elseif ev.representation == 'ranges' and type(ev.ranges) == 'table' then
+                for _, r in ipairs(ev.ranges) do
+                    if type(r) == 'table' and type(r.before_lines) == 'table' and type(r.after_lines) == 'table' then
+                        local before_compact = table.concat(r.before_lines, ''):gsub('%s+', '')
+                        local after_compact = table.concat(r.after_lines, ''):gsub('%s+', '')
+                        if before_compact ~= after_compact then
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
 ---@param snapshot bilayer.NextEditSnapshot
 ---@param rel_path string
 ---@param abs_path string
@@ -485,52 +614,24 @@ local function path_in_evidence(snapshot, rel_path, abs_path)
     return false
 end
 
----@param text string
+---@param target_rel string?
+---@param target_edits table[]
 ---@param snapshot bilayer.NextEditSnapshot
----@param opts? table
+---@param opts table
+---@param current_rel string
+---@param prefix string
 ---@return table?, string?
-function M.parse(text, snapshot, opts)
-    opts = opts or {}
-    if not valid_snapshot(snapshot) then
-        return nil, 'invalid_snapshot'
-    end
-    local path_error = snapshot_path_error(snapshot)
-    if path_error then
-        return nil, path_error
-    end
-    if type(text) ~= 'string' or text:find '%z' then
-        return nil, 'invalid_json'
-    end
-    if #text > (opts.max_response_chars or 64000) then
-        return nil, 'size_limit'
-    end
-    local source = table.concat(snapshot.lines, '\n')
-    if #source > (opts.max_buffer_chars or 262144) then
-        return nil, 'size_limit'
-    end
-    local ok, response = pcall(vim.json.decode, text, { luanil = { object = false, array = false } })
-    if not ok then
-        return nil, 'invalid_json'
-    end
-    if not unique_keys(text) or not object_fields(response, { none = true, path = true, edits = true }) then
+local function resolve_target(target_rel, target_edits, snapshot, opts, current_rel, prefix)
+    if type(target_edits) ~= 'table' or not vim.islist(target_edits) or #target_edits == 0 then
         return nil, 'invalid_schema'
     end
-    if response.none ~= nil then
-        if response.none == true and response.edits == nil and response.path == nil then
-            return { none = true }
-        end
-        return nil, 'invalid_schema'
-    end
-    if type(response.edits) ~= 'table' or not vim.islist(response.edits) or #response.edits == 0 then
-        return nil, 'invalid_schema'
-    end
-    if #response.edits > limit(opts, 'max_edits', 3) then
+    local max_edits = (opts.ui and opts.ui.hunk_queue ~= false)
+            and (integer(opts.max_edits) and math.min(opts.max_edits, 8) or 6)
+        or limit(opts, 'max_edits', 3)
+    if #target_edits > max_edits then
         return nil, 'edit_limit'
     end
 
-    local prefix = snapshot.root == '/' and '/' or snapshot.root:gsub('/+$', '') .. '/'
-    local current_rel = snapshot.path:sub(1, #prefix) == prefix and snapshot.path:sub(#prefix + 1) or snapshot.path
-    local target_rel = response.path
     if target_rel ~= nil then
         if
             type(target_rel) ~= 'string'
@@ -545,7 +646,7 @@ function M.parse(text, snapshot, opts)
     end
 
     if target_rel == nil or target_rel == current_rel then
-        local result, err = resolve_edits(snapshot.lines, snapshot.cursor, response.edits, opts)
+        local result, err = resolve_edits(snapshot.lines, snapshot.cursor, target_edits, opts)
         if not result then
             return nil, err
         end
@@ -593,7 +694,7 @@ function M.parse(text, snapshot, opts)
         end
     end
 
-    local result, err = resolve_edits(target_lines, { 1, 0 }, response.edits, opts)
+    local result, err = resolve_edits(target_lines, { 1, 0 }, target_edits, opts)
     if not result then
         return nil, err
     end
@@ -604,6 +705,82 @@ function M.parse(text, snapshot, opts)
     result.target_changedtick = target_changedtick
     result.target_mtime = target_mtime
     return result
+end
+
+---@param text string
+---@param snapshot bilayer.NextEditSnapshot
+---@param opts? table
+---@return table?, string?
+function M.parse(text, snapshot, opts)
+    opts = opts or {}
+    if not valid_snapshot(snapshot) then
+        return nil, 'invalid_snapshot'
+    end
+    local path_error = snapshot_path_error(snapshot)
+    if path_error then
+        return nil, path_error
+    end
+    if type(text) ~= 'string' or text:find '%z' then
+        return nil, 'invalid_json'
+    end
+    if #text > (opts.max_response_chars or 64000) then
+        return nil, 'size_limit'
+    end
+    local source = table.concat(snapshot.lines, '\n')
+    if #source > (opts.max_buffer_chars or 262144) then
+        return nil, 'size_limit'
+    end
+    local ok, response = pcall(vim.json.decode, text, { luanil = { object = false, array = false } })
+    if not ok then
+        return nil, 'invalid_json'
+    end
+    if
+        not unique_keys(text) or not object_fields(response, { none = true, path = true, edits = true, targets = true })
+    then
+        return nil, 'invalid_schema'
+    end
+    if response.none ~= nil then
+        if response.none == true and response.edits == nil and response.path == nil and response.targets == nil then
+            return { none = true }
+        end
+        return nil, 'invalid_schema'
+    end
+
+    local prefix = snapshot.root == '/' and '/' or snapshot.root:gsub('/+$', '') .. '/'
+    local current_rel = snapshot.path:sub(1, #prefix) == prefix and snapshot.path:sub(#prefix + 1) or snapshot.path
+
+    if response.targets ~= nil then
+        if response.edits ~= nil or response.path ~= nil then
+            return nil, 'invalid_schema'
+        end
+        if type(response.targets) ~= 'table' or not vim.islist(response.targets) or #response.targets == 0 then
+            return nil, 'invalid_schema'
+        end
+        if #response.targets > 4 then
+            return nil, 'edit_limit'
+        end
+        local resolved_list = {}
+        for _, t in ipairs(response.targets) do
+            if type(t) ~= 'table' or not object_fields(t, { path = true, edits = true }) then
+                return nil, 'invalid_schema'
+            end
+            local res, err = resolve_target(t.path, t.edits, snapshot, opts, current_rel, prefix)
+            if not res then
+                return nil, err
+            end
+            resolved_list[#resolved_list + 1] = res
+        end
+        local primary = resolved_list[1]
+        if #resolved_list > 1 then
+            primary.queued_targets = {}
+            for i = 2, #resolved_list do
+                primary.queued_targets[#primary.queued_targets + 1] = resolved_list[i]
+            end
+        end
+        return primary
+    end
+
+    return resolve_target(response.path, response.edits, snapshot, opts, current_rel, prefix)
 end
 
 ---@param before_lines string[]?
