@@ -51,7 +51,7 @@ local function with_workspace(opts, run)
             trigger = { debounce_ms = 0, skip_in_identifier = false },
         },
         next_edit = ne_overrides,
-    }, opts.root_config or {}))
+    }, opts.root_config or {}, opts.config or {}))
 
     local bufnr = helpers.create_buffer(opts.lines or { 'local a = 1', 'local b = 2' }, opts.cursor or { 1, 0 })
     vim.bo[bufnr].buftype = ''

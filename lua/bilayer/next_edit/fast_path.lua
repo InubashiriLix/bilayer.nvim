@@ -91,6 +91,48 @@ local function in_string_or_comment(line, byte_pos)
     return quote ~= nil
 end
 
+---A word that starts a statement rather than a declaration, so the text before
+---the renamed word is not a declaration prefix.
+local STATEMENT_KEYWORDS = {
+    ['break'] = true,
+    ['case'] = true,
+    ['catch'] = true,
+    ['continue'] = true,
+    ['default'] = true,
+    ['delete'] = true,
+    ['do'] = true,
+    ['else'] = true,
+    ['goto'] = true,
+    ['if'] = true,
+    ['new'] = true,
+    ['return'] = true,
+    ['sizeof'] = true,
+    ['static_cast'] = true,
+    ['switch'] = true,
+    ['throw'] = true,
+    ['try'] = true,
+    ['while'] = true,
+    ['yield'] = true,
+}
+
+---Whether the text before a word on its line is the modifier and type part of a
+---C, C++, or Kotlin declaration, such as `static int ` or `private val `.
+---@param prefix string
+---@return boolean
+local function looks_like_declaration_prefix(prefix)
+    if prefix:match '^%s*$' or not prefix:find '[%a_]' then
+        return false
+    end
+    if prefix:find '[=%(%){};]' then
+        return false
+    end
+    local type_token = prefix:match '([%w_:<>]+)%s*[%*&]*%s*$'
+    if not type_token or STATEMENT_KEYWORDS[type_token] then
+        return false
+    end
+    return true
+end
+
 ---@param before_line string
 ---@param b_start integer
 ---@param b_end integer
@@ -99,42 +141,62 @@ end
 local function classify_declaration_site(before_line, b_start, b_end)
     local trimmed = before_line:gsub('^%s*', '')
     local after_modifiers = trimmed:gsub('^pub%s+', ''):gsub('^export%s+', ''):gsub('^async%s+', '')
-    local is_decl = after_modifiers:match '^local%s' ~= nil
-        or after_modifiers:match '^function[%s(]' ~= nil
-        or after_modifiers:match '^fn%s' ~= nil
-        or after_modifiers:match '^let%s' ~= nil
-        or after_modifiers:match '^const%s' ~= nil
-        or after_modifiers:match '^var%s' ~= nil
-        or after_modifiers:match '^def%s' ~= nil
-        or after_modifiers:match '^func%s' ~= nil
-        or after_modifiers:match '^class%s' ~= nil
-        or after_modifiers:match '^struct%s' ~= nil
-        or after_modifiers:match '^type%s' ~= nil
-        or after_modifiers:match '^#let%s' ~= nil
-        or after_modifiers:match '^for%s' ~= nil
+    -- Kotlin and C/C++ name the visibility or storage modifier before the declarator.
+    local decl = after_modifiers
+    while true do
+        local stripped = decl:gsub(
+            '^%s*(public|private|protected|internal|suspend|override|open|abstract|final|inline|data|sealed|companion|static|extern|virtual|constexpr|mutable|operator|lateinit)%s+',
+            '',
+            1
+        )
+        if stripped == decl then
+            break
+        end
+        decl = stripped
+    end
+    local prefix_before_ident = before_line:sub(1, b_start - 1)
+    local is_decl = decl:match '^local%s' ~= nil
+        or decl:match '^function[%s(]' ~= nil
+        or decl:match '^fn%s' ~= nil
+        or decl:match '^fun[%s<]' ~= nil
+        or decl:match '^let%s' ~= nil
+        or decl:match '^const%s' ~= nil
+        or decl:match '^var%s' ~= nil
+        or decl:match '^val%s' ~= nil
+        or decl:match '^def%s' ~= nil
+        or decl:match '^func%s' ~= nil
+        or decl:match '^class%s' ~= nil
+        or decl:match '^struct%s' ~= nil
+        or decl:match '^type%s' ~= nil
+        or decl:match '^#let%s' ~= nil
+        or decl:match '^for%s' ~= nil
         or before_line:sub(b_end + 1):match '^%s*:=' ~= nil
         or before_line:match '^%s*[%w_]+%s*:%s*[%w_&<>%[%]*]+%s*[,)]?%s*$' ~= nil
+        or looks_like_declaration_prefix(prefix_before_ident)
     if not is_decl then
         return false, false
     end
 
     local is_col0 = before_line:match '^%s' == nil
-    local prefix_before_ident = before_line:sub(1, b_start - 1)
     local in_parens = prefix_before_ident:find('(', 1, true) ~= nil
     local is_top_level_symbol = is_col0
         and not in_parens
         and (
-            after_modifiers:match '^local%s+function%s' ~= nil
-            or after_modifiers:match '^local%s+[%a_]' ~= nil
-            or after_modifiers:match '^function%s' ~= nil
-            or after_modifiers:match '^fn%s' ~= nil
-            or after_modifiers:match '^def%s' ~= nil
-            or after_modifiers:match '^func%s' ~= nil
-            or after_modifiers:match '^const%s' ~= nil
-            or after_modifiers:match '^class%s' ~= nil
-            or after_modifiers:match '^struct%s' ~= nil
-            or after_modifiers:match '^type%s' ~= nil
-            or after_modifiers:match '^#let%s' ~= nil
+            decl:match '^local%s+function%s' ~= nil
+            or decl:match '^local%s+[%a_]' ~= nil
+            or decl:match '^function%s' ~= nil
+            or decl:match '^fn%s' ~= nil
+            or decl:match '^fun[%s<]' ~= nil
+            or decl:match '^def%s' ~= nil
+            or decl:match '^func%s' ~= nil
+            or decl:match '^const%s' ~= nil
+            or decl:match '^class%s' ~= nil
+            or decl:match '^struct%s' ~= nil
+            or decl:match '^type%s' ~= nil
+            or decl:match '^val%s' ~= nil
+            or decl:match '^var%s' ~= nil
+            or decl:match '^#let%s' ~= nil
+            or looks_like_declaration_prefix(prefix_before_ident)
         )
     return true, is_top_level_symbol
 end

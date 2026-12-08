@@ -523,6 +523,13 @@ local function eval_case_live(c, done)
                 return
             end
             text = text:gsub('^%s*```[a-zA-Z]*\n', ''):gsub('\n```%s*$', '')
+            if vim.env.BENCH_DUMP_RAW and vim.env.BENCH_DUMP_RAW ~= '' then
+                vim.fn.mkdir(vim.env.BENCH_DUMP_RAW, 'p')
+                vim.fn.writefile(
+                    vim.split(text, '\n', { plain = true }),
+                    ('%s/%s.txt'):format(vim.env.BENCH_DUMP_RAW, c.id:gsub('[^%w_-]', '_'))
+                )
+            end
             local pred, perr = protocol.parse(text, snap, opts)
             if not pred then
                 finish { shown = false, reason = perr or 'parse_error', latency_ms = ms }

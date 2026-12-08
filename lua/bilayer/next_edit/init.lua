@@ -512,14 +512,14 @@ function M.predict()
         local ok_fp, fast_path = pcall(require, 'bilayer.next_edit.fast_path')
         if ok_fp then
             local fp_pred = fast_path.predict(snapshot, events, opts)
-            fp_pred = fp_pred and protocol.sanitize_prediction(fp_pred) or nil
+            fp_pred = fp_pred and protocol.sanitize_prediction(fp_pred, snapshot) or nil
             if fp_pred and not protocol.reverts_recent_history(fp_pred, snapshot) then
                 local queue_edits = fp_pred.ordered_edits or fp_pred.edits
                 if opts.ui and opts.ui.hunk_queue ~= false and type(queue_edits) == 'table' and #queue_edits > 1 then
                     local filtered = {}
                     for _, edit in ipairs(queue_edits) do
                         local single = protocol.build_single_edit(snapshot.lines, snapshot.cursor, edit, opts)
-                        single = single and protocol.sanitize_prediction(single) or nil
+                        single = single and protocol.sanitize_prediction(single, snapshot) or nil
                         local sig = edit_signature(snapshot.path, edit)
                         if single and (not sig or not dismissed_signatures[sig]) then
                             filtered[#filtered + 1] = edit
@@ -550,7 +550,7 @@ function M.predict()
                 if type(queue_edits) == 'table' and #queue_edits == 1 then
                     local single_pred =
                         protocol.build_single_edit(snapshot.lines, snapshot.cursor, queue_edits[1], opts)
-                    single_pred = single_pred and protocol.sanitize_prediction(single_pred) or nil
+                    single_pred = single_pred and protocol.sanitize_prediction(single_pred, snapshot) or nil
                     local sig = edit_signature(snapshot.path, queue_edits[1])
                     if single_pred and (not sig or not dismissed_signatures[sig]) then
                         local before_lines = vim.deepcopy(snapshot.lines)
@@ -657,7 +657,7 @@ function M.predict()
                     live_snap.evidence = snapshot.evidence
                     live_snap.runtime_generation = snapshot.runtime_generation
                     local live_pred = protocol.parse(text, live_snap, opts)
-                    live_pred = live_pred and protocol.sanitize_prediction(live_pred) or nil
+                    live_pred = live_pred and protocol.sanitize_prediction(live_pred, live_snap) or nil
                     if
                         live_pred
                         and not live_pred.none
@@ -703,7 +703,7 @@ function M.predict()
             return
         end
         local sanitize_err
-        prediction, sanitize_err = protocol.sanitize_prediction(prediction)
+        prediction, sanitize_err = protocol.sanitize_prediction(prediction, snapshot)
         if not prediction then
             stats.no_edit = stats.no_edit + 1
             stats.reason = sanitize_err or 'trivial_edit'
@@ -746,7 +746,7 @@ function M.predict()
             local any_valid = false
             for _, edit in ipairs(queue_edits) do
                 local single = protocol.build_single_edit(snapshot.lines, snapshot.cursor, edit, opts)
-                single = single and protocol.sanitize_prediction(single) or nil
+                single = single and protocol.sanitize_prediction(single, snapshot) or nil
                 if single then
                     any_valid = true
                     local sig = edit_signature(snapshot.path, edit)
@@ -768,7 +768,7 @@ function M.predict()
             end
             if #filtered == 1 then
                 local single_only = protocol.build_single_edit(snapshot.lines, snapshot.cursor, filtered[1], opts)
-                single_only = single_only and protocol.sanitize_prediction(single_only) or nil
+                single_only = single_only and protocol.sanitize_prediction(single_only, snapshot) or nil
                 if not single_only then
                     stats.no_edit = stats.no_edit + 1
                     stats.reason = 'trivial_edit'
@@ -1186,7 +1186,7 @@ function M._present_queue_item()
     local edit = q.edits[q.index]
     local single_pred, perr = protocol.build_single_edit(snap.lines, snap.cursor, edit, opts)
     if single_pred then
-        single_pred, perr = protocol.sanitize_prediction(single_pred)
+        single_pred, perr = protocol.sanitize_prediction(single_pred, snap)
     end
     if not single_pred then
         if q.index < q.total then
