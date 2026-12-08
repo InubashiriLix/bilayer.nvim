@@ -7,6 +7,44 @@ local shared_utils = require 'bilayer.utils'
 
 local M = {}
 
+---Write `proposed` over the range, skipping rows that already match.
+---@param bufnr integer
+---@param start_row integer 0-based, inclusive
+---@param end_row integer 0-based, exclusive
+---@param proposed string[]
+---@return boolean applied
+function M._apply_lines(bufnr, start_row, end_row, proposed)
+    local current = api.nvim_buf_get_lines(bufnr, start_row, end_row, false)
+    if vim.deep_equal(current, proposed) then
+        return true
+    end
+
+    local prefix = 0
+    while prefix < #current and prefix < #proposed and current[prefix + 1] == proposed[prefix + 1] do
+        prefix = prefix + 1
+    end
+    local suffix = 0
+    while
+        suffix < #current - prefix
+        and suffix < #proposed - prefix
+        and current[#current - suffix] == proposed[#proposed - suffix]
+    do
+        suffix = suffix + 1
+    end
+    local replacement = {}
+    for index = prefix + 1, #proposed - suffix do
+        replacement[#replacement + 1] = proposed[index]
+    end
+    api.nvim_buf_set_lines(bufnr, start_row + prefix, end_row - suffix, false, replacement)
+
+    local applied = api.nvim_buf_get_lines(bufnr, start_row, start_row + #proposed, false)
+    if not vim.deep_equal(applied, proposed) then
+        api.nvim_buf_set_lines(bufnr, start_row, start_row + #proposed, false, current)
+        return false
+    end
+    return true
+end
+
 M.augroup = api.nvim_create_augroup('BilayerDuet', { clear = true })
 
 local internal = {
@@ -192,7 +230,11 @@ local function apply()
             vim.o.undolevels = vim.o.undolevels
         end)
     end
-    api.nvim_buf_set_lines(bufnr, state.range.start_row, state.range.end_row, false, state.proposed_lines)
+    if not M._apply_lines(bufnr, state.range.start_row, state.range.end_row, state.proposed_lines) then
+        clear_state(bufnr, state)
+        utils.notify('Bilayer could not apply the prediction cleanly, so it was discarded.', 'warn')
+        return
+    end
 
     if not keep_cursor then
         local target_row =

@@ -150,11 +150,28 @@ local function render_inserted_lines(bufnr, state, row, lines, proposed_indices,
         return
     end
 
+    -- Virtual lines are the only part of the preview that pushes text around,
+    -- so the row budget only limits them.
+    local limit = #lines
+    if state.virt_rows_left then
+        limit = math.min(limit, state.virt_rows_left)
+    end
+
     local virt_lines = {}
-    for i, line in ipairs(lines) do
+    for i = 1, limit do
         local col = cursor_col_for(state, proposed_indices[i])
-        local chunks = make_chunks(line, 'BilayerDuetAdd', col, cursor_char)
+        local chunks = make_chunks(lines[i], 'BilayerDuetAdd', col, cursor_char)
         table.insert(virt_lines, chunks)
+    end
+    if state.virt_rows_left then
+        state.virt_rows_left = state.virt_rows_left - limit
+    end
+
+    if limit < #lines and limit > 0 then
+        table.insert(virt_lines, { { (' … (+%d lines) '):format(#lines - limit), 'BilayerDuetComment' } })
+    end
+    if #virt_lines == 0 then
+        return
     end
 
     add_extmark(bufnr, state, row, {
@@ -615,15 +632,39 @@ function M.clear(bufnr, state)
     M.clear_jump_cue(bufnr, state)
 
     state.extmark_ids = nil
+    state.virt_rows_left = nil
 
     unbind_keys(bufnr, state)
     M.hide_hint()
     require('bilayer.virtualtext').show_current_line_blame('preview:' .. bufnr)
 end
 
+---Rows of virtual lines this preview may add without moving the cursor or scrolling.
+---@param state table
+---@return integer
+local function preview_row_budget(state)
+    local first_row = M.first_hunk_row(state)
+    if first_row then
+        local first_visible, last_visible = vim.fn.line 'w0', vim.fn.line 'w$'
+        if first_row < first_visible or first_row > last_visible then
+            return 0
+        end
+    end
+    local preview = require('bilayer').config.duet.preview or {}
+    local cap = preview.max_rows or 12
+    local room = api.nvim_win_get_height(0) - vim.fn.winline()
+    return math.max(0, math.min(cap, room - 1))
+end
+
 function M.render(bufnr, state)
     local config = require('bilayer').config.duet
+    -- Only Next Edit previews are kept from scrolling the window; the plain Duet
+    -- preview places the cursor itself and keeps its old behaviour.
+    local keep_view = state.next_edit_snapshot ~= nil
+    local view = keep_view and vim.fn.winsaveview() or nil
+
     M.clear(bufnr, state)
+    state.virt_rows_left = keep_view and preview_row_budget(state) or nil
 
     ---@type BilayerDuetHunk[]
     local hunks = get_hunks(state)
@@ -662,6 +703,13 @@ function M.render(bufnr, state)
     else
         unbind_keys(bufnr, state)
         M.hide_hint()
+    end
+
+    if view then
+        local after = vim.fn.winsaveview()
+        if after.topline ~= view.topline or after.leftcol ~= view.leftcol then
+            vim.fn.winrestview(view)
+        end
     end
 end
 
