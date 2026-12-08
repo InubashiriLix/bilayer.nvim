@@ -2,10 +2,10 @@
 
 ## Features
 
-- Duet can now use recent edits to provide more relevant next-edit predictions.
+- Interweave can now use recent edits to provide more relevant next-edit predictions.
 - Inline completion with the OpenAI-compatible provider now uses prefix-first
   prompts by default.
-- Updated the default models for OpenAI-compatible completions and Duet.
+- Updated the default models for OpenAI-compatible completions and Interweave.
 
 ## Improvements
 
@@ -25,8 +25,8 @@
 
 ## Features
 
-- Duet (Next Edit Prediction): Introduced a new experimental feature for
-  next-edit prediction. Duet analyzes the context around the cursor and suggests
+- Interweave (Next Edit Prediction): Introduced a new experimental feature for
+  next-edit prediction. Interweave analyzes the context around the cursor and suggests
   edits within an editable region. This feature is still highly experimental and
   remains a WIP.
 - LSP inline completion: Added support for Neovim's built-in

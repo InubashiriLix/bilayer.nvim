@@ -297,7 +297,10 @@ return {
         name = 'float degrades automatically to compact EOL pill when no vertical room is unobstructed',
         run = function()
             local saved_lines, saved_cols = vim.o.lines, vim.o.columns
+            local saved_height = vim.api.nvim_win_get_height(0)
             vim.o.lines, vim.o.columns = 12, 100
+            -- There is no UI in a headless run, so shrink the window by hand.
+            vim.api.nvim_win_set_height(0, vim.o.lines - 2)
             local module, preview_float, backend = setup()
             -- Cursor on row 1 (room_above = 0) with a tall menu below leaving no room below either.
             local bufnr = helpers.create_buffer({ 'local res = client.' }, { 1, 19 })
@@ -318,6 +321,7 @@ return {
 
             teardown(module, preview_float, bufnr, { menu_win }, { menu_buf })
             vim.o.lines, vim.o.columns = saved_lines, saved_cols
+            vim.api.nvim_win_set_height(0, saved_height)
         end,
     },
     {

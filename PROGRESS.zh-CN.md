@@ -27,7 +27,7 @@ Bilayer。现有补全样本没有给出可信的上下文收益证据（功能�
 
 模块路径从 `lua/minuet` 改成 `lua/bilayer`，命令是 `:Bilayer`，高亮组是
 `BilayerVirtualText` / `BilayerVirtualTextHint`（候选列表和修复预览也各有自己的
-`BilayerCandidates*`、`BilayerDuet*` 组），buffer 变量是
+`BilayerCandidates*`、`BilayerInterweave*` 组），buffer 变量是
 `bilayer_virtual_text_auto_trigger`。本地 checkout 目录还没改名，所以下面所有路径仍然写着
 `minuet-ai.nvim`；安装说明指的已经是 `InubashiriLix/bilayer.nvim`，许可证保持上游的
 GPL-3.0。
@@ -55,9 +55,9 @@ GPL-3.0。
 
 ### 4. 诊断感知的修复模式
 
-`lua/bilayer/duet/` 下新增 `{{{diagnostics}}}` 占位符和 `:Bilayer duet repair` 命令：
+`lua/bilayer/interweave/` 下新增 `{{{diagnostics}}}` 占位符和 `:Bilayer interweave repair` 命令：
 光标处有编译错误时，把错误和附近代码一起发给模型，让它直接改文件。
-状态栏有提示，配置在 `duet.repair`。
+状态栏有提示，配置在 `interweave.repair`。
 
 ### 5. 对照评测台
 
@@ -365,7 +365,7 @@ prompt 868 字符、suffix 15450 字符，估算 4687 token 里有约 4400 是 s
 - **按 Esc 之后原位不再弹出**：记住被拒绝的那条建议和当时的 `(buffer, 光标, changedtick)`，只要这三样没变，同一句话不会再冒出来。
 - **按词接受**（`action.accept_word`，默认不绑键）：插到第一个词的词尾；前导空白和标点跟着词一起走，所以 `"hello world"` 按一次拿走 `"hello`，按第二次拿走 ` world`。
 - **按键提示**：建议下方用一个小框写出 `virtualtext.keymap` 里配好的接受、按词接受、按行接受和丢弃键（见下文「建议下方的小框」）。
-- **修复诊断有反馈**：按修复键（`duet.repair.keymap`）立刻在命令行显示「Bilayer: repairing diagnostics…」，结束时清掉；修错/超时由原有路径报错；修复在途时再按一次会被忽略并提示。
+- **修复诊断有反馈**：按修复键（`interweave.repair.keymap`）立刻在命令行显示「Bilayer: repairing diagnostics…」，结束时清掉；修错/超时由原有路径报错；修复在途时再按一次会被忽略并提示。
 - **光标在单词中间不发请求**：`trigger.skip_in_identifier`（默认开）。词尾（右边不是单词字符）照常触发。
 - **没有任何文件的 buffer 不自动补全**：`buftype` 非空（help、quickfix、terminal、nofile）、以及 `gitcommit`、`gitrebase` 不再注册自动触发。只管自动；手动按键仍然可用。
 
@@ -408,11 +408,11 @@ gitsigns 的行内 blame 画在行尾，和补全建议、修复预览写的位�
 
 ## 修复的入口挪到看得见错误的地方
 
-修复键（`duet.repair.keymap`）默认不绑；配好之后，人在插入模式里打字、看见红波浪线，不用先 Esc 就能修：
+修复键（`interweave.repair.keymap`）默认不绑；配好之后，人在插入模式里打字、看见红波浪线，不用先 Esc 就能修：
 
 - 以控制键或 Alt 键开头（`<C-r>`、`<A-r>`）的键，普通模式和插入模式都绑。
 - 以会打出来的字符开头（`<leader>xx`、`<Space>xx`、单个字母）的键只绑普通模式：插入模式里绑着它，每次敲那个字符都要停下来等 `timeoutlen`，看后面是不是跟完剩下的部分。空格当 leader 的人最明显，每个空格都慢半拍。
-- 光标所在行有 error/warning 时，补全后面会跟一句极淡的「修错键 to fix」，和接受键小框同一个颜色；只绑了普通模式的键写成「Esc 修错键 to fix」。`duet.repair.key_hint = false` 可以关掉。
+- 光标所在行有 error/warning 时，补全后面会跟一句极淡的「修错键 to fix」，和接受键小框同一个颜色；只绑了普通模式的键写成「Esc 修错键 to fix」。`interweave.repair.key_hint = false` 可以关掉。
 - 修复回来的结果还是 diff 预览；预览期间的按键见下一节。
 - 修复请求发出去以后按键不再一直失效：后端一直不回，`unanswered_timeout_ms`（默认 20 秒）到点就清掉命令行那行字、放开修复键并提示。
 
@@ -420,9 +420,9 @@ gitsigns 的行内 blame 画在行尾，和补全建议、修复预览写的位�
 
 修复（和普通预测）的结果是 diff 预览，预览下面有一个无边框的半透明小框，写着怎么落地：
 
-- 框里写 `apply` / `dismiss` 的真实键：`duet.preview.keymap.apply` / `.dismiss` 配了就用配的，没配就沿用 `virtualtext.keymap.accept` / `.dismiss`；两个都没有就写命令 `:Bilayer duet apply` / `:Bilayer duet dismiss`。
+- 框里写 `apply` / `dismiss` 的真实键：`interweave.preview.keymap.apply` / `.dismiss` 配了就用配的，没配就沿用 `virtualtext.keymap.accept` / `.dismiss`；两个都没有就写命令 `:Bilayer interweave apply` / `:Bilayer interweave dismiss`。
 - 预览在屏幕上时，补全的接受键直接落地这次修复，补全的丢弃键把预览扔掉。这两个键只在预览期间、只对当前 buffer 绑定（普通模式和插入模式都绑），预览一关就删掉，所以不和补全自己的映射打架。
-- `duet.preview.keymap` 里配的键优先；设成 `false` 就不绑那个键，框里保留命令。
+- `interweave.preview.keymap` 里配的键优先；设成 `false` 就不绑那个键，框里保留命令。
 
 ## `after_cursor_filter_length` 该取多少
 
@@ -692,9 +692,9 @@ C4 的 fixture 第一轮推 `missing field \`count\` in initializer of \`CountCa
 | `lua/bilayer/virtualtext.lua` | 补全的显示、触发、接受和过滤 |
 | `lua/bilayer/backends/openai_base.lua` | 把上下文注入 FIM 请求 |
 | `lua/bilayer/candidates.lua` | 光标处的候选列表，以及两个小框的摆放 |
-| `lua/bilayer/duet/config.lua` | duet 的模板，以及 `repair` 和 `preview` 的默认值 |
-| `lua/bilayer/duet/preview.lua` | diff 预览、按键框和预览期间的按键绑定 |
-| `lua/bilayer/duet/init.lua` | `:Bilayer duet` 命令、自动触发和 buffer 事件 |
+| `lua/bilayer/interweave/config.lua` | interweave 的模板，以及 `repair` 和 `preview` 的默认值 |
+| `lua/bilayer/interweave/preview.lua` | diff 预览、按键框和预览期间的按键绑定 |
+| `lua/bilayer/interweave/init.lua` | `:Bilayer interweave` 命令、自动触发和 buffer 事件 |
 | `bench/run.lua` | 补全评测 |
 | `bench/repair.lua` | 修复评测 |
 | `bench/codex_openai_shim.py` | 把本机 codex 登录转成 chat-completions 的 shim |

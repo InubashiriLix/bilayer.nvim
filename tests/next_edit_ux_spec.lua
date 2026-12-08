@@ -51,15 +51,15 @@ local function with_workspace(opts, run)
             trigger = { debounce_ms = 0, skip_in_identifier = false },
         },
         next_edit = ne_overrides,
-    }, opts.root_config or {}))
+    }, opts.root_config or {}, opts.config or {}))
 
     local bufnr = helpers.create_buffer(opts.lines or { 'local a = 1', 'local b = 2' }, opts.cursor or { 1, 0 })
     vim.bo[bufnr].buftype = ''
     vim.api.nvim_buf_set_name(bufnr, root .. '/main.lua')
 
     local next_edit = helpers.reload 'bilayer.next_edit'
-    local duet = helpers.reload 'bilayer.duet'
-    local duet_preview = require 'bilayer.duet.preview'
+    local interweave = helpers.reload 'bilayer.interweave'
+    local interweave_preview = require 'bilayer.interweave.preview'
     local cross_file_box = require 'bilayer.next_edit.cross_file_box'
     next_edit.setup()
 
@@ -68,8 +68,8 @@ local function with_workspace(opts, run)
             root = root,
             bufnr = bufnr,
             next_edit = next_edit,
-            duet = duet,
-            duet_preview = duet_preview,
+            interweave = interweave,
+            interweave_preview = interweave_preview,
             cross_file_box = cross_file_box,
         }
     end, debug.traceback)
@@ -105,9 +105,9 @@ return {
                     require('bilayer').config.next_edit
                 ))
 
-                helpers.expect_truthy(ctx.duet.present(snap, pred))
+                helpers.expect_truthy(ctx.interweave.present(snap, pred))
                 local marks =
-                    vim.api.nvim_buf_get_extmarks(ctx.bufnr, ctx.duet_preview.ns_id, 0, -1, { details = true })
+                    vim.api.nvim_buf_get_extmarks(ctx.bufnr, ctx.interweave_preview.ns_id, 0, -1, { details = true })
                 local found_sign = false
                 for _, m in ipairs(marks) do
                     if m[4] and m[4].sign_text and m[4].sign_text:find('✦', 1, true) then
@@ -142,11 +142,16 @@ return {
                 local ok, err = pcall(function()
                     ctx.next_edit.predict()
                     helpers.wait_until(function()
-                        return ctx.duet.action.is_visible()
+                        return ctx.interweave.action.is_visible()
                     end, 1000, 'same-file prediction should become visible')
 
-                    local marks =
-                        vim.api.nvim_buf_get_extmarks(ctx.bufnr, ctx.duet_preview.ns_id, 0, -1, { details = true })
+                    local marks = vim.api.nvim_buf_get_extmarks(
+                        ctx.bufnr,
+                        ctx.interweave_preview.ns_id,
+                        0,
+                        -1,
+                        { details = true }
+                    )
                     local found_cue = false
                     for _, m in ipairs(marks) do
                         if
@@ -288,7 +293,7 @@ return {
                     helpers.expect_falsy(ctx.cross_file_box.is_open())
                     helpers.expect_equal(vim.api.nvim_buf_get_name(0), target)
                     helpers.expect_equal(vim.api.nvim_win_get_cursor(0)[1], 2)
-                    helpers.expect_truthy(ctx.duet.action.is_visible())
+                    helpers.expect_truthy(ctx.interweave.action.is_visible())
 
                     -- 2nd accept_or_jump applies the edit.
                     helpers.expect_truthy(ctx.next_edit.action.accept_or_jump())
@@ -311,7 +316,7 @@ return {
                 lines = { 'local a = 1', 'local b = 2' },
                 cursor = { 1, 0 },
                 root_config = {
-                    duet = { preview = { keymap = { apply = false, dismiss = false } } },
+                    interweave = { preview = { keymap = { apply = false, dismiss = false } } },
                 },
                 next_edit = {
                     keymap = { share_virtualtext_accept = true },
@@ -328,7 +333,7 @@ return {
                     snap,
                     require('bilayer').config.next_edit
                 ))
-                helpers.expect_truthy(ctx.duet.present(snap, pred))
+                helpers.expect_truthy(ctx.interweave.present(snap, pred))
 
                 local map = vim.fn.maparg('<C-y>', 'i', false, true)
                 helpers.expect_equal(type(map.callback), 'function')
@@ -419,7 +424,7 @@ return {
                         return not ctx.next_edit.status().pending
                     end, 500, 'prediction should settle')
                     helpers.expect_falsy(
-                        ctx.duet.action.is_visible(),
+                        ctx.interweave.action.is_visible(),
                         'deletion of newly added definition must be blocked'
                     )
                     helpers.expect_equal(ctx.next_edit.status().reason, 'revert_rejected')
@@ -437,7 +442,7 @@ return {
                     }
                     ctx.next_edit.predict()
                     helpers.wait_until(function()
-                        return ctx.duet.action.is_visible()
+                        return ctx.interweave.action.is_visible()
                     end, 500, 'forward edit should be presented normally')
                 end)
                 req.start = orig_start
@@ -471,7 +476,7 @@ return {
                 local ok, err = pcall(function()
                     ctx.next_edit.predict()
                     helpers.wait_until(function()
-                        return ctx.duet.action.is_visible()
+                        return ctx.interweave.action.is_visible()
                     end, 500, 'hunk 1/2 should become visible')
 
                     helpers.expect_equal(ctx.next_edit.lualine_state().label, 'NE L1 1/2')
@@ -485,17 +490,17 @@ return {
 
                     -- Skipping hunk 2 dismisses cleanly.
                     ctx.next_edit.action.dismiss()
-                    helpers.expect_falsy(ctx.duet.action.is_visible())
+                    helpers.expect_falsy(ctx.interweave.action.is_visible())
 
                     -- Re-predict with fresh queue and test skip from 1 -> 2 -> apply 2.
                     vim.api.nvim_buf_set_lines(ctx.bufnr, 0, -1, false, { 'local a = 1', 'local b = 2' })
                     ctx.next_edit.action.enable()
                     ctx.next_edit.predict()
                     helpers.wait_until(function()
-                        return ctx.duet.action.is_visible()
+                        return ctx.interweave.action.is_visible()
                     end, 500, 'fresh queue should become visible')
                     ctx.next_edit.action.dismiss()
-                    helpers.expect_truthy(ctx.duet.action.is_visible(), 'dismiss on 1/2 should advance to 2/2')
+                    helpers.expect_truthy(ctx.interweave.action.is_visible(), 'dismiss on 1/2 should advance to 2/2')
                     helpers.expect_equal(ctx.next_edit.lualine_state().label, 'NE L2 2/2')
                     helpers.expect_truthy(ctx.next_edit.action.accept_or_jump())
                     helpers.expect_equal(vim.api.nvim_buf_get_lines(ctx.bufnr, 0, -1, false), {
@@ -605,7 +610,7 @@ return {
                     snap,
                     opts
                 ))
-                helpers.expect_truthy(ctx.duet.present(snap, same_pred))
+                helpers.expect_truthy(ctx.interweave.present(snap, same_pred))
                 helpers.expect_equal(comp:format_segment('next_edit', 'idle', 0), '✦ NE L1')
                 ctx.next_edit.action.dismiss()
 
@@ -643,13 +648,13 @@ return {
                     opts
                 ))
 
-                helpers.expect_truthy(ctx.duet.present(snap, pred))
+                helpers.expect_truthy(ctx.interweave.present(snap, pred))
                 local marks =
-                    vim.api.nvim_buf_get_extmarks(ctx.bufnr, ctx.duet_preview.ns_id, 0, -1, { details = true })
+                    vim.api.nvim_buf_get_extmarks(ctx.bufnr, ctx.interweave_preview.ns_id, 0, -1, { details = true })
                 local found_del, found_ins = false, false
                 for _, m in ipairs(marks) do
                     local d = m[4]
-                    if d and d.hl_group == 'BilayerDuetDelete' then
+                    if d and d.hl_group == 'BilayerInterweaveDelete' then
                         found_del = true
                         helpers.expect_equal(m[3], 6, 'delete span should start at "user"')
                         helpers.expect_equal(d.end_col, 10, 'delete span should end after "user"')
@@ -732,7 +737,10 @@ return {
                         edits = { { op = 'replace', old = 'local v_15 = 15', new = 'local v_15 = 999' } },
                     })
 
-                    helpers.expect_truthy(ctx.duet.action.is_visible(), 'tolerant_stale should still present line 15')
+                    helpers.expect_truthy(
+                        ctx.interweave.action.is_visible(),
+                        'tolerant_stale should still present line 15'
+                    )
                     ctx.next_edit.action.jump()
                     ctx.next_edit.action.apply()
                     helpers.expect_equal(vim.api.nvim_buf_get_lines(ctx.bufnr, 14, 15, false)[1], 'local v_15 = 999')
@@ -825,7 +833,7 @@ return {
         end,
     },
     {
-        name = 'next-edit ux: duet preview does not steal <C-y> when next_edit keymap is configured',
+        name = 'next-edit ux: interweave preview does not steal <C-y> when next_edit keymap is configured',
         run = function()
             with_workspace({
                 lines = { 'local a = 1', 'local b = 2' },
@@ -844,9 +852,9 @@ return {
                     snap,
                     opts
                 ))
-                helpers.expect_truthy(ctx.duet.present(snap, pred))
+                helpers.expect_truthy(ctx.interweave.present(snap, pred))
                 local buf_cy = vim.fn.maparg('<C-y>', 'i', false, true)
-                helpers.expect_falsy(buf_cy.buffer == 1, 'duet preview must not bind buffer-local <C-y>')
+                helpers.expect_falsy(buf_cy.buffer == 1, 'interweave preview must not bind buffer-local <C-y>')
             end)
         end,
     },
@@ -888,7 +896,7 @@ return {
                         edits = { { op = 'replace', old = 'local v_15 = 15', new = 'local v_15 = 888' } },
                     })
                     helpers.expect_truthy(
-                        ctx.duet.action.is_visible(),
+                        ctx.interweave.action.is_visible(),
                         'in-flight prediction must survive TextChangedI'
                     )
                 end)
@@ -1046,13 +1054,13 @@ return {
         end,
     },
     {
-        name = 'next-edit ux: duet repair context preserves multi-line diagnostics and relatedInformation',
+        name = 'next-edit ux: interweave repair context preserves multi-line diagnostics and relatedInformation',
         run = function()
             with_workspace({
                 lines = { 'local x = contact("a")' },
                 cursor = { 1, 10 },
             }, function(ctx)
-                local context = require 'bilayer.duet.context'
+                local context = require 'bilayer.interweave.context'
                 local built = context.build(ctx.bufnr, {
                     diagnostic = {
                         lnum = 0,
@@ -1076,6 +1084,846 @@ return {
                 })
                 helpers.expect_truthy(built.diagnostics:find('note: expected 3 args', 1, true))
                 helpers.expect_truthy(built.diagnostics:find('note (models.typ:5): contact defined here', 1, true))
+            end)
+        end,
+    },
+    {
+        name = 'next-edit ux: snappy InsertLeave triggers fast even when cursor lands on an empty line',
+        run = function()
+            with_workspace({
+                lines = { 'local a = 1', '' },
+                cursor = { 2, 0 },
+                next_edit = {
+                    auto_trigger = true,
+                    debounce = 800,
+                    triggers = {
+                        on_edit = false,
+                        on_insert_leave = true,
+                        insert_leave_delay_ms = 10,
+                    },
+                    smart_abstain = { enable = true, skip_comment_only = true },
+                },
+            }, function(ctx)
+                local calls = 0
+                local req = require 'bilayer.next_edit.request'
+                local orig_start = req.start
+                req.start = function(_, _, complete)
+                    calls = calls + 1
+                    complete(vim.json.encode { none = true })
+                    return function() end
+                end
+
+                local ok, err = pcall(function()
+                    vim.api.nvim_exec_autocmds('InsertEnter', { buffer = ctx.bufnr })
+                    vim.api.nvim_buf_set_lines(ctx.bufnr, 0, 1, false, { 'local a = 2' })
+                    vim.api.nvim_exec_autocmds('InsertLeave', { buffer = ctx.bufnr })
+                    helpers.wait_until(function()
+                        return calls >= 1
+                    end, 250, 'InsertLeave should trigger fast even on empty line')
+                end)
+                req.start = orig_start
+                if not ok then
+                    error(err)
+                end
+            end)
+        end,
+    },
+    {
+        name = 'next-edit ux: proactive_v1 prompt includes buffer diagnostics in request.build',
+        run = function()
+            with_workspace({
+                lines = { 'local x = unknown_fn()' },
+                cursor = { 1, 10 },
+                next_edit = {
+                    prompt_variant = 'proactive_v1',
+                    triggers = { include_diagnostics = true },
+                },
+            }, function(ctx)
+                local protocol = require 'bilayer.next_edit.protocol'
+                local request = require 'bilayer.next_edit.request'
+                local opts = require('bilayer').config.next_edit
+                local snap = assert(protocol.snapshot(ctx.bufnr, opts))
+                snap.diagnostics = {
+                    { line = 1, severity = 'error', message = 'Undefined global unknown_fn' },
+                }
+                local body = request.build(snap, {}, {}, opts)
+                helpers.expect_truthy(body.messages[1].content:find('Diagnostics are present', 1, true))
+                local payload = vim.json.decode(body.messages[2].content)
+                helpers.expect_equal(payload.diagnostics[1].message, 'Undefined global unknown_fn')
+            end)
+        end,
+    },
+    {
+        name = 'next-edit ux: multi-hunk queue shows queued signs, supports next/prev hunk, and apply_all',
+        run = function()
+            with_workspace({
+                lines = { 'local a = 1', 'local b = 2', 'local c = 3' },
+                cursor = { 1, 0 },
+            }, function(ctx)
+                local req = require 'bilayer.next_edit.request'
+                local orig_start = req.start
+                req.start = function(_, _, complete)
+                    complete(vim.json.encode {
+                        edits = {
+                            { op = 'replace', old = 'local a = 1', new = 'local a = 10' },
+                            { op = 'replace', old = 'local b = 2', new = 'local b = 20' },
+                            { op = 'replace', old = 'local c = 3', new = 'local c = 30' },
+                        },
+                    })
+                    return function() end
+                end
+
+                local ok, err = pcall(function()
+                    ctx.next_edit.predict()
+                    helpers.wait_until(function()
+                        return ctx.interweave.action.is_visible()
+                    end, 500, '3-hunk queue should become visible')
+
+                    -- Queued rows 2 and 3 should have queued sign `✧` while row 1 has primary `✦`.
+                    local marks = vim.api.nvim_buf_get_extmarks(
+                        ctx.bufnr,
+                        ctx.interweave_preview.ns_id,
+                        0,
+                        -1,
+                        { details = true }
+                    )
+                    local queued_count = 0
+                    for _, m in ipairs(marks) do
+                        if m[4] and m[4].sign_text and m[4].sign_text:find('✧', 1, true) then
+                            queued_count = queued_count + 1
+                        end
+                    end
+                    helpers.expect_equal(queued_count, 2, 'expected 2 queued gutter signs for hunks 2 and 3')
+
+                    helpers.expect_equal(ctx.next_edit.lualine_state().label, 'NE L1 1/3')
+                    helpers.expect_truthy(ctx.next_edit.action.next_hunk())
+                    helpers.expect_equal(ctx.next_edit.lualine_state().label, 'NE L2 2/3')
+                    helpers.expect_truthy(ctx.next_edit.action.prev_hunk())
+                    helpers.expect_equal(ctx.next_edit.lualine_state().label, 'NE L1 1/3')
+
+                    -- apply_all applies all 3 remaining hunks atomically.
+                    helpers.expect_truthy(ctx.next_edit.action.apply_all())
+                    helpers.expect_equal(vim.api.nvim_buf_get_lines(ctx.bufnr, 0, -1, false), {
+                        'local a = 10',
+                        'local b = 20',
+                        'local c = 30',
+                    })
+                end)
+                req.start = orig_start
+                if not ok then
+                    error(err)
+                end
+            end)
+        end,
+    },
+    {
+        name = 'next-edit ux: lualine multi-cell animation presets keep constant width across frames',
+        run = function()
+            local Lualine = require 'bilayer.lualine'
+            local stats = require 'bilayer.stats'
+            stats.reset()
+            for _, preset in ipairs { 'knight', 'pulse', 'equalizer', 'shimmer', 'comet' } do
+                local comp = Lualine:new {
+                    show = { 'status' },
+                    animation = { style = preset, stream_style = 'equalizer', next_edit_style = 'shimmer' },
+                }
+                local widths = {}
+                for i = 0, 11 do
+                    comp.spinner_index = i
+                    local frame = comp:format_segment('status', 'fetching', 0)
+                    widths[vim.fn.strdisplaywidth(frame)] = true
+                end
+                helpers.expect_equal(vim.tbl_count(widths), 1, preset .. ' must have constant display width')
+            end
+
+            local eq = Lualine:new {
+                show = { 'status' },
+                animation = { style = 'knight', stream_style = 'equalizer' },
+            }
+            eq.spinner_index = 0
+            helpers.expect_equal(eq:format_segment('status', 'streaming', 0), '▁▃▆')
+            eq.spinner_index = 1
+            helpers.expect_equal(eq:format_segment('status', 'streaming', 0), '▂▅▇')
+        end,
+    },
+    {
+        name = 'next-edit ux: live HUD exposes scan/think/FIX phases and delayed inline activity hint',
+        run = function()
+            with_workspace({
+                lines = { 'local a = 1', 'local b = 2' },
+                cursor = { 1, 0 },
+                next_edit = {
+                    ui = {
+                        inline_activity = { enable = true, delay_ms = 20 },
+                    },
+                },
+            }, function(ctx)
+                local Lualine = require 'bilayer.lualine'
+                local comp = Lualine:new {
+                    show = { 'status', 'next_edit' },
+                    animation = { style = 'knight', next_edit_style = 'shimmer' },
+                }
+                local req = require 'bilayer.next_edit.request'
+                local orig_start = req.start
+                local pending_complete
+                req.start = function(_, _, complete)
+                    pending_complete = complete
+                    return function() end
+                end
+
+                local ok, err = pcall(function()
+                    ctx.next_edit.predict()
+                    helpers.wait_until(function()
+                        return pending_complete ~= nil
+                    end, 500, 'request should enter think phase')
+
+                    helpers.expect_equal(ctx.next_edit.lualine_state().label, 'NE think')
+                    comp.spinner_index = 0
+                    helpers.expect_equal(comp:format_segment('next_edit', 'idle', 0), '✦✧· NE think')
+
+                    -- Inline activity hint should appear after 20ms while request is in flight.
+                    local activity_ns = vim.api.nvim_get_namespaces()['bilayer.next_edit.activity']
+                    helpers.expect_truthy(activity_ns)
+                    helpers.wait_until(function()
+                        return #vim.api.nvim_buf_get_extmarks(ctx.bufnr, activity_ns, 0, -1, {}) > 0
+                    end, 300, 'delayed inline activity hint should render')
+
+                    -- Settling clears the inline activity hint and updates metrics.
+                    pending_complete(vim.json.encode {
+                        edits = { { op = 'replace', old = 'local a = 1', new = 'local a = 2' } },
+                    })
+                    helpers.expect_equal(#vim.api.nvim_buf_get_extmarks(ctx.bufnr, activity_ns, 0, -1, {}), 0)
+                    local m = ctx.next_edit.metrics()
+                    helpers.expect_equal(m.shown, 1)
+                    helpers.expect_truthy(m.avg_latency_ms ~= nil)
+                end)
+                req.start = orig_start
+                if not ok then
+                    error(err)
+                end
+            end)
+        end,
+    },
+    {
+        name = 'next-edit ux: online metrics track accept_rate, survival_rate, and undo',
+        run = function()
+            with_workspace({
+                lines = { 'local a = 1', 'local b = 2' },
+                cursor = { 1, 0 },
+            }, function(ctx)
+                local req = require 'bilayer.next_edit.request'
+                local orig_start = req.start
+                req.start = function(_, _, complete)
+                    complete(vim.json.encode {
+                        edits = { { op = 'replace', old = 'local a = 1', new = 'local a = 99' } },
+                    })
+                    return function() end
+                end
+
+                local ok, err = pcall(function()
+                    ctx.next_edit.predict()
+                    helpers.wait_until(function()
+                        return ctx.interweave.action.is_visible()
+                    end, 500, 'prediction should appear')
+                    helpers.expect_truthy(ctx.next_edit.action.accept_or_jump())
+                    local m1 = ctx.next_edit.metrics()
+                    helpers.expect_equal(m1.accepted, 1)
+                    helpers.expect_equal(m1.survival_rate, 1)
+
+                    -- Simulate user undoing the applied hunk back to `local a = 1`.
+                    vim.api.nvim_buf_set_lines(ctx.bufnr, 0, 1, false, { 'local a = 1' })
+                    vim.api.nvim_exec_autocmds('TextChanged', { buffer = ctx.bufnr })
+                    local m2 = ctx.next_edit.metrics()
+                    helpers.expect_equal(m2.undone, 1)
+                    helpers.expect_equal(m2.survival_rate, 0)
+                end)
+                req.start = orig_start
+                if not ok then
+                    error(err)
+                end
+            end)
+        end,
+    },
+    {
+        name = 'next-edit ux: 0ms fast_path propagates consistent identifier renames with zero API calls',
+        run = function()
+            with_workspace({
+                lines = {
+                    'local function run(user_id)',
+                    '    log(user_id)',
+                    '    return user_id',
+                    'end',
+                },
+                cursor = { 1, 20 },
+                next_edit = {
+                    fast_path = { enable = true, rename_propagation = true, min_ident_len = 3 },
+                },
+            }, function(ctx)
+                local history = require 'bilayer.history'
+                history.attach(ctx.bufnr)
+                vim.api.nvim_buf_set_lines(ctx.bufnr, 0, 1, false, { 'local function run(account_id)' })
+                history.flush(ctx.bufnr)
+
+                local calls = 0
+                local req = require 'bilayer.next_edit.request'
+                local orig_start = req.start
+                req.start = function()
+                    calls = calls + 1
+                    return function() end
+                end
+
+                local ok, err = pcall(function()
+                    ctx.next_edit.predict()
+                    helpers.expect_equal(calls, 0, 'fast_path must not invoke LLM API')
+                    helpers.expect_truthy(ctx.interweave.action.is_visible())
+                    helpers.expect_equal(ctx.next_edit.metrics().fast_path_hits, 1)
+                    helpers.expect_equal(ctx.next_edit.status().reason, 'fast_path')
+
+                    helpers.expect_truthy(ctx.next_edit.action.apply_all())
+                    helpers.expect_equal(vim.api.nvim_buf_get_lines(ctx.bufnr, 0, -1, false), {
+                        'local function run(account_id)',
+                        '    log(account_id)',
+                        '    return account_id',
+                        'end',
+                    })
+                end)
+                req.start = orig_start
+                if not ok then
+                    error(err)
+                end
+            end)
+        end,
+    },
+    {
+        name = 'next-edit ux: multi-file targets queues cross-file box right after same-file apply',
+        run = function()
+            with_workspace({
+                lines = { 'local function greet(name, role)', '    return name', 'end' },
+                cursor = { 2, 4 },
+            }, function(ctx)
+                local other = ctx.root .. '/caller.lua'
+                vim.fn.writefile({ 'local r = greet("a")' }, other)
+
+                local req = require 'bilayer.next_edit.request'
+                local retrieval = require 'bilayer.next_edit.retrieval'
+                local orig_start = req.start
+                local orig_collect = retrieval.collect
+                local orig_current = retrieval.current
+                retrieval.collect = function(_, _, _, cb)
+                    cb { { path = 'caller.lua', text = 'local r = greet("a")' } }
+                end
+                retrieval.current = function()
+                    return true
+                end
+                req.start = function(_, _, complete)
+                    complete(vim.json.encode {
+                        targets = {
+                            {
+                                path = 'main.lua',
+                                edits = {
+                                    { op = 'replace', old = '    return name', new = '    return name .. role' },
+                                },
+                            },
+                            {
+                                path = 'caller.lua',
+                                edits = {
+                                    {
+                                        op = 'replace',
+                                        old = 'local r = greet("a")',
+                                        new = 'local r = greet("a", "b")',
+                                    },
+                                },
+                            },
+                        },
+                    })
+                    return function() end
+                end
+                require('bilayer').config.next_edit.retrieval.enable = true
+
+                local ok, err = pcall(function()
+                    ctx.next_edit.predict()
+                    helpers.wait_until(function()
+                        return ctx.interweave.action.is_visible()
+                    end, 500, 'same-file target should appear first')
+
+                    helpers.expect_truthy(ctx.next_edit.action.accept_or_jump())
+                    helpers.expect_equal(
+                        vim.api.nvim_buf_get_lines(ctx.bufnr, 1, 2, false)[1],
+                        '    return name .. role'
+                    )
+                    helpers.expect_truthy(ctx.cross_file_box.is_open(), 'cross-file target should pop up immediately')
+                    helpers.expect_equal(ctx.cross_file_box.current().rel_path, 'caller.lua')
+                end)
+                req.start = orig_start
+                retrieval.collect = orig_collect
+                retrieval.current = orig_current
+                if not ok then
+                    error(err)
+                end
+            end)
+        end,
+    },
+    {
+        name = 'next-edit ux: shared <C-y>/<C-t> stays owned by virtualtext in insert mode and falls through to next_edit',
+        run = function()
+            with_workspace({
+                lines = { 'local a = 1', 'local b = 2' },
+                cursor = { 1, 0 },
+                config = {
+                    virtualtext = {
+                        keymap = {
+                            accept = '<C-y>',
+                            dismiss = '<C-t>',
+                        },
+                    },
+                    next_edit = {
+                        keymap = {
+                            accept_or_jump = '<C-y>',
+                            dismiss = '<C-t>',
+                            share_virtualtext_accept = true,
+                            share_virtualtext_dismiss = true,
+                        },
+                    },
+                },
+            }, function(ctx)
+                local i_maps = vim.api.nvim_get_keymap 'i'
+                local i_by_lhs = {}
+                for _, m in ipairs(i_maps) do
+                    i_by_lhs[m.lhs] = m
+                end
+                helpers.expect_truthy(i_by_lhs['<C-Y>'] or i_by_lhs['<C-y>'])
+                local accept_map = i_by_lhs['<C-Y>'] or i_by_lhs['<C-y>']
+                local dismiss_map = i_by_lhs['<C-T>'] or i_by_lhs['<C-t>']
+                helpers.expect_equal(accept_map.desc, '[bilayer.virtualtext] accept suggestion')
+                helpers.expect_equal(dismiss_map.desc, '[bilayer.virtualtext] dismiss suggestion')
+
+                local protocol = require 'bilayer.next_edit.protocol'
+                local opts = require('bilayer').config.next_edit
+                local snap = assert(protocol.snapshot(ctx.bufnr, opts))
+                local pred = assert(protocol.parse(
+                    vim.json.encode {
+                        edits = { { op = 'replace', old = 'local a = 1', new = 'local a = 99' } },
+                    },
+                    snap,
+                    opts
+                ))
+                helpers.expect_truthy(ctx.interweave.present(snap, pred))
+                helpers.expect_truthy(ctx.next_edit.action.is_visible())
+
+                -- Calling the <C-t> expression handler while FIM is hidden should dismiss next_edit.
+                dismiss_map.callback()
+                vim.wait(30, function()
+                    return not ctx.next_edit.action.is_visible()
+                end)
+                helpers.expect_equal(ctx.next_edit.action.is_visible(), false)
+            end)
+        end,
+    },
+    {
+        name = 'next-edit ux: <C-n>/<C-p> next_hunk/prev_hunk bind normal mode only and require multi-hunk queue',
+        run = function()
+            with_workspace({
+                lines = { 'local a = 1', 'local b = 2' },
+                cursor = { 1, 0 },
+                config = {
+                    next_edit = {
+                        keymap = {
+                            next_hunk = '<C-n>',
+                            prev_hunk = '<C-p>',
+                            apply_all = '<C-g>',
+                        },
+                    },
+                },
+            }, function(ctx)
+                local n_maps = {}
+                for _, m in ipairs(vim.api.nvim_get_keymap 'n') do
+                    n_maps[m.lhs] = m
+                end
+                local i_maps = {}
+                for _, m in ipairs(vim.api.nvim_get_keymap 'i') do
+                    i_maps[m.lhs] = m
+                end
+
+                helpers.expect_truthy(n_maps['<C-N>'] or n_maps['<C-n>'])
+                helpers.expect_truthy(n_maps['<C-P>'] or n_maps['<C-p>'])
+                helpers.expect_truthy(n_maps['<C-G>'] or n_maps['<C-g>'])
+                helpers.expect_equal(i_maps['<C-N>'] or i_maps['<C-n>'], nil)
+                helpers.expect_equal(i_maps['<C-P>'] or i_maps['<C-p>'], nil)
+                helpers.expect_equal(i_maps['<C-G>'] or i_maps['<C-g>'], nil)
+
+                -- With only 1 hunk visible, normal <C-n> returns native fallback termcode instead of ''.
+                local protocol = require 'bilayer.next_edit.protocol'
+                local opts = require('bilayer').config.next_edit
+                local snap = assert(protocol.snapshot(ctx.bufnr, opts))
+                local pred = assert(protocol.parse(
+                    vim.json.encode {
+                        edits = { { op = 'replace', old = 'local a = 1', new = 'local a = 2' } },
+                    },
+                    snap,
+                    opts
+                ))
+                helpers.expect_truthy(ctx.interweave.present(snap, pred))
+                local next_map = n_maps['<C-N>'] or n_maps['<C-n>']
+                local out = next_map.callback()
+                helpers.expect_equal(out, vim.api.nvim_replace_termcodes('<C-n>', true, true, true))
+                ctx.next_edit.action.dismiss()
+            end)
+        end,
+    },
+    {
+        name = 'next-edit ux: predict binds both normal and insert for <C-.>, normal only for <leader>np',
+        run = function()
+            with_workspace({
+                lines = { 'local a = 1' },
+                config = {
+                    next_edit = {
+                        keymap = {
+                            predict = '<C-.>',
+                        },
+                    },
+                },
+            }, function()
+                local n_maps = {}
+                for _, m in ipairs(vim.api.nvim_get_keymap 'n') do
+                    n_maps[m.lhs] = m
+                end
+                local i_maps = {}
+                for _, m in ipairs(vim.api.nvim_get_keymap 'i') do
+                    i_maps[m.lhs] = m
+                end
+                helpers.expect_truthy(n_maps['<C-.>'])
+                helpers.expect_truthy(i_maps['<C-.>'])
+            end)
+        end,
+    },
+    {
+        name = 'next-edit ux: virtualtext toggle_focus switches <C-n>/<C-p> and resets on second toggle or InsertLeave',
+        run = function()
+            with_workspace({
+                lines = { 'local a = 1' },
+                config = {
+                    virtualtext = {
+                        keymap = {
+                            toggle_focus = '<C-;>',
+                        },
+                    },
+                },
+            }, function(ctx)
+                local vt = require 'bilayer.virtualtext'
+                local function buf_i_map(lhs)
+                    for _, m in ipairs(vim.api.nvim_buf_get_keymap(ctx.bufnr, 'i')) do
+                        if m.lhs:lower() == lhs:lower() then
+                            return m
+                        end
+                    end
+                    return nil
+                end
+
+                helpers.expect_equal(vt.action.is_fim_focused(), false)
+                helpers.expect_equal(buf_i_map '<C-n>', nil)
+
+                vt.action.toggle_focus()
+                helpers.expect_equal(vt.action.is_fim_focused(), true)
+                helpers.expect_truthy(buf_i_map '<C-n>')
+                helpers.expect_truthy(buf_i_map '<C-p>')
+
+                vt.action.toggle_focus()
+                helpers.expect_equal(vt.action.is_fim_focused(), false)
+                helpers.expect_equal(buf_i_map '<C-n>', nil)
+
+                vt.action.toggle_focus()
+                helpers.expect_equal(vt.action.is_fim_focused(), true)
+                vt.autocmd.on_insert_leave()
+                helpers.expect_equal(vt.action.is_fim_focused(), false)
+                helpers.expect_equal(buf_i_map '<C-n>', nil)
+            end)
+        end,
+    },
+    {
+        name = 'next-edit ux: interweave preview never echoes unchanged cursor line or identical lines in Next Edit mode',
+        run = function()
+            with_workspace({
+                lines = { 'local a = 1', '    ', 'local b = 2' },
+                cursor = { 2, 0 },
+            }, function(ctx)
+                local protocol = require 'bilayer.next_edit.protocol'
+                local preview = require 'bilayer.interweave.preview'
+                local opts = require('bilayer').config.next_edit
+                local snap = assert(protocol.snapshot(ctx.bufnr, opts))
+                local pred = assert(protocol.parse(
+                    vim.json.encode {
+                        edits = { { op = 'replace', old = 'local b = 2', new = 'local b = 3' } },
+                    },
+                    snap,
+                    opts
+                ))
+                helpers.expect_truthy(ctx.interweave.present(snap, pred))
+                local marks = vim.api.nvim_buf_get_extmarks(ctx.bufnr, preview.ns_id, 0, -1, { details = true })
+                for _, mark in ipairs(marks) do
+                    -- Row 1 (0-based) is the unchanged blank cursor line; it must have no extmarks.
+                    helpers.expect_truthy(
+                        mark[2] ~= 1,
+                        'unchanged cursor line must not receive extmarks in Next Edit mode'
+                    )
+                end
+                ctx.next_edit.action.dismiss()
+            end)
+        end,
+    },
+    {
+        name = 'next-edit ux: protocol.sanitize_prediction rejects blank/whitespace-only edits and heals blank-line drift',
+        run = function()
+            with_workspace({
+                lines = { 'local a = 1', '    ', 'local b = 2' },
+                cursor = { 1, 0 },
+            }, function(ctx)
+                local protocol = require 'bilayer.next_edit.protocol'
+                local opts = require('bilayer').config.next_edit
+                local snap = assert(protocol.snapshot(ctx.bufnr, opts))
+
+                local blank_replace = assert(
+                    protocol.parse(
+                        vim.json.encode { edits = { { op = 'replace', old = '    ', new = '' } } },
+                        snap,
+                        opts
+                    )
+                )
+                local res1, err1 = protocol.sanitize_prediction(blank_replace)
+                helpers.expect_equal(res1, nil)
+                helpers.expect_equal(err1, 'trivial_edit')
+
+                local newline_only = assert(protocol.parse(
+                    vim.json.encode {
+                        edits = { { op = 'insert', anchor = 'local a = 1', position = 'after', text = '\n  ' } },
+                    },
+                    snap,
+                    opts
+                ))
+                local res2, err2 = protocol.sanitize_prediction(newline_only)
+                helpers.expect_equal(res2, nil)
+                helpers.expect_equal(err2, 'trivial_edit')
+
+                local trailing_ws = assert(
+                    protocol.parse(
+                        vim.json.encode { edits = { { op = 'replace', old = 'local a = 1', new = 'local a = 1   ' } } },
+                        snap,
+                        opts
+                    )
+                )
+                local res3, err3 = protocol.sanitize_prediction(trailing_ws)
+                helpers.expect_equal(res3, nil)
+                helpers.expect_equal(err3, 'trivial_edit')
+
+                local ws_shuffle = assert(
+                    protocol.parse(
+                        vim.json.encode { edits = { { op = 'replace', old = 'local a = 1', new = 'local   a  =  1' } } },
+                        snap,
+                        opts
+                    )
+                )
+                local res4, err4 = protocol.sanitize_prediction(ws_shuffle)
+                helpers.expect_equal(res4, nil)
+                helpers.expect_equal(err4, 'trivial_edit')
+
+                -- Real edit that accidentally strips trailing spaces on the blank line should be healed.
+                local mixed = assert(protocol.parse(
+                    vim.json.encode {
+                        edits = {
+                            {
+                                op = 'replace',
+                                old = 'local a = 1\n    \nlocal b = 2',
+                                new = 'local a = 1\n\nlocal b = 99',
+                            },
+                        },
+                    },
+                    snap,
+                    opts
+                ))
+                local healed = assert(protocol.sanitize_prediction(mixed))
+                helpers.expect_equal(healed.lines[2], '    ')
+                helpers.expect_equal(healed.lines[3], 'local b = 99')
+            end)
+        end,
+    },
+    {
+        name = 'next-edit ux: runtime predict drops trivial predictions and strips trivial edits from queues',
+        run = function()
+            with_workspace({
+                lines = { 'local a = 1', '    ', 'local b = 2' },
+                cursor = { 1, 0 },
+            }, function(ctx)
+                local req = require 'bilayer.next_edit.request'
+                local orig_start = req.start
+
+                local ok, err = pcall(function()
+                    req.start = function(_, _, complete)
+                        complete(vim.json.encode {
+                            edits = { { op = 'replace', old = '    ', new = '' } },
+                        })
+                        return function() end
+                    end
+                    ctx.next_edit.predict()
+                    vim.wait(30, function()
+                        return false
+                    end)
+                    helpers.expect_equal(ctx.next_edit.action.is_visible(), false)
+                    helpers.expect_equal(ctx.next_edit.status().reason, 'trivial_edit')
+
+                    req.start = function(_, _, complete)
+                        complete(vim.json.encode {
+                            edits = {
+                                { op = 'replace', old = '    ', new = '' },
+                                { op = 'replace', old = 'local b = 2', new = 'local b = 42' },
+                            },
+                        })
+                        return function() end
+                    end
+                    ctx.next_edit.predict()
+                    helpers.wait_until(function()
+                        return ctx.next_edit.action.is_visible()
+                    end, 500, 'real edit from mixed queue should appear')
+                    helpers.expect_equal(ctx.next_edit.status().reason, 'preview')
+                    ctx.next_edit.action.dismiss()
+                end)
+                req.start = orig_start
+                if not ok then
+                    error(err)
+                end
+            end)
+        end,
+    },
+    {
+        name = 'next-edit ux: triggers.on_insert_edit = false skips TextChangedI and InsertLeave abstains on whitespace-only edits',
+        run = function()
+            with_workspace({
+                lines = { 'local a = 1', '' },
+                cursor = { 1, 0 },
+                next_edit = {
+                    auto_trigger = true,
+                    debounce = 0,
+                    triggers = {
+                        on_edit = true,
+                        on_insert_edit = false,
+                        on_insert_leave = true,
+                        insert_leave_delay_ms = 0,
+                    },
+                },
+            }, function(ctx)
+                local calls = 0
+                local req = require 'bilayer.next_edit.request'
+                local orig_start = req.start
+                req.start = function(_, _, complete)
+                    calls = calls + 1
+                    complete(vim.json.encode { none = true })
+                    return function() end
+                end
+
+                local ok, err = pcall(function()
+                    vim.api.nvim_exec_autocmds('TextChangedI', { buffer = ctx.bufnr })
+                    vim.wait(30, function()
+                        return false
+                    end)
+                    helpers.expect_equal(calls, 0, 'TextChangedI must not trigger when on_insert_edit = false')
+
+                    -- Whitespace-only edit between InsertEnter and InsertLeave must abstain.
+                    vim.api.nvim_exec_autocmds('InsertEnter', { buffer = ctx.bufnr })
+                    vim.api.nvim_buf_set_lines(ctx.bufnr, 1, 2, false, { '    ' })
+                    vim.api.nvim_exec_autocmds('InsertLeave', { buffer = ctx.bufnr })
+                    vim.wait(30, function()
+                        return false
+                    end)
+                    helpers.expect_equal(calls, 0, 'whitespace-only InsertLeave should abstain')
+
+                    -- Real code edit between InsertEnter and InsertLeave must trigger.
+                    vim.api.nvim_exec_autocmds('InsertEnter', { buffer = ctx.bufnr })
+                    vim.api.nvim_buf_set_lines(ctx.bufnr, 1, 2, false, { 'local b = 2' })
+                    vim.api.nvim_exec_autocmds('InsertLeave', { buffer = ctx.bufnr })
+                    helpers.wait_until(function()
+                        return calls >= 1
+                    end, 500, 'real code edit on InsertLeave should trigger')
+                end)
+                req.start = orig_start
+                if not ok then
+                    error(err)
+                end
+            end)
+        end,
+    },
+    {
+        name = 'next-edit ux: hardened fast_path respects function scope, comments/strings, and existing symbols',
+        run = function()
+            with_workspace({
+                lines = {
+                    'local function first(user_id)',
+                    '    local msg = "user_id" -- keep user_id comment',
+                    '    return normalize(user_id)',
+                    'end',
+                    'local function second(user_id)',
+                    '    return audit(user_id)',
+                    'end',
+                },
+                cursor = { 1, 22 },
+            }, function(ctx)
+                local protocol = require 'bilayer.next_edit.protocol'
+                local fast_path = require 'bilayer.next_edit.fast_path'
+                local opts = require('bilayer').config.next_edit
+
+                local before_lines = vim.api.nvim_buf_get_lines(ctx.bufnr, 0, -1, false)
+                vim.api.nvim_buf_set_lines(ctx.bufnr, 0, 1, false, { 'local function first(account_id)' })
+                local snap = assert(protocol.snapshot(ctx.bufnr, opts))
+                local events = {
+                    {
+                        seq = 1,
+                        path = snap.path,
+                        representation = 'full',
+                        before_lines = before_lines,
+                        after_lines = snap.lines,
+                    },
+                }
+                local pred = assert(fast_path.predict(snap, events, opts))
+                helpers.expect_equal(pred.lines[2], '    local msg = "user_id" -- keep user_id comment')
+                helpers.expect_equal(pred.lines[3], '    return normalize(account_id)')
+                helpers.expect_equal(pred.lines[6], '    return audit(user_id)')
+
+                -- Switching an argument to an already-existing symbol must not trigger fast_path.
+                local swap_before = {
+                    'local primary_url = "a"',
+                    'local fallback_url = "b"',
+                    'send(primary_url)',
+                }
+                local swap_after = {
+                    'local primary_url = "a"',
+                    'local fallback_url = "b"',
+                    'send(fallback_url)',
+                }
+                vim.api.nvim_buf_set_lines(ctx.bufnr, 0, -1, false, swap_after)
+                local snap2 = assert(protocol.snapshot(ctx.bufnr, opts))
+                local events2 = {
+                    {
+                        seq = 2,
+                        path = snap2.path,
+                        representation = 'full',
+                        before_lines = swap_before,
+                        after_lines = swap_after,
+                    },
+                }
+                helpers.expect_equal(fast_path.predict(snap2, events2, opts), nil)
+
+                -- String literal edit must not trigger fast_path.
+                local str_before = { 'local a = { border = "rounded" }', 'local b = { border = "rounded" }' }
+                local str_after = { 'local a = { border = "none" }', 'local b = { border = "rounded" }' }
+                vim.api.nvim_buf_set_lines(ctx.bufnr, 0, -1, false, str_after)
+                local snap3 = assert(protocol.snapshot(ctx.bufnr, opts))
+                local events3 = {
+                    {
+                        seq = 3,
+                        path = snap3.path,
+                        representation = 'full',
+                        before_lines = str_before,
+                        after_lines = str_after,
+                    },
+                }
+                helpers.expect_equal(fast_path.predict(snap3, events3, opts), nil)
             end)
         end,
     },

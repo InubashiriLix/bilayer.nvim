@@ -723,7 +723,7 @@ local function repair_context(case, lines)
         }
         local namespace = vim.api.nvim_create_namespace 'bilayer_bank_context_repair'
         vim.diagnostic.set(namespace, bufnr, { diagnostic })
-        return require('bilayer.duet.context').build(bufnr, { diagnostic = diagnostic }).diagnostics
+        return require('bilayer.interweave.context').build(bufnr, { diagnostic = diagnostic }).diagnostics
     end)
     vim.api.nvim_buf_delete(bufnr, { force = true })
     if not ok then

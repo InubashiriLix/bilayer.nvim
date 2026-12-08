@@ -7,23 +7,35 @@
 
 ---@class bilayer.NextEditTriggersConfig
 ---@field on_edit boolean
+---@field on_insert_edit boolean
 ---@field on_insert_leave boolean
+---@field insert_leave_delay_ms integer
 ---@field after_fim_accept boolean
 ---@field on_diagnostic boolean
 ---@field diagnostic_cooldown_ms integer
+---@field include_diagnostics boolean
+---@field max_diagnostics integer
 
 ---@class bilayer.NextEditKeymapConfig
 ---@field accept_or_jump string|false
 ---@field jump string|false
 ---@field apply string|false
+---@field next_hunk string|false
+---@field prev_hunk string|false
+---@field apply_all string|false
 ---@field dismiss string|false
+---@field dismiss_all string|false
 ---@field predict string|false
 ---@field share_virtualtext_accept boolean
+---@field share_virtualtext_dismiss boolean
 
 ---@class bilayer.NextEditSignConfig
+---@field reserve_column? boolean
 ---@field enable boolean
 ---@field text string
 ---@field hl_group string
+---@field queued_text string
+---@field queued_hl_group string
 ---@field priority integer
 
 ---@class bilayer.NextEditJumpCueConfig
@@ -56,18 +68,30 @@
 ---@class bilayer.NextEditSmartAbstainConfig
 ---@field enable boolean
 ---@field skip_comment_only boolean
+---@field require_signal_on_idle boolean
 ---@field dismiss_backoff_ms integer
 ---@field max_backoff_ms integer
+
+---@class bilayer.NextEditInlineActivityConfig
+---@field enable boolean
+---@field delay_ms integer
 
 ---@class bilayer.NextEditUIConfig
 ---@field hunk_queue boolean
 ---@field inline_diff boolean
+---@field inline_activity bilayer.NextEditInlineActivityConfig
 ---@field sign bilayer.NextEditSignConfig
 ---@field jump_cue bilayer.NextEditJumpCueConfig
 ---@field cross_file_box bilayer.NextEditCrossFileBoxConfig
 
+---@class bilayer.NextEditFastPathConfig
+---@field enable boolean
+---@field rename_propagation boolean
+---@field min_ident_len integer
+
 ---@class bilayer.NextEditConfig
 ---@field enable boolean
+---@field engine 'auto' | 'rust' | 'lua'
 ---@field auto_trigger boolean
 ---@field debounce integer
 ---@field timeout_ms integer
@@ -80,9 +104,12 @@
 ---@field root? string
 ---@field enable_predicates (fun(bufnr: integer): boolean)[]
 ---@field cross_file bilayer.NextEditCrossFileConfig
+---@field fast_path bilayer.NextEditFastPathConfig
 ---@field tolerant_stale boolean
+---@field adaptive_tuning boolean
 ---@field context_window bilayer.NextEditContextWindowConfig
 ---@field smart_abstain bilayer.NextEditSmartAbstainConfig
+---@field situation bilayer.NextEditSituationConfig
 ---@field triggers bilayer.NextEditTriggersConfig
 ---@field keymap bilayer.NextEditKeymapConfig
 ---@field ui bilayer.NextEditUIConfig
@@ -92,13 +119,14 @@
 ---@field working_set table
 ---@field provider table
 ---@field stream boolean
----@field prompt_variant? 'grounded_v1'
+---@field prompt_variant? 'grounded_v1' | 'proactive_v1'
 local M = {
     enable = false,
+    engine = 'auto',
     auto_trigger = false,
     debounce = 600,
     timeout_ms = 6000,
-    max_edits = 3,
+    max_edits = 6,
     max_changed_lines = 80,
     max_buffer_chars = 262144,
     max_response_chars = 64000,
@@ -113,7 +141,13 @@ local M = {
         lsp_max_items = 3,
         lsp_max_chars = 2400,
     },
+    fast_path = {
+        enable = true,
+        rename_propagation = true,
+        min_ident_len = 3,
+    },
     tolerant_stale = true,
+    adaptive_tuning = true,
     context_window = {
         enable = false,
         lines_before = 60,
@@ -123,31 +157,60 @@ local M = {
     smart_abstain = {
         enable = true,
         skip_comment_only = true,
+        require_signal_on_idle = true,
         dismiss_backoff_ms = 2000,
         max_backoff_ms = 8000,
     },
+    situation = {
+        enable = true,
+        -- The insert-leave fast trigger fires 60 ms after the escape, so this has to stay under it.
+        min_idle_ms = 40,
+        scroll_settle_ms = 250,
+        undo_settle_ms = 300,
+        paste_settle_ms = 400,
+        max_per_minute = 8,
+        backoff = {
+            base_ms = 2000,
+            max_ms = 30000,
+        },
+    },
     triggers = {
         on_edit = true,
+        on_insert_edit = true,
         on_insert_leave = true,
+        insert_leave_delay_ms = 60,
         after_fim_accept = true,
         on_diagnostic = false,
         diagnostic_cooldown_ms = 2500,
+        include_diagnostics = true,
+        max_diagnostics = 8,
     },
     keymap = {
         accept_or_jump = '<A-a>',
         jump = false,
         apply = false,
+        next_hunk = false,
+        prev_hunk = false,
+        apply_all = false,
         dismiss = '<A-x>',
+        dismiss_all = false,
         predict = false,
         share_virtualtext_accept = false,
+        share_virtualtext_dismiss = false,
     },
     ui = {
         hunk_queue = true,
         inline_diff = true,
+        inline_activity = {
+            enable = true,
+            delay_ms = 250,
+        },
         sign = {
             enable = true,
             text = '✦',
             hl_group = 'BilayerNextEditSign',
+            queued_text = '✧',
+            queued_hl_group = 'BilayerNextEditQueuedSign',
             priority = 20,
         },
         jump_cue = {

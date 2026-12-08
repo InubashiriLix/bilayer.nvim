@@ -477,10 +477,10 @@ When none or several runs qualify, the harness does not compute a delta.
 
 ## Repair benchmark
 
-`bench/repair.lua` measures whether the diagnostics block in the duet repair
+`bench/repair.lua` measures whether the diagnostics block in the interweave repair
 prompt helps a model fix broken Rust code. Every case runs twice:
 
-- `repair` sends the prompt `:Bilayer duet repair` builds, which starts with the
+- `repair` sends the prompt `:Bilayer interweave repair` builds, which starts with the
   diagnostics block.
 - `control` sends the same messages with the diagnostics block removed.
 

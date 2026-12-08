@@ -127,6 +127,9 @@ local internal = {
     -- Where the answer on screen or on its way was asked for.
     ---@type { bufnr: integer, row: integer }?
     request_position = nil,
+    fim_focus = false,
+    ---@type integer?
+    fim_focus_bufnr = nil,
 }
 
 -- Whether the editor is taking insert input right now, which is the only time
@@ -483,9 +486,87 @@ local function set_list_keymaps()
 end
 
 local function clear_list_keymaps()
+    if internal.fim_focus then
+        return
+    end
     for _, key in ipairs { '<C-n>', '<C-p>' } do
         pcall(vim.keymap.del, 'i', key, { buffer = true })
     end
+end
+
+local function emit_focus_changed()
+    pcall(api.nvim_exec_autocmds, 'User', {
+        pattern = 'BilayerFocusChanged',
+        modeline = false,
+    })
+end
+
+local function clear_fim_focus()
+    if not internal.fim_focus and not internal.fim_focus_bufnr then
+        return
+    end
+    local bufnr = internal.fim_focus_bufnr
+    internal.fim_focus = false
+    internal.fim_focus_bufnr = nil
+    if bufnr and api.nvim_buf_is_valid(bufnr) then
+        for _, key in ipairs { '<C-n>', '<C-p>' } do
+            pcall(vim.keymap.del, 'i', key, { buffer = bufnr })
+        end
+    end
+    emit_focus_changed()
+end
+
+---@param direction 'next' | 'prev'
+local function focus_step(direction)
+    local ctx = get_ctx()
+    local has_fim = action.is_visible() or (ctx.suggestions ~= nil and #ctx.suggestions > 0)
+    if has_fim then
+        action[direction]()
+        return
+    end
+    local ne_cfg = require('bilayer').config.next_edit
+    if ne_cfg and ne_cfg.enable then
+        local next_edit = require 'bilayer.next_edit'
+        if next_edit.action.is_visible() then
+            if direction == 'next' then
+                next_edit.action.next_hunk()
+            else
+                next_edit.action.prev_hunk()
+            end
+            return
+        end
+    end
+    action[direction]()
+end
+
+---@param enabled boolean
+local function set_fim_focus(enabled)
+    if not enabled then
+        clear_fim_focus()
+        return
+    end
+    local ok, blink = pcall(require, 'blink.cmp')
+    if ok and type(blink.hide) == 'function' then
+        pcall(blink.hide)
+    end
+    local bufnr = api.nvim_get_current_buf()
+    if
+        internal.fim_focus_bufnr
+        and internal.fim_focus_bufnr ~= bufnr
+        and api.nvim_buf_is_valid(internal.fim_focus_bufnr)
+    then
+        for _, key in ipairs { '<C-n>', '<C-p>' } do
+            pcall(vim.keymap.del, 'i', key, { buffer = internal.fim_focus_bufnr })
+        end
+    end
+    internal.fim_focus = true
+    internal.fim_focus_bufnr = bufnr
+    for key, dir in pairs { ['<C-n>'] = 'next', ['<C-p>'] = 'prev' } do
+        vim.keymap.set('i', key, function()
+            focus_step(dir)
+        end, { buffer = bufnr, silent = true, desc = '[bilayer.virtualtext] FIM focus ' .. dir })
+    end
+    emit_focus_changed()
 end
 
 local function hide_candidates()
@@ -576,11 +657,11 @@ end
 
 ---Whether a repair preview is already naming its keys on screen.
 ---
----The duet module is only loaded when duet is in use, and without it no
+---The interweave module is only loaded when interweave is in use, and without it no
 ---preview can be on screen.
 ---@return boolean
 local function repair_keys_shown()
-    local preview = package.loaded['bilayer.duet.preview']
+    local preview = package.loaded['bilayer.interweave.preview']
     if type(preview) ~= 'table' or type(preview.key_box_visible) ~= 'function' then
         return false
     end
@@ -849,7 +930,7 @@ end
 ---the repair command takes.
 ---@return boolean
 local function repair_wanted()
-    local repair = require('bilayer').config.duet.repair
+    local repair = require('bilayer').config.interweave.repair
 
     if not repair or not repair.enable or not repair.key_hint or type(repair.keymap) ~= 'string' then
         return false
@@ -1159,7 +1240,7 @@ local function update_preview(ctx)
     -- reaches it while the cursor is still where the problem is. A key that
     -- starts with a character people type is bound in normal mode only, so it
     -- is named together with the Escape that gets there.
-    local repair_keymap = config.duet.repair.keymap
+    local repair_keymap = config.interweave.repair.keymap
     if repair_wanted() and type(repair_keymap) == 'string' then
         local key_text = utils.starts_with_typed_char(repair_keymap) and ('Esc %s'):format(repair_keymap)
             or repair_keymap
@@ -1979,15 +2060,34 @@ function action.toggle_auto_trigger()
     )
 end
 
+---Whether Insert-mode <C-n>/<C-p> focus is currently locked onto FIM.
+---@return boolean
+function action.is_fim_focused()
+    return internal.fim_focus == true
+end
+
+---Set Insert-mode <C-n>/<C-p> focus to FIM (`true`) or restore completion menu (`false`).
+---@param enabled boolean
+function action.set_fim_focus(enabled)
+    set_fim_focus(enabled == true)
+end
+
+---Toggle Insert-mode <C-n>/<C-p> focus between completion menu and FIM.
+function action.toggle_focus()
+    set_fim_focus(not internal.fim_focus)
+end
+
 M.action = action
 
 local autocmd = {}
 
 function autocmd.on_insert_leave()
+    clear_fim_focus()
     cleanup()
 end
 
 function autocmd.on_buf_leave()
+    clear_fim_focus()
     -- The answer was asked for in the buffer that is being left.
     if vim.fn.mode():match '^[iR]' then
         autocmd.on_insert_leave()
@@ -2256,22 +2356,28 @@ end
 ---visible, or optionally passes `lhs` through to Neovim when hidden.
 ---@param lhs string
 ---@param fn function
----@param allow_next_edit? boolean
+---@param next_edit_action? 'accept' | 'dismiss'
 ---@return fun(): string
-local function make_guarded_keymap(lhs, fn, allow_next_edit)
+local function make_guarded_keymap(lhs, fn, next_edit_action)
     local fallback = api.nvim_replace_termcodes(lhs, true, true, true)
     return function()
         if action.is_visible() then
             vim.schedule(fn)
             return ''
         end
-        if allow_next_edit then
+        if next_edit_action then
             local ne_cfg = require('bilayer').config.next_edit
-            if ne_cfg and ne_cfg.enable and ne_cfg.keymap and ne_cfg.keymap.share_virtualtext_accept then
+            local share_flag = next_edit_action == 'accept' and 'share_virtualtext_accept'
+                or 'share_virtualtext_dismiss'
+            if ne_cfg and ne_cfg.enable and ne_cfg.keymap and ne_cfg.keymap[share_flag] then
                 local next_edit = require 'bilayer.next_edit'
                 if next_edit.action.is_visible() then
                     vim.schedule(function()
-                        next_edit.action.accept_or_jump()
+                        if next_edit_action == 'accept' then
+                            next_edit.action.accept_or_jump()
+                        else
+                            next_edit.action.dismiss()
+                        end
                     end)
                     return ''
                 end
@@ -2286,7 +2392,7 @@ end
 
 local function set_keymaps(keymap)
     if keymap.accept then
-        vim.keymap.set('i', keymap.accept, make_guarded_keymap(keymap.accept, action.accept, true), {
+        vim.keymap.set('i', keymap.accept, make_guarded_keymap(keymap.accept, action.accept, 'accept'), {
             desc = '[bilayer.virtualtext] accept suggestion',
             expr = true,
             silent = true,
@@ -2332,9 +2438,16 @@ local function set_keymaps(keymap)
     end
 
     if keymap.dismiss then
-        vim.keymap.set('i', keymap.dismiss, make_guarded_keymap(keymap.dismiss, action.dismiss), {
+        vim.keymap.set('i', keymap.dismiss, make_guarded_keymap(keymap.dismiss, action.dismiss, 'dismiss'), {
             desc = '[bilayer.virtualtext] dismiss suggestion',
             expr = true,
+            silent = true,
+        })
+    end
+
+    if type(keymap.toggle_focus) == 'string' and keymap.toggle_focus ~= '' then
+        vim.keymap.set('i', keymap.toggle_focus, action.toggle_focus, {
+            desc = '[bilayer.virtualtext] toggle <C-n>/<C-p> focus',
             silent = true,
         })
     end

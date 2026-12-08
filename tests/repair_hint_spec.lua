@@ -59,7 +59,7 @@ local function setup(overrides)
         -- the backend sent, so they switch it off.
         before_cursor_filter_length = 0,
         after_cursor_filter_length = 0,
-        duet = {
+        interweave = {
             repair = { keymap = '<leader>ar' },
         },
         virtualtext = {
@@ -145,7 +145,7 @@ return {
         name = 'a key that also works in insert mode is named without an Escape',
         run = function()
             local module, backend = setup {
-                duet = { repair = { keymap = '<A-r>' } },
+                interweave = { repair = { keymap = '<A-r>' } },
             }
             local bufnr = helpers.create_buffer({ 'def add(a, b):', '    ' }, { 2, 4 })
 
@@ -177,7 +177,7 @@ return {
         name = 'no key is named when the repair keymap is off',
         run = function()
             local module, backend = setup {
-                duet = { repair = { keymap = false } },
+                interweave = { repair = { keymap = false } },
             }
             local bufnr = helpers.create_buffer({ 'def add(a, b):', '    ' }, { 2, 4 })
 

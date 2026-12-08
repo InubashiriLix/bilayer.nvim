@@ -39,12 +39,12 @@
   - [`Bilayer change_preset`](#bilayer-change_preset)
   - [`Bilayer blink`, `Bilayer cmp`](#bilayer-blink-bilayer-cmp)
   - [`Bilayer virtualtext`](#bilayer-virtualtext)
-  - [`Bilayer duet`](#bilayer-duet)
+  - [`Bilayer interweave`](#bilayer-interweave)
   - [`Bilayer next_edit`](#bilayer-next_edit)
   - [`Bilayer lsp`](#bilayer-lsp)
   - [`Bilayer stats`](#bilayer-stats)
 - [Next Edit (Opt-in)](#next-edit-opt-in)
-- [Duet (Next Edit Prediction)](#duet-next-edit-prediction)
+- [Interweave (Next Edit Prediction)](#interweave-next-edit-prediction)
   - [Auto Trigger](#auto-trigger)
   - [Recent Edits](#recent-edits)
   - [Repairing Diagnostics](#repairing-diagnostics)
@@ -52,12 +52,12 @@
   - [Default Config](#default-config)
 - [API](#api)
   - [Virtual Text](#virtual-text)
-  - [Duet](#duet)
+  - [Interweave](#interweave)
   - [Next Edit](#next-edit)
   - [Lualine](#lualine)
   - [Bilayer Event](#bilayer-event)
     - [Standard Completion Events](#standard-completion-events)
-    - [Duet Events](#duet-events)
+    - [Interweave Events](#interweave-events)
     - [Event Data](#event-data)
 - [FAQ](#faq)
   - [Customize `cmp` ui for source icon and kind icon](#customize-cmp-ui-for-source-icon-and-kind-icon)
@@ -193,7 +193,7 @@ The harness, the case bank, and every raw result file are in
 - When your typed text matches the start of a suggestion, Bilayer keeps the
   completion in sync of your typed text rather than discarding it, to reduce
   unnecessary LLM requests and conserving resources.
-- Support experimental next-edit prediction through `Bilayer duet`, plus an
+- Support experimental next-edit prediction through `Bilayer interweave`, plus an
   opt-in `Bilayer next_edit` mode with bounded current-file edits and the same
   preview and accept keys. Existing FIM completion remains available.
 
@@ -211,7 +211,7 @@ The harness, the case bank, and every raw result file are in
 
 https://github.com/user-attachments/assets/e0c4f2bd-0361-45b4-8eb4-0f49356bd7d9
 
-**With duet (next-edit prediction)**:
+**With interweave (next-edit prediction)**:
 
 https://github.com/user-attachments/assets/b98699d5-b81d-4061-a1b3-d6f581c6b9b0
 
@@ -1188,14 +1188,14 @@ You need to set the field `provider` in the config, the default provider is
 ```lua
 require('bilayer').setup {
     provider = 'gemini',
-    duet = {
+    interweave = {
         provider = 'openai',
     },
 }
 ```
 
-These settings are for inline completion. Duet (next-edit prediction) has its
-own `duet.provider` and `duet.provider_options`, and you need to configure them
+These settings are for inline completion. Interweave (next-edit prediction) has its
+own `interweave.provider` and `interweave.provider_options`, and you need to configure them
 separately. The options and the way to configure them are the same, so the
 provider sections below apply to both.
 
@@ -1730,19 +1730,19 @@ Enable or disable the automatic display of `virtual-text` completion in the
 Example usage: `Bilayer virtualtext toggle`, `Bilayer virtualtext enable`,
 `Bilayer virtualtext disable`.
 
-## `Bilayer duet`
+## `Bilayer interweave`
 
-The Bilayer duet command provides next-edit prediction controls:
+The Bilayer interweave command provides next-edit prediction controls:
 
-- `:Bilayer duet predict`: Request an NES prediction for the current editable
+- `:Bilayer interweave predict`: Request an NES prediction for the current editable
   region and show it as a preview.
-- `:Bilayer duet repair`: Request a prediction that fixes the error or warning
+- `:Bilayer interweave repair`: Request a prediction that fixes the error or warning
   diagnostic on the cursor line, or the nearest one in the buffer.
-- `:Bilayer duet apply`: Apply the current duet prediction.
-- `:Bilayer duet dismiss`: Dismiss the current duet prediction preview.
-- `:Bilayer duet enable`: Enable automatic duet prediction in the **current buffer**.
-- `:Bilayer duet disable`: Disable automatic duet prediction in the **current buffer**.
-- `:Bilayer duet toggle`: Toggle automatic duet prediction in the **current buffer**.
+- `:Bilayer interweave apply`: Apply the current interweave prediction.
+- `:Bilayer interweave dismiss`: Dismiss the current interweave prediction preview.
+- `:Bilayer interweave enable`: Enable automatic interweave prediction in the **current buffer**.
+- `:Bilayer interweave disable`: Disable automatic interweave prediction in the **current buffer**.
+- `:Bilayer interweave toggle`: Toggle automatic interweave prediction in the **current buffer**.
 
 ## `Bilayer next_edit`
 
@@ -1753,12 +1753,36 @@ These commands require `require('bilayer').setup()` and a configured
 - `:Bilayer next_edit predict`: Request a preview for the current file, if enabled.
 - `:Bilayer next_edit jump`: Jump to a remote same-file hunk or open the predicted cross-file target and preview it.
 - `:Bilayer next_edit accept_or_jump`: Two-step action: jump when far away or cross-file, apply when at the target.
-- `:Bilayer next_edit apply`: Accept the shared duet preview after validation.
+- `:Bilayer next_edit apply`: Accept the shared interweave preview after validation.
 - `:Bilayer next_edit dismiss`: Cancel pending next-edit work and dismiss the shared preview or cross-file box.
 - `:Bilayer next_edit disable`: Cancel next-edit, dismiss the preview, and reset its history.
 
-Apply and dismiss share the duet actions and keys. They act on the current
-shared preview, not a separate next-edit window. Unlike `Bilayer duet enable`,
+### Situation gates
+
+Next Edit stays quiet while you are busy elsewhere. `next_edit.situation`
+controls when it may request or show a suggestion:
+
+| Key | Default | Meaning |
+|---|---:|---|
+| `enable` | `true` | Turn the gates off entirely. |
+| `min_idle_ms` | `40` | Wait this long after a key press. |
+| `scroll_settle_ms` | `250` | Wait this long after a scroll or an insert-mode motion. |
+| `undo_settle_ms` | `300` | Wait this long after an undo. |
+| `paste_settle_ms` | `400` | Wait this long after a yank or a paste. |
+| `max_per_minute` | `8` | Most suggestions shown per minute. |
+| `backoff` | `{ base_ms = 2000, max_ms = 30000 }` | Delay after a dismissed suggestion; it doubles each time. |
+
+It also holds while a macro is being recorded, the completion menu is open,
+the command-line window is open, the buffer cannot be edited, the buffer is
+special, or the window is in diff mode. `:Bilayer status` counts how often each
+reason fired, and the benchmark records a hold as `gate_situation_<reason>`.
+
+`next_edit.ui.sign.reserve_column` (default `true`) reserves one sign column
+before the first Next Edit preview, so the text does not shift sideways when
+the gutter marker appears. Set it to `false` to leave `signcolumn` alone.
+
+Apply and dismiss share the interweave actions and keys. They act on the current
+shared preview, not a separate next-edit window. Unlike `Bilayer interweave enable`,
 `Bilayer next_edit enable` enables the feature, not per-buffer auto-triggering.
 See [Next Edit](#next-edit-opt-in) for setup and limits.
 
@@ -1787,7 +1811,7 @@ Inspect or reset session telemetry and estimated spending:
 Next-edit predicts a small follow-up edit from the current file, actual recent
 before/after changes, and bounded supporting context. It is disabled by default
 (`next_edit.enable = false`), with ordinary automatic triggering off
-(`next_edit.auto_trigger = false`). It uses the existing duet preview and
+(`next_edit.auto_trigger = false`). It uses the existing interweave preview and
 requires explicit acceptance. It does not replace FIM completion.
 
 Prerequisites: Bilayer installed, Neovim with `vim.system` and `vim.fs.root`,
@@ -1841,12 +1865,12 @@ require('bilayer').setup {
             -- Or route to a local CLI agent: transport = 'cli', preset = 'gemini' | 'opencode' | 'codex'
         },
     },
-    duet = {
+    interweave = {
         preview = {
             keymap = { apply = '<A-a>', dismiss = '<A-x>' },
         },
         repair = {
-            -- Optional provider override just for :Bilayer duet repair (e.g. 'cli')
+            -- Optional provider override just for :Bilayer interweave repair (e.g. 'cli')
             provider = nil,
         },
         provider_options = {
@@ -1860,14 +1884,14 @@ vim.keymap.set('n', '<leader>np', '<cmd>Bilayer next_edit predict<cr>',
 ```
 
 `next_edit.provider` is a separate table, not a provider name. It does not use
-`provider_options`, `duet.provider`, or your FIM `/completions` endpoint. The
+`provider_options`, `interweave.provider`, or your FIM `/completions` endpoint. The
 example selects an API model; it is not a measured quality recommendation.
 
 Open a named, modifiable project file, make an edit, then run
-`:Bilayer next_edit predict`. Review the duet preview and use `<A-a>` or
+`:Bilayer next_edit predict`. Review the interweave preview and use `<A-a>` or
 `:Bilayer next_edit apply` to accept it, or `<A-x>` or
-`:Bilayer next_edit dismiss` to reject it. Existing duet accept mappings work
-unchanged. If `duet.preview.keymap` is unset, it uses
+`:Bilayer next_edit dismiss` to reject it. Existing interweave accept mappings work
+unchanged. If `interweave.preview.keymap` is unset, it uses
 `virtualtext.keymap.accept` and `virtualtext.keymap.dismiss` when configured.
 
 Accepting a next-edit preview queues another prediction after the debounce
@@ -1946,39 +1970,39 @@ wiring, and full-bank offline oracle replay checks pass. These checks do not
 measure prediction quality or improvement over FIM. Paid benchmark process
 starts remain **0/20** at this checkpoint.
 
-# Duet (Next Edit Prediction)
+# Interweave (Next Edit Prediction)
 
-`Bilayer duet` is Bilayer's highly experimental next-edit prediction (NES)
+`Bilayer interweave` is Bilayer's highly experimental next-edit prediction (NES)
 feature.
 
-Basic usage is manual. Bind the duet commands to your preferred keymaps, then:
+Basic usage is manual. Bind the interweave commands to your preferred keymaps, then:
 
-1. Trigger `:Bilayer duet predict` to request a prediction for the current edit.
+1. Trigger `:Bilayer interweave predict` to request a prediction for the current edit.
 2. Review the preview rendered in the buffer.
-3. Apply it with `:Bilayer duet apply` or discard it with
-   `:Bilayer duet dismiss`.
+3. Apply it with `:Bilayer interweave apply` or discard it with
+   `:Bilayer interweave dismiss`.
 
 Example keymaps:
 
 ```lua
-vim.keymap.set('n', '<leader>mp', '<cmd>Bilayer duet predict<cr>', { desc = 'Bilayer duet predict' })
-vim.keymap.set('n', '<leader>ma', '<cmd>Bilayer duet apply<cr>', { desc = 'Bilayer duet apply' })
-vim.keymap.set('n', '<leader>md', '<cmd>Bilayer duet dismiss<cr>', { desc = 'Bilayer duet dismiss' })
-vim.keymap.set('i', '<A-z>', '<cmd>Bilayer duet predict<cr>', { desc = 'Bilayer duet predict' })
-vim.keymap.set('i', '<A-a>', '<cmd>Bilayer duet apply<cr>', { desc = 'Bilayer duet apply' })
-vim.keymap.set('i', '<A-x>', '<cmd>Bilayer duet dismiss<cr>', { desc = 'Bilayer duet dismiss' })
+vim.keymap.set('n', '<leader>mp', '<cmd>Bilayer interweave predict<cr>', { desc = 'Bilayer interweave predict' })
+vim.keymap.set('n', '<leader>ma', '<cmd>Bilayer interweave apply<cr>', { desc = 'Bilayer interweave apply' })
+vim.keymap.set('n', '<leader>md', '<cmd>Bilayer interweave dismiss<cr>', { desc = 'Bilayer interweave dismiss' })
+vim.keymap.set('i', '<A-z>', '<cmd>Bilayer interweave predict<cr>', { desc = 'Bilayer interweave predict' })
+vim.keymap.set('i', '<A-a>', '<cmd>Bilayer interweave apply<cr>', { desc = 'Bilayer interweave apply' })
+vim.keymap.set('i', '<A-x>', '<cmd>Bilayer interweave dismiss<cr>', { desc = 'Bilayer interweave dismiss' })
 ```
 
 The recommended model at the moment is `gemini-3-flash-preview`.
 
-The duet provider and its options are separate from the top-level `provider`
+The interweave provider and its options are separate from the top-level `provider`
 and `provider_options` used by inline completion. You need to configure them
 separately. The options and the way to configure them are the same; see the
 [Providers](#providers) section for details.
 
 ```lua
 require('bilayer').setup {
-    duet = {
+    interweave = {
         provider = 'gemini',
         provider_options = {
             gemini = {
@@ -2019,8 +2043,8 @@ It is recommended to configure the thinking levels of the models; refer to the
 [provider sections](#providers) for guidance on managing thinking settings for
 each provider.
 
-Avoid setting a small `max_tokens` or `max_completion_tokens` limit for duet
-requests. Duet expects the model to return the complete rewritten editable
+Avoid setting a small `max_tokens` or `max_completion_tokens` limit for interweave
+requests. Interweave expects the model to return the complete rewritten editable
 region, including the cursor marker; if the response is truncated, the parser
 will reject it. Leave the limit unset when the provider allows that, or set it
 large enough to cover the full rewritten region.
@@ -2029,7 +2053,7 @@ large enough to cover the full rewritten region.
 
 ```lua
 require('bilayer').setup {
-    duet = {
+    interweave = {
         auto_trigger = {
             auto_trigger_ft = { 'lua', 'python' },
         },
@@ -2053,16 +2077,16 @@ auto_trigger = {
 },
 ```
 
-**Example: inline completion in insert mode, duet prediction in normal mode**
+**Example: inline completion in insert mode, interweave prediction in normal mode**
 
 ```lua
 require('bilayer').setup {
-    duet = {
+    interweave = {
         auto_trigger = {
             auto_trigger_ft = { 'lua', 'python' },
             enable_predicates = {
                 function()
-                    -- Fire duet prediction only in normal mode; inline
+                    -- Fire interweave prediction only in normal mode; inline
                     -- completion happens in insert mode.
                     return vim.fn.mode() == 'n'
                 end,
@@ -2074,12 +2098,12 @@ require('bilayer').setup {
 
 ## Recent Edits
 
-Duet silently records your recent edits in the background and includes them in
+Interweave silently records your recent edits in the background and includes them in
 the prompt, providing the model with the signal needed to predict the next
 edit: what you just changed. `recent_edits.enabled` controls when the recorder
 runs:
 
-- `'lazy'` (default): recording starts at your first duet prediction, so users
+- `'lazy'` (default): recording starts at your first interweave prediction, so users
 who only use inline completion runs no background overhead. Edits made before
 the first prediction are not recorded, so the first prediction of a session has
 an empty edit history.
@@ -2109,23 +2133,23 @@ recent_edits = {
 
 ## Repairing Diagnostics
 
-`:Bilayer duet repair` asks the duet provider to fix a diagnostic. It picks the
+`:Bilayer interweave repair` asks the interweave provider to fix a diagnostic. It picks the
 error or warning diagnostic on the cursor line, or the nearest one in the
 buffer when the cursor line has none. The editable region then covers the
 diagnostic plus `repair.context_lines` lines above and below it, and the prompt
 lists up to `repair.max_diagnostics` problems and asks the model to fix them.
 
-Repair makes a normal duet prediction, so the result appears in the same
-preview. Apply it with `:Bilayer duet apply` or discard it with
-`:Bilayer duet dismiss`.
+Repair makes a normal interweave prediction, so the result appears in the same
+preview. Apply it with `:Bilayer interweave apply` or discard it with
+`:Bilayer interweave dismiss`.
 
 The `repair` options and their defaults are:
 
-- `enable` (`true`): Turn `:Bilayer duet repair` on or off.
+- `enable` (`true`): Turn `:Bilayer interweave repair` on or off.
 - `context_lines` (`10`): Number of lines above and below the diagnostic
   included in the editable region.
 - `max_diagnostics` (`5`): Maximum number of problems named in the prompt.
-- `hint` (`true`): Let `require('bilayer.duet').hint()` report the number of
+- `hint` (`true`): Let `require('bilayer.interweave').hint()` report the number of
   error and warning diagnostics in the buffer.
 - `key_hint` (`true`): Name the repair key at the end of a suggestion that is
   shown on a line with an error or warning.
@@ -2140,7 +2164,7 @@ mapping follows.
 
 ```lua
 require('bilayer').setup {
-    duet = {
+    interweave = {
         repair = {
             keymap = '<A-r>',
         },
@@ -2154,13 +2178,13 @@ accept hint. A key that is bound in normal mode only is named after `Esc `,
 which is what presses it from insert mode. `repair.key_hint = false` leaves the
 hint out.
 
-For a statusline, call `require('bilayer.duet').hint()` after setup. It returns
+For a statusline, call `require('bilayer.interweave').hint()` after setup. It returns
 an empty string when repair is disabled, `repair.hint` is `false`, or the
 buffer has no error or warning diagnostics. Otherwise it returns a count such
 as `2 errors`. To show it in the statusline:
 
 ```lua
-vim.o.statusline = "%{%v:lua.require'bilayer.duet'.hint()%}"
+vim.o.statusline = "%{%v:lua.require'bilayer.interweave'.hint()%}"
 ```
 
 ## TODO
@@ -2168,19 +2192,19 @@ vim.o.statusline = "%{%v:lua.require'bilayer.duet'.hint()%}"
 - [x] Implement a proper diff mechanism to include recent edit changes in prompts.
 - [ ] Add support for specialized NES models (Zeta, Sweep).
 - [ ] Integrate with Inception's hosted API.
-- [x] Implement automatically triggered duet prediction.
+- [x] Implement automatically triggered interweave prediction.
 
 ## Default Config
 
 ```lua
 require('bilayer').setup {
-    duet = {
-        provider = 'gemini', -- Provider used by `:Bilayer duet predict`; separate from the top-level `provider`.
-        request_timeout = 15, -- Timeout in seconds for a single duet request.
+    interweave = {
+        provider = 'gemini', -- Provider used by `:Bilayer interweave predict`; separate from the top-level `provider`.
+        request_timeout = 15, -- Timeout in seconds for a single interweave request.
         auto_trigger = {
             debounce = 600, -- Milliseconds of idle after a text change before an automatic prediction fires.
             flush_timeout = 50, -- Max milliseconds an automatic prediction waits for in-flight recent-edit diffs; smaller than recent_edits.flush_timeout (used by manual prediction) so automatic triggering never stalls the editor for long.
-            auto_trigger_ft = {}, -- Filetypes where automatic duet prediction is enabled; an empty list disables automatic prediction.
+            auto_trigger_ft = {}, -- Filetypes where automatic interweave prediction is enabled; an empty list disables automatic prediction.
             auto_trigger_ignore_ft = {}, -- Filetypes excluded from automatic prediction, useful when auto_trigger_ft = { '*' }.
             enable_predicates = {}, -- Predicates run before an automatic prediction fires; a prediction is made only while all of them return true.
         },
@@ -2195,7 +2219,7 @@ require('bilayer').setup {
             context_ratio = 0.75, -- Ratio of non-editable context before vs. after the editable region when truncation is needed.
         },
         recent_edits = {
-            enabled = 'lazy', -- 'lazy' starts the recorder on the first duet prediction, true starts it at plugin setup, false disables it entirely
+            enabled = 'lazy', -- 'lazy' starts the recorder on the first interweave prediction, true starts it at plugin setup, false disables it entirely
             debounce = 1500, -- Milliseconds of typing pause before an edit burst is recorded as one event.
             max_events = 15, -- Maximum number of edit events kept across all buffers.
             max_total_chars = 8000, -- Total character budget of the formatted edit history sent in prompts.
@@ -2207,10 +2231,10 @@ require('bilayer').setup {
             enable_predicates = { ... }, -- Per-buffer predicates called with a buffer number; a buffer is tracked only while all return true. Defaults to rejecting dotenv files (.env, .env.*); overriding replaces that default.
         },
         repair = {
-            enable = true, -- Enable `:Bilayer duet repair`.
+            enable = true, -- Enable `:Bilayer interweave repair`.
             context_lines = 10, -- Lines above and below the diagnostic included in the editable region.
             max_diagnostics = 5, -- Maximum number of problems named in the repair prompt.
-            hint = true, -- Report error and warning counts from `require('bilayer.duet').hint()`.
+            hint = true, -- Report error and warning counts from `require('bilayer.interweave').hint()`.
             key_hint = true, -- Name the repair key at the end of a suggestion on a line with a problem.
             keymap = false, -- Key bound to the repair when set to a string; keys that start with a typed character are bound in normal mode only.
         },
@@ -2224,10 +2248,10 @@ require('bilayer').setup {
         },
         provider_options = {
             openai = {
-                model = 'gpt-5.6-luna', -- Default OpenAI model for duet requests.
+                model = 'gpt-5.6-luna', -- Default OpenAI model for interweave requests.
                 api_key = 'OPENAI_API_KEY', -- Environment variable name, or a function that returns the API key.
                 end_point = 'https://api.openai.com/v1/chat/completions', -- OpenAI chat completions endpoint.
-                system = { ... }, -- Duet system prompt config; keep the default unless you need a custom rewrite prompt.
+                system = { ... }, -- Interweave system prompt config; keep the default unless you need a custom rewrite prompt.
                 few_shots = { ... }, -- Example user/assistant turns used to steer the rewrite.
                 chat_input = { ... }, -- Template that serializes editable and non-editable buffer regions.
                 optional = {}, -- Extra request body fields passed through to the OpenAI API.
@@ -2245,7 +2269,7 @@ require('bilayer').setup {
                 transform = {},
             },
             gemini = {
-                model = 'gemini-3-flash-preview', -- Recommended duet model at the moment.
+                model = 'gemini-3-flash-preview', -- Recommended interweave model at the moment.
                 api_key = 'GEMINI_API_KEY',
                 end_point = 'https://generativelanguage.googleapis.com/v1beta/models',
                 system = { ... },
@@ -2336,25 +2360,25 @@ the list off.
 An answer is listed by its first line. Taking one with `action.accept` replaces what is
 shown and keeps the other answers in the list.
 
-## Duet
+## Interweave
 
-The duet module provides functions to programmatically control duet prediction:
+The interweave module provides functions to programmatically control interweave prediction:
 
 ```lua
 {
-    require('bilayer.duet').action.predict,
-    require('bilayer.duet').action.apply,
-    require('bilayer.duet').action.dismiss,
+    require('bilayer.interweave').action.predict,
+    require('bilayer.interweave').action.apply,
+    require('bilayer.interweave').action.dismiss,
     -- Repair the error or warning diagnostic on the cursor line, or the nearest one
-    require('bilayer.duet').action.repair,
-    -- Check if a duet preview is currently visible in the current buffer
-    require('bilayer.duet').action.is_visible,
-    -- Control automatic duet prediction in the current buffer
-    require('bilayer.duet').action.enable_auto_trigger,
-    require('bilayer.duet').action.disable_auto_trigger,
-    require('bilayer.duet').action.toggle_auto_trigger,
+    require('bilayer.interweave').action.repair,
+    -- Check if a interweave preview is currently visible in the current buffer
+    require('bilayer.interweave').action.is_visible,
+    -- Control automatic interweave prediction in the current buffer
+    require('bilayer.interweave').action.enable_auto_trigger,
+    require('bilayer.interweave').action.disable_auto_trigger,
+    require('bilayer.interweave').action.toggle_auto_trigger,
     -- Statusline hint: the number of error and warning diagnostics, or an empty string
-    require('bilayer.duet').hint,
+    require('bilayer.interweave').hint,
 }
 ```
 
@@ -2372,7 +2396,7 @@ actions.predict() -- Request a preview, not an edit.
 -- actions.disable()
 ```
 
-`apply` and `dismiss` use the shared duet actions. `enable` starts fresh history;
+`apply` and `dismiss` use the shared interweave actions. `enable` starts fresh history;
 `disable` cancels pending work and clears next-edit history. Ordinary automatic
 triggering is controlled by `next_edit.auto_trigger`, not by `actions.enable()`.
 
@@ -2470,12 +2494,12 @@ Run `:Bilayer stats reset` to zero the counters.
 - **BilayerPreviewChanged**: Triggered when the virtual-text preview transitions
   between hidden and visible.
 
-### Duet Events
+### Interweave Events
 
-- **BilayerDuetRequestStartedPre**: Triggered before a duet request is initiated.
-- **BilayerDuetRequestStarted**: Triggered immediately after the duet request
+- **BilayerInterweaveRequestStartedPre**: Triggered before a interweave request is initiated.
+- **BilayerInterweaveRequestStarted**: Triggered immediately after the interweave request
   is dispatched.
-- **BilayerDuetRequestFinished**: Triggered upon completion of the duet request.
+- **BilayerInterweaveRequestFinished**: Triggered upon completion of the interweave request.
 
 ### Event Data
 

@@ -43,7 +43,7 @@ function M.setup(config)
         require('cmp').register_source('bilayer', require('bilayer.cmp'):new())
     end
 
-    require('bilayer.duet').setup()
+    require('bilayer.interweave').setup()
     require('bilayer.next_edit').setup()
     require('bilayer.virtualtext').setup()
     require('bilayer.lsp').setup()
@@ -196,7 +196,7 @@ local function bilayer_complete(arglead, cmdline, _)
     local completions = {
         cmp = { enable = true, disable = true, toggle = true },
         blink = { enable = true, disable = true, toggle = true },
-        duet = {
+        interweave = {
             predict = true,
             apply = true,
             dismiss = true,
@@ -208,14 +208,19 @@ local function bilayer_complete(arglead, cmdline, _)
         next_edit = {
             predict = true,
             apply = true,
+            apply_all = true,
             jump = true,
             accept_or_jump = true,
+            next_hunk = true,
+            prev_hunk = true,
             dismiss = true,
+            dismiss_all = true,
             enable = true,
             disable = true,
         },
         virtualtext = { enable = true, disable = true, toggle = true },
         stats = { show = true, reset = true },
+        status = true,
         lsp = {
             attach = true,
             detach = true,
@@ -309,15 +314,15 @@ vim.api.nvim_create_user_command('Bilayer', function(args)
     actions.lsp = require('bilayer.lsp').actions
     actions.next_edit = require('bilayer.next_edit').action
 
-    local duet_action = require('bilayer.duet').action
-    actions.duet = {
-        predict = duet_action.predict,
-        apply = duet_action.apply,
-        dismiss = duet_action.dismiss,
-        repair = duet_action.repair,
-        enable = duet_action.enable_auto_trigger,
-        disable = duet_action.disable_auto_trigger,
-        toggle = duet_action.toggle_auto_trigger,
+    local interweave_action = require('bilayer.interweave').action
+    actions.interweave = {
+        predict = interweave_action.predict,
+        apply = interweave_action.apply,
+        dismiss = interweave_action.dismiss,
+        repair = interweave_action.repair,
+        enable = interweave_action.enable_auto_trigger,
+        disable = interweave_action.disable_auto_trigger,
+        toggle = interweave_action.toggle_auto_trigger,
     }
 
     actions.change_provider = setmetatable({}, {
@@ -334,6 +339,42 @@ vim.api.nvim_create_user_command('Bilayer', function(args)
         M.change_model(fargs[2])
     elseif command == 'change_preset' then
         M.change_preset(fargs[2])
+    elseif command == 'status' then
+        local core_ok, core = pcall(require, 'bilayer.core_client')
+        local engine = (core_ok and core.is_running()) and 'Rust Core (running)' or 'Lua (Rust Core idle)'
+        local fim = require('bilayer.stats').snapshot()
+        local ne = require 'bilayer.next_edit'
+        local ne_state = ne.lualine_state()
+        local m = ne.metrics()
+        local interweave = require 'bilayer.interweave'
+        local repair_str = interweave.is_repairing() and 'repairing'
+            or (interweave.is_repair_visible() and 'preview ready' or 'idle')
+        local lines = {
+            ('Bilayer Status [%s]'):format(engine),
+            ('  FIM: %s | req=%d err=%d acc=%d%%'):format(
+                fim.status or 'idle',
+                fim.n_requests or 0,
+                fim.n_errors or 0,
+                math.floor((fim.accept_rate or 0) * 100 + 0.5)
+            ),
+            ('  Next Edit: %s (%s) | req=%d shown=%d acc=%s surv=%s stale=%s avg=%s'):format(
+                ne_state.state,
+                m.reason or '-',
+                m.requests or 0,
+                m.shown or 0,
+                m.accept_rate and string.format('%d%%', math.floor(m.accept_rate * 100 + 0.5)) or '-',
+                m.survival_rate and string.format('%d%%', math.floor(m.survival_rate * 100 + 0.5)) or '-',
+                m.stale_rate and string.format('%d%%', math.floor(m.stale_rate * 100 + 0.5)) or '-',
+                m.avg_latency_ms and string.format('%dms', math.floor(m.avg_latency_ms + 0.5)) or '-'
+            ),
+            ('  Next Edit Guards: abstained=%d revert_rejected=%d undone=%d'):format(
+                m.abstained or 0,
+                m.revert_rejected or 0,
+                m.undone or 0
+            ),
+            ('  Repair: %s'):format(repair_str),
+        }
+        vim.notify(table.concat(lines, '\n'), vim.log.levels.INFO)
     elseif command == 'stats' then
         local stats = require 'bilayer.stats'
         if fargs[2] == 'reset' then

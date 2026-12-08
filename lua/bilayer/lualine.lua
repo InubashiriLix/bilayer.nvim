@@ -26,9 +26,56 @@ local SPINNER_PRESETS = {
     orbit = { '◐', '◓', '◑', '◒' },
     spark = { '✦', '✧', '✶', '✷', '✸', '✹', '✸', '✷', '✶', '✧' },
     wave = { '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█', '▇', '▆', '▅', '▄', '▃', '▂' },
+    pulse = { '▪▫▫', '▪▪▫', '▫▪▪', '▫▫▪', '▫▪▪', '▪▪▫' },
+    knight = {
+        '▰▱▱▱',
+        '▰▰▱▱',
+        '▱▰▰▱',
+        '▱▱▰▰',
+        '▱▱▱▰',
+        '▱▱▰▰',
+        '▱▰▰▱',
+        '▰▰▱▱',
+    },
+    equalizer = {
+        '▁▃▆',
+        '▂▅▇',
+        '▃▆█',
+        '▅▇▆',
+        '▆█▅',
+        '▇▆▃',
+        '▆▅▂',
+        '▅▃▁',
+        '▃▂▃',
+        '▂▃▅',
+    },
+    shimmer = { '✦✧·', '✧✦✧', '·✧✦', '✧✦✧' },
+    comet = {
+        '⠁⠀',
+        '⠉⠁',
+        '⠋⠉',
+        '⠙⠋',
+        '⠸⠙',
+        '⢰⠸',
+        '⣠⢰',
+        '⣀⣠',
+        '⣄⣀',
+        '⡆⣄',
+        '⠇⡆',
+        '⠏⠇',
+    },
 }
 
 local STREAM_WAVE = { '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█', '▇', '▆', '▅', '▄', '▃', '▂' }
+
+local STREAM_PRESETS = {
+    wave = STREAM_WAVE,
+    equalizer = SPINNER_PRESETS.equalizer,
+    pulse = SPINNER_PRESETS.pulse,
+    knight = SPINNER_PRESETS.knight,
+    shimmer = SPINNER_PRESETS.shimmer,
+    comet = SPINNER_PRESETS.comet,
+}
 
 local THEME_HL_FALLBACKS = {
     idle = { 'Special', 'Function', 'Identifier' },
@@ -56,7 +103,9 @@ end
 
 ---@class bilayer.LualineAnimationOptions
 ---@field enable? boolean Enable timer-driven animation while active (default true).
----@field style? 'braille' | 'dots' | 'orbit' | 'spark' | 'wave'
+---@field style? 'braille' | 'dots' | 'orbit' | 'spark' | 'wave' | 'pulse' | 'knight' | 'equalizer' | 'shimmer' | 'comet'
+---@field stream_style? 'wave' | 'equalizer' | 'pulse' | 'knight' | 'shimmer' | 'comet'
+---@field next_edit_style? 'shimmer' | 'pulse' | 'knight' | 'equalizer' | 'comet' | 'braille' | 'dots' | 'orbit' | 'spark' | 'wave'
 ---@field interval_ms? integer Frame interval in milliseconds (default 80).
 ---@field accept_flash_ms? integer Duration of the post-accept checkmark flash (default 600).
 ---@field error_flash_ms? integer Duration of the error state highlight (default 3000).
@@ -93,7 +142,7 @@ local default_options = {
     provider_model_separator = ':',
     display_on_idle = true,
     spinner_symbols = nil,
-    stream_symbols = STREAM_WAVE,
+    stream_symbols = nil,
     icons = {
         idle = '✦',
         ready = '◈',
@@ -104,6 +153,8 @@ local default_options = {
     animation = {
         enable = true,
         style = 'braille',
+        stream_style = 'wave',
+        next_edit_style = 'shimmer',
         interval_ms = 80,
         accept_flash_ms = 600,
         error_flash_ms = 3000,
@@ -215,7 +266,11 @@ end
 ---@return boolean
 local function next_edit_is_pending()
     local ok, ne = pcall(require, 'bilayer.next_edit')
-    return ok and type(ne.lualine_state) == 'function' and ne.lualine_state().state == 'pending'
+    if not ok or type(ne.lualine_state) ~= 'function' then
+        return false
+    end
+    local info = ne.lualine_state()
+    return info ~= nil and (info.state == 'pending' or info.state == 'repairing')
 end
 
 ---@return boolean
@@ -358,6 +413,10 @@ function M:format_segment(segment, state, now)
             return nil
         end
         if info.state == 'pending' then
+            local frames = self._next_edit_frames or SPINNER_PRESETS.shimmer
+            return frames[(self.spinner_index % #frames) + 1] .. ' ' .. info.label
+        end
+        if info.state == 'repairing' then
             local frames = self._spinner_frames
             return frames[(self.spinner_index % #frames) + 1] .. ' ' .. info.label
         end
@@ -370,10 +429,13 @@ function M:format_segment(segment, state, now)
             return nil
         end
         if (state == 'fetching' or state == 'streaming') and s.n_requests > 1 then
-            return string.format('%s (%d/%d)', name, math.min(s.n_finished_requests + 1, s.n_requests), s.n_requests)
-        end
-        if state == 'disabled' then
+            name = string.format('%s (%d/%d)', name, math.min(s.n_finished_requests + 1, s.n_requests), s.n_requests)
+        elseif state == 'disabled' then
             return name .. ' off'
+        end
+        local ok_vt, vt = pcall(require, 'bilayer.virtualtext')
+        if ok_vt and vt.action and type(vt.action.is_fim_focused) == 'function' and vt.action.is_fim_focused() then
+            return name .. ' ⇄FIM'
         end
         return name
     end
@@ -476,6 +538,19 @@ end
 ---@return table?
 function M:state_color(state)
     state = state or self:current_state()
+    if state == 'idle' then
+        local ok, ne = pcall(require, 'bilayer.next_edit')
+        if ok and type(ne.lualine_state) == 'function' then
+            local info = ne.lualine_state()
+            if info and (info.state == 'pending' or info.state == 'repairing') then
+                state = 'fetching'
+            elseif
+                info and (info.state == 'same_file' or info.state == 'cross_file' or info.state == 'repair_ready')
+            then
+                state = 'ready'
+            end
+        end
+    end
     if self._color_cache and self._color_cache[state] ~= nil then
         local cached = self._color_cache[state]
         return cached ~= false and cached or nil
@@ -559,9 +634,13 @@ function M:init(options)
         stats.set_pricing(self.options.pricing)
     end
 
-    local anim_style = (self.options.animation and self.options.animation.style) or 'braille'
+    local anim = self.options.animation or {}
+    local anim_style = anim.style or 'braille'
+    local stream_style = anim.stream_style or 'wave'
+    local ne_style = anim.next_edit_style or 'shimmer'
     self._spinner_frames = self.options.spinner_symbols or SPINNER_PRESETS[anim_style] or SPINNER_PRESETS.braille
-    self._stream_frames = self.options.stream_symbols or STREAM_WAVE
+    self._stream_frames = self.options.stream_symbols or STREAM_PRESETS[stream_style] or STREAM_WAVE
+    self._next_edit_frames = SPINNER_PRESETS[ne_style] or SPINNER_PRESETS.shimmer
     self.spinner_index = 0
     self._timer = nil
     self._color_cache = {}
@@ -590,6 +669,7 @@ function M:init(options)
             'BilayerSuggestionAccepted',
             'BilayerPreviewChanged',
             'BilayerNextEditChanged',
+            'BilayerFocusChanged',
         },
         group = group,
         callback = function()

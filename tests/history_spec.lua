@@ -348,13 +348,13 @@ end)
 case('both legacy consumers read the same actual replacements and pure deletes', function()
     workspace(function(env)
         local context = require 'bilayer.context.edits'
-        local duet = require 'bilayer.duet.edits'
+        local interweave = require 'bilayer.interweave.edits'
         helpers.expect_truthy(context.attach(env.bufnr))
         vim.api.nvim_buf_set_lines(env.bufnr, 1, 2, false, { 'SECOND' })
         env.history.flush()
         vim.api.nvim_buf_set_lines(env.bufnr, 1, 2, false, {})
-        duet.flush(env.bufnr)
-        local actual, fim, repair = env.recent(), context.recent(), duet.get_events(env.bufnr)
+        interweave.flush(env.bufnr)
+        local actual, fim, repair = env.recent(), context.recent(), interweave.get_events(env.bufnr)
         helpers.expect_equal(#actual, 2)
         helpers.expect_equal(#fim, 2)
         helpers.expect_equal(#repair, 2)
@@ -367,7 +367,7 @@ case('both legacy consumers read the same actual replacements and pure deletes',
         helpers.expect_equal(repair[2].seq, actual[1].seq)
         repair[2].text = 'caller mutation'
         fim[1].text = 'caller mutation'
-        helpers.expect_truthy(duet.get_events(env.bufnr)[2].text:find('-SECOND', 1, true))
+        helpers.expect_truthy(interweave.get_events(env.bufnr)[2].text:find('-SECOND', 1, true))
         helpers.expect_truthy(context.recent()[1].text:find('-SECOND', 1, true))
         env.config.enable_predicates = {
             function()
@@ -375,7 +375,7 @@ case('both legacy consumers read the same actual replacements and pure deletes',
             end,
         }
         helpers.expect_equal(context.recent(), {})
-        helpers.expect_equal(duet.get_events(env.bufnr), {})
+        helpers.expect_equal(interweave.get_events(env.bufnr), {})
     end)
 end)
 
