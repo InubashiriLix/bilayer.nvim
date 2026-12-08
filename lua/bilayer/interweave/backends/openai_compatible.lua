@@ -1,17 +1,17 @@
-local base = require 'bilayer.duet.backends.openai_base'
-local utils = require 'bilayer.duet.utils'
+local base = require 'bilayer.interweave.backends.openai_base'
+local utils = require 'bilayer.interweave.utils'
 
 local M = {}
 
 local notified_on_endpoint = false
 
 function M.complete(context, callback)
-    local options = vim.deepcopy(require('bilayer').config.duet.provider_options.openai_compatible)
+    local options = vim.deepcopy(require('bilayer').config.interweave.provider_options.openai_compatible)
     local api_key = utils.get_api_key(options.api_key)
 
     if not api_key then
         utils.notify(
-            'Bilayer duet OpenAI-compatible API key is not set, or the configured environment variable is missing.',
+            'Bilayer interweave OpenAI-compatible API key is not set, or the configured environment variable is missing.',
             'error',
             vim.log.levels.ERROR
         )
@@ -20,7 +20,7 @@ function M.complete(context, callback)
     end
 
     if not notified_on_endpoint and not options.end_point:find 'chat' then
-        utils.notify('Bilayer duet expects an OpenAI-compatible chat endpoint.', 'warn', vim.log.levels.WARN)
+        utils.notify('Bilayer interweave expects an OpenAI-compatible chat endpoint.', 'warn', vim.log.levels.WARN)
         notified_on_endpoint = true
     end
 

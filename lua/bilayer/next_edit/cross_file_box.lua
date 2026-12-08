@@ -79,7 +79,7 @@ function M.show(prediction, opts)
     for i = 1, diff_count do
         local item = diff_items[i]
         table.insert(lines, truncate(item.text or '', max_width))
-        line_hls[#lines] = item.kind == 'del' and 'BilayerDuetDelete' or 'BilayerDuetAdd'
+        line_hls[#lines] = item.kind == 'del' and 'BilayerInterweaveDelete' or 'BilayerInterweaveAdd'
     end
 
     local jump_key = opts.jump_key or '<A-a>'

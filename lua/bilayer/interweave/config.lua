@@ -6,7 +6,7 @@ local default_markers = {
 local function get_markers()
     local markers = default_markers
     if require('bilayer').config then
-        markers = require('bilayer').config.duet.markers
+        markers = require('bilayer').config.interweave.markers
     end
     return markers
 end
@@ -57,7 +57,7 @@ local function get_context_value(key)
     end
 end
 
----@type bilayer.DuetChatInput
+---@type bilayer.InterweaveChatInput
 local default_chat_input = {
     template = function()
         return render_markers [[{{{recent_edits}}}{{{diagnostics}}}{{{non_editable_region_before}}}
@@ -214,29 +214,29 @@ local function make_openai_compatible_options()
     }
 end
 
----@alias bilayer.DuetChatInputFunction fun(context: table): string
+---@alias bilayer.InterweaveChatInputFunction fun(context: table): string
 
---- Configuration for formatting duet chat input to the LLM
----@class bilayer.DuetChatInput
+--- Configuration for formatting interweave chat input to the LLM
+---@class bilayer.InterweaveChatInput
 ---@field template string|fun(): string Template string with placeholders for context parts
----@field recent_edits string|bilayer.DuetChatInputFunction
----@field diagnostics string|bilayer.DuetChatInputFunction
----@field non_editable_region_before string|bilayer.DuetChatInputFunction
----@field editable_region_before_cursor string|bilayer.DuetChatInputFunction
----@field editable_region_after_cursor string|bilayer.DuetChatInputFunction
----@field non_editable_region_after string|bilayer.DuetChatInputFunction
+---@field recent_edits string|bilayer.InterweaveChatInputFunction
+---@field diagnostics string|bilayer.InterweaveChatInputFunction
+---@field non_editable_region_before string|bilayer.InterweaveChatInputFunction
+---@field editable_region_before_cursor string|bilayer.InterweaveChatInputFunction
+---@field editable_region_after_cursor string|bilayer.InterweaveChatInputFunction
+---@field non_editable_region_after string|bilayer.InterweaveChatInputFunction
 
----@class bilayer.DuetEditableRegion
+---@class bilayer.InterweaveEditableRegion
 ---@field lines_before integer
 ---@field lines_after integer
 ---@field before_region_filter_length integer
 ---@field after_region_filter_length integer
 
----@class bilayer.DuetNonEditableRegion
+---@class bilayer.InterweaveNonEditableRegion
 ---@field context_window integer
 ---@field context_ratio number
 
----@class bilayer.DuetRepair
+---@class bilayer.InterweaveRepair
 ---@field enable boolean
 ---@field context_lines integer lines above and below the diagnostic included in the editable region
 ---@field max_diagnostics integer maximum number of problems named in the repair prompt
@@ -244,15 +244,15 @@ end
 ---@field key_hint boolean append the repair key to a suggestion shown on a line with a problem
 ---@field keymap false|string key bound to the repair; a key that starts with a typed character is bound in normal mode only
 
----@class bilayer.DuetAutoTrigger
+---@class bilayer.InterweaveAutoTrigger
 ---@field debounce integer milliseconds of idle after a text change before an automatic prediction fires
 ---@field flush_timeout integer milliseconds an automatic prediction waits for in-flight recent-edit diffs; deliberately smaller than recent_edits.flush_timeout (used by manual prediction) so automatic triggering never stalls the editor for long
----@field auto_trigger_ft string[] filetypes where automatic duet prediction is enabled; an empty list disables automatic prediction
+---@field auto_trigger_ft string[] filetypes where automatic interweave prediction is enabled; an empty list disables automatic prediction
 ---@field auto_trigger_ignore_ft string[] filetypes excluded from automatic prediction, useful when auto_trigger_ft = { '*' }
 ---@field enable_predicates (fun(): boolean)[] predicates run before an automatic prediction fires; a prediction is made only while all of them return true
 
----@class bilayer.DuetRecentEdits
----@field enabled boolean|'lazy' 'lazy' starts the recorder on the first duet prediction, true starts it at plugin setup, false disables it entirely
+---@class bilayer.InterweaveRecentEdits
+---@field enabled boolean|'lazy' 'lazy' starts the recorder on the first interweave prediction, true starts it at plugin setup, false disables it entirely
 ---@field debounce integer milliseconds of idle typing before an edit burst is flushed
 ---@field max_events integer global cap on stored edit events across all buffers
 ---@field max_total_chars integer total character budget of formatted events kept and sent
@@ -273,19 +273,19 @@ if vim.fn.has 'win32' == 1 and vim.fn.executable 'diff' ~= 1 then
     default_diff_program = { 'git', 'diff', '--no-index', '--no-color', '--no-ext-diff', '--no-textconv' }
 end
 
----@class bilayer.DuetPreview
+---@class bilayer.InterweavePreview
 ---@field cursor string
 ---@field keymap { apply: false|string|nil, dismiss: false|string|nil } keys that apply or discard the preview; nil uses the matching `virtualtext.keymap` key, false binds no key
 
----@class bilayer.DuetConfig
+---@class bilayer.InterweaveConfig
 ---@field provider string
 ---@field request_timeout integer
----@field auto_trigger bilayer.DuetAutoTrigger
----@field editable_region bilayer.DuetEditableRegion
----@field non_editable_region bilayer.DuetNonEditableRegion
----@field recent_edits bilayer.DuetRecentEdits
----@field repair bilayer.DuetRepair
----@field preview bilayer.DuetPreview
+---@field auto_trigger bilayer.InterweaveAutoTrigger
+---@field editable_region bilayer.InterweaveEditableRegion
+---@field non_editable_region bilayer.InterweaveNonEditableRegion
+---@field recent_edits bilayer.InterweaveRecentEdits
+---@field repair bilayer.InterweaveRepair
+---@field preview bilayer.InterweavePreview
 ---@field markers { editable_region_start: string, editable_region_end: string, cursor_position: string }
 ---@field provider_options table<string, table>
 local M = {
@@ -300,7 +300,7 @@ local M = {
         -- recent_edits.flush_timeout (used by manual prediction) so automatic
         -- triggering never stalls the editor for long
         flush_timeout = 50,
-        -- filetypes where automatic duet prediction is enabled; an empty
+        -- filetypes where automatic interweave prediction is enabled; an empty
         -- list disables automatic prediction
         auto_trigger_ft = {},
         -- filetypes excluded from automatic prediction, useful when

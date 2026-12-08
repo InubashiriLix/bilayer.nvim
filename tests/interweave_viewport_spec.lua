@@ -3,7 +3,7 @@ local helpers = require 'tests.helpers'
 
 local cases = {}
 local function case(name, run)
-    cases[#cases + 1] = { name = 'duet viewport: ' .. name, run = run }
+    cases[#cases + 1] = { name = 'interweave viewport: ' .. name, run = run }
 end
 
 ---@param count integer
@@ -19,10 +19,10 @@ end
 case('a tall insertion keeps the top line and the cursor row', function()
     helpers.setup_root_config {
         provider = 'fake',
-        duet = { preview = { max_rows = 12 } },
+        interweave = { preview = { max_rows = 12 } },
         next_edit = { ui = { sign = { reserve_column = false } } },
     }
-    local preview = require 'bilayer.duet.preview'
+    local preview = require 'bilayer.interweave.preview'
     local original = numbered_lines(60)
     local bufnr = helpers.create_buffer(original, { 55, 0 })
     vim.cmd 'normal! zt'
@@ -55,10 +55,10 @@ end)
 case('a hunk off screen adds no virtual lines', function()
     helpers.setup_root_config {
         provider = 'fake',
-        duet = { preview = { max_rows = 12 } },
+        interweave = { preview = { max_rows = 12 } },
         next_edit = { ui = { sign = { reserve_column = false } } },
     }
-    local preview = require 'bilayer.duet.preview'
+    local preview = require 'bilayer.interweave.preview'
     local original = numbered_lines(80)
     local bufnr = helpers.create_buffer(original, { 10, 0 })
     vim.api.nvim_win_set_cursor(0, { 10, 0 })

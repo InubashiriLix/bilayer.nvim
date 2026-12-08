@@ -1,4 +1,4 @@
--- Headless repair benchmark: breaks real Rust code, asks the duet repair
+-- Headless repair benchmark: breaks real Rust code, asks the interweave repair
 -- prompt to fix it, and checks whether `cargo check` passes again.
 --
 -- Every case runs twice. The repair arm sends the prompt the plugin builds
@@ -120,19 +120,19 @@ package.path = repo_dir .. '/lua/?.lua;' .. repo_dir .. '/lua/?/init.lua;' .. pa
 local config = vim.deepcopy(require 'bilayer.config')
 config.notify = false
 config.curl_cmd = 'curl'
-config.duet.provider = 'openai_compatible'
-config.duet.request_timeout = REQUEST_TIMEOUT_S
-config.duet.recent_edits.enabled = false
-config.duet.provider_options.openai_compatible.model = MODEL
-config.duet.provider_options.openai_compatible.end_point = END_POINT
+config.interweave.provider = 'openai_compatible'
+config.interweave.request_timeout = REQUEST_TIMEOUT_S
+config.interweave.recent_edits.enabled = false
+config.interweave.provider_options.openai_compatible.model = MODEL
+config.interweave.provider_options.openai_compatible.end_point = END_POINT
 package.loaded['bilayer'] = { config = config }
 
-local duet_context = require 'bilayer.duet.context'
-local duet_utils = require 'bilayer.duet.utils'
+local interweave_context = require 'bilayer.interweave.context'
+local interweave_utils = require 'bilayer.interweave.utils'
 local budget = require 'budget'
 local repair_cases = require 'repair_cases'
 local bank_cases = require 'bank_cases'
-local chat_options = config.duet.provider_options.openai_compatible
+local chat_options = config.interweave.provider_options.openai_compatible
 
 local bank_candidates
 if vim.env.BENCH_BANK and vim.env.BENCH_BANK ~= '' then
@@ -457,16 +457,16 @@ end
 
 --------------------------------------------------------------------- prompts
 
----@param context bilayer.DuetContext
----@return { system: string, repair: string, control: string, control_context: bilayer.DuetContext }
+---@param context bilayer.InterweaveContext
+---@return { system: string, repair: string, control: string, control_context: bilayer.InterweaveContext }
 local function make_prompts(context)
-    local system = duet_utils.make_system_prompt(chat_options.system)
+    local system = interweave_utils.make_system_prompt(chat_options.system)
     local control_context = vim.deepcopy(context)
     control_context.diagnostics = ''
     return {
         system = system,
-        repair = duet_utils.make_duet_llm_shot(context, chat_options.chat_input),
-        control = duet_utils.make_duet_llm_shot(control_context, chat_options.chat_input),
+        repair = interweave_utils.make_interweave_llm_shot(context, chat_options.chat_input),
+        control = interweave_utils.make_interweave_llm_shot(control_context, chat_options.chat_input),
         control_context = control_context,
     }
 end
@@ -475,7 +475,7 @@ end
 ---@param user string
 ---@return table
 local function make_body(system, user)
-    local messages = vim.deepcopy(duet_utils.get_or_eval_value(chat_options.few_shots) or {})
+    local messages = vim.deepcopy(interweave_utils.get_or_eval_value(chat_options.few_shots) or {})
     table.insert(messages, 1, { role = 'system', content = system })
     table.insert(messages, { role = 'user', content = user })
     return {
@@ -608,7 +608,7 @@ local function prepare_case(candidate, pristine, broken)
 
     local diagnostics = file_diagnostics(check, candidate.relative)
     vim.diagnostic.set(diag_ns, bufnr, diagnostics)
-    local context = duet_context.build(bufnr, { diagnostic = to_diagnostic(target) })
+    local context = interweave_context.build(bufnr, { diagnostic = to_diagnostic(target) })
     local prompts = make_prompts(context)
 
     if not context.diagnostics:find('line ' .. candidate.line .. ':', 1, true) then
@@ -681,7 +681,7 @@ local function score_arm(prepared, arm, response)
         log('first output of the %s arm (%d chars):\n%s', arm, #response.text, response.text:sub(1, 1200))
     end
 
-    local parsed, parse_error = duet_utils.parse_duet_response(response.text, context)
+    local parsed, parse_error = interweave_utils.parse_interweave_response(response.text, context)
     if not parsed then
         result.parse_error = parse_error
         return result

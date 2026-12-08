@@ -3,11 +3,11 @@ local M = {}
 local MAX_DIAGNOSTIC_CHARS = 600
 local MAX_DIAGNOSTIC_LINES = 6
 
----@class bilayer.DuetContextRange
+---@class bilayer.InterweaveContextRange
 ---@field start_row integer
 ---@field end_row integer
 
----@class bilayer.DuetContext
+---@class bilayer.InterweaveContext
 ---@field bufnr integer
 ---@field changedtick integer
 ---@field non_editable_region_before string
@@ -17,12 +17,12 @@ local MAX_DIAGNOSTIC_LINES = 6
 ---@field recent_edits string
 ---@field diagnostics string
 ---@field original_lines string[]
----@field range bilayer.DuetContextRange
+---@field range bilayer.InterweaveContextRange
 
 --- Render the block of problems a repair prompt asks the model to fix.
 ---@param bufnr integer
 ---@param diagnostic vim.Diagnostic
----@param config bilayer.DuetConfig
+---@param config bilayer.InterweaveConfig
 ---@return string
 local function render_diagnostics(bufnr, diagnostic, config)
     local max_diagnostics = math.max(config.repair.max_diagnostics or 0, 0)
@@ -101,7 +101,7 @@ end
 
 ---@param context_before string
 ---@param context_after string
----@param config bilayer.DuetConfig
+---@param config bilayer.InterweaveConfig
 ---@return string, string
 local function truncate_non_editable_regions(context_before, context_after, config)
     local non_editable_region = config.non_editable_region or {}
@@ -148,11 +148,11 @@ end
 
 ---@param bufnr integer
 ---@param opts? { context_lines?: integer, diagnostic?: vim.Diagnostic } context_lines sets how many lines around the diagnostic become editable; the diagnostic anchors the region when it is given
----@return bilayer.DuetContext
+---@return bilayer.InterweaveContext
 function M.build(bufnr, opts)
     opts = opts or {}
 
-    local config = require('bilayer').config.duet
+    local config = require('bilayer').config.interweave
     local cursor = vim.api.nvim_win_get_cursor(0)
     local all_lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
     local line_count = math.max(#all_lines, 1)
@@ -207,7 +207,7 @@ function M.build(bufnr, opts)
         editable_region_before_cursor = table.concat(editable_region_before_cursor, '\n'),
         editable_region_after_cursor = table.concat(editable_region_after_cursor, '\n'),
         non_editable_region_after = non_editable_region_after_text,
-        recent_edits = require('bilayer.duet.edits').render(),
+        recent_edits = require('bilayer.interweave.edits').render(),
         diagnostics = diagnostics,
         original_lines = editable_region_lines,
         range = {

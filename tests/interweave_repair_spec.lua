@@ -4,7 +4,7 @@ local helpers = require 'tests.helpers'
 -- existed, pinned byte for byte.
 local normal_prediction_prompt = 'zero\n<editable_region>\none\ntw<cursor_position/>o\nthree\n</editable_region>\n'
 
-local diagnostic_namespace = vim.api.nvim_create_namespace 'bilayer_duet_repair_spec'
+local diagnostic_namespace = vim.api.nvim_create_namespace 'bilayer_interweave_repair_spec'
 
 ---@param lnum integer zero-based line of the diagnostic
 ---@param message string
@@ -33,10 +33,10 @@ end
 
 return {
     {
-        name = 'duet.context.build keeps a normal prediction prompt byte-identical without diagnostics',
+        name = 'interweave.context.build keeps a normal prediction prompt byte-identical without diagnostics',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     editable_region = {
                         lines_before = 1,
                         lines_after = 1,
@@ -44,13 +44,13 @@ return {
                 },
             }
 
-            local context = helpers.reload 'bilayer.duet.context'
+            local context = helpers.reload 'bilayer.interweave.context'
             local bufnr = helpers.create_buffer({ 'zero', 'one', 'two', 'three' }, { 3, 2 })
 
             local built = context.build(bufnr)
-            local prompt = require('bilayer.duet.utils').make_duet_llm_shot(
+            local prompt = require('bilayer.interweave.utils').make_interweave_llm_shot(
                 built,
-                require('bilayer').config.duet.provider_options.gemini.chat_input
+                require('bilayer').config.interweave.provider_options.gemini.chat_input
             )
 
             helpers.delete_buffer(bufnr)
@@ -60,10 +60,10 @@ return {
         end,
     },
     {
-        name = 'duet.context.build anchors the editable region on the diagnostic and clamps it to the buffer',
+        name = 'interweave.context.build anchors the editable region on the diagnostic and clamps it to the buffer',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     editable_region = {
                         lines_before = 0,
                         lines_after = 0,
@@ -71,7 +71,7 @@ return {
                 },
             }
 
-            local context = helpers.reload 'bilayer.duet.context'
+            local context = helpers.reload 'bilayer.interweave.context'
             local bufnr = helpers.create_buffer(make_lines(10), { 1, 0 })
 
             local built = context.build(bufnr, {
@@ -100,17 +100,17 @@ return {
         end,
     },
     {
-        name = 'duet.context.build lists and truncates the diagnostics block',
+        name = 'interweave.context.build lists and truncates the diagnostics block',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     repair = {
                         context_lines = 2,
                     },
                 },
             }
 
-            local context = helpers.reload 'bilayer.duet.context'
+            local context = helpers.reload 'bilayer.interweave.context'
             local bufnr = helpers.create_buffer(make_lines(20), { 1, 0 })
 
             vim.diagnostic.set(diagnostic_namespace, bufnr, {
@@ -148,17 +148,17 @@ return {
         end,
     },
     {
-        name = 'duet.context.build caps the diagnostics block at repair.max_diagnostics',
+        name = 'interweave.context.build caps the diagnostics block at repair.max_diagnostics',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     repair = {
                         max_diagnostics = 2,
                     },
                 },
             }
 
-            local context = helpers.reload 'bilayer.duet.context'
+            local context = helpers.reload 'bilayer.interweave.context'
             local bufnr = helpers.create_buffer(make_lines(10), { 1, 0 })
 
             vim.diagnostic.set(diagnostic_namespace, bufnr, {
@@ -182,29 +182,29 @@ return {
         end,
     },
     {
-        name = 'duet.action.repair notifies when there is no diagnostic and does not call the backend',
+        name = 'interweave.action.repair notifies when there is no diagnostic and does not call the backend',
         run = function()
             helpers.setup_root_config {
                 notify = 'verbose',
-                duet = {
+                interweave = {
                     provider = 'test',
                 },
             }
 
             local backend_calls = 0
-            package.loaded['bilayer.duet.backends.test'] = {
+            package.loaded['bilayer.interweave.backends.test'] = {
                 complete = function()
                     backend_calls = backend_calls + 1
                 end,
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
 
             local bufnr = helpers.create_buffer({ 'return 1' }, { 1, 0 })
             local notifications, restore_notifications = helpers.capture_notifications()
 
-            duet.action.repair()
+            interweave.action.repair()
 
             restore_notifications()
             helpers.delete_buffer(bufnr)
@@ -222,10 +222,10 @@ return {
         end,
     },
     {
-        name = 'duet.action.repair repairs the diagnostic covering the cursor line',
+        name = 'interweave.action.repair repairs the diagnostic covering the cursor line',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     provider = 'test',
                     repair = {
                         context_lines = 1,
@@ -234,14 +234,14 @@ return {
             }
 
             local seen_context
-            package.loaded['bilayer.duet.backends.test'] = {
+            package.loaded['bilayer.interweave.backends.test'] = {
                 complete = function(context)
                     seen_context = context
                 end,
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
 
             local bufnr = helpers.create_buffer(make_lines(12), { 4, 0 })
             vim.diagnostic.set(diagnostic_namespace, bufnr, {
@@ -256,7 +256,7 @@ return {
                 make_diagnostic(8, 'other'),
             })
 
-            duet.action.repair()
+            interweave.action.repair()
 
             helpers.delete_buffer(bufnr)
 
@@ -267,10 +267,10 @@ return {
         end,
     },
     {
-        name = 'duet.action.repair falls back to the nearest diagnostic below the cursor',
+        name = 'interweave.action.repair falls back to the nearest diagnostic below the cursor',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     provider = 'test',
                     repair = {
                         context_lines = 1,
@@ -279,14 +279,14 @@ return {
             }
 
             local seen_context
-            package.loaded['bilayer.duet.backends.test'] = {
+            package.loaded['bilayer.interweave.backends.test'] = {
                 complete = function(context)
                     seen_context = context
                 end,
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
 
             local bufnr = helpers.create_buffer(make_lines(12), { 6, 0 })
             vim.diagnostic.set(diagnostic_namespace, bufnr, {
@@ -294,7 +294,7 @@ return {
                 make_diagnostic(8, 'below'),
             })
 
-            duet.action.repair()
+            interweave.action.repair()
 
             helpers.delete_buffer(bufnr)
 
@@ -305,25 +305,25 @@ return {
         end,
     },
     {
-        name = 'duet.hint reports the number of error and warning diagnostics',
+        name = 'interweave.hint reports the number of error and warning diagnostics',
         run = function()
             helpers.setup_root_config {}
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
 
             local bufnr = helpers.create_buffer({ 'a', 'b', 'c' }, { 1, 0 })
-            helpers.expect_equal(duet.hint(), '')
+            helpers.expect_equal(interweave.hint(), '')
 
             vim.diagnostic.set(diagnostic_namespace, bufnr, {
                 make_diagnostic(0, 'first'),
                 make_diagnostic(1, 'second', vim.diagnostic.severity.WARN),
                 make_diagnostic(2, 'info', vim.diagnostic.severity.INFO),
             })
-            helpers.expect_equal(duet.hint(), '2 errors')
+            helpers.expect_equal(interweave.hint(), '2 errors')
 
-            package.loaded['bilayer'].config.duet.repair.hint = false
-            helpers.expect_equal(duet.hint(), '')
+            package.loaded['bilayer'].config.interweave.repair.hint = false
+            helpers.expect_equal(interweave.hint(), '')
 
             helpers.delete_buffer(bufnr)
         end,

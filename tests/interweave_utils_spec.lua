@@ -2,11 +2,11 @@ local helpers = require 'tests.helpers'
 
 return {
     {
-        name = 'duet.utils renders system prompts and chat input templates',
+        name = 'interweave.utils renders system prompts and chat input templates',
         run = function()
             helpers.setup_root_config()
 
-            local utils = helpers.reload 'bilayer.duet.utils'
+            local utils = helpers.reload 'bilayer.interweave.utils'
 
             local system_prompt = utils.make_system_prompt {
                 template = 'before {{{alpha}}} {{{beta}}} {{{missing}}}',
@@ -15,7 +15,7 @@ return {
                     return 'B'
                 end,
             }
-            local shot = utils.make_duet_llm_shot({
+            local shot = utils.make_interweave_llm_shot({
                 before = 'left',
                 after = 'right',
             }, {
@@ -33,12 +33,12 @@ return {
         end,
     },
     {
-        name = 'duet.utils parses a valid duet response',
+        name = 'interweave.utils parses a valid interweave response',
         run = function()
             helpers.setup_root_config()
 
-            local utils = helpers.reload 'bilayer.duet.utils'
-            local parsed, err = utils.parse_duet_response [[<editable_region>
+            local utils = helpers.reload 'bilayer.interweave.utils'
+            local parsed, err = utils.parse_interweave_response [[<editable_region>
 foo
 ba<cursor_position/>r
 </editable_region>]]
@@ -54,12 +54,12 @@ ba<cursor_position/>r
         end,
     },
     {
-        name = 'duet.utils preserves leading empty line when no duplicated left context is trimmed',
+        name = 'interweave.utils preserves leading empty line when no duplicated left context is trimmed',
         run = function()
             helpers.setup_root_config()
 
-            local utils = helpers.reload 'bilayer.duet.utils'
-            local parsed, err = utils.parse_duet_response [[<editable_region>
+            local utils = helpers.reload 'bilayer.interweave.utils'
+            local parsed, err = utils.parse_interweave_response [[<editable_region>
 
 foo
 ba<cursor_position/>r
@@ -76,10 +76,10 @@ ba<cursor_position/>r
         end,
     },
     {
-        name = 'duet.utils filters duplicated non-editable region text before parsing cursor position',
+        name = 'interweave.utils filters duplicated non-editable region text before parsing cursor position',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     editable_region = {
                         before_region_filter_length = 3,
                         after_region_filter_length = 3,
@@ -87,8 +87,8 @@ ba<cursor_position/>r
                 },
             }
 
-            local utils = helpers.reload 'bilayer.duet.utils'
-            local parsed, err = utils.parse_duet_response(
+            local utils = helpers.reload 'bilayer.interweave.utils'
+            local parsed, err = utils.parse_interweave_response(
                 [[<editable_region>
 prefix line
 foo
@@ -112,10 +112,10 @@ suffix line
         end,
     },
     {
-        name = 'duet.utils clamps cursor to replacement end when it falls inside duplicated right context',
+        name = 'interweave.utils clamps cursor to replacement end when it falls inside duplicated right context',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     editable_region = {
                         before_region_filter_length = 3,
                         after_region_filter_length = 3,
@@ -123,8 +123,8 @@ suffix line
                 },
             }
 
-            local utils = helpers.reload 'bilayer.duet.utils'
-            local parsed, err = utils.parse_duet_response(
+            local utils = helpers.reload 'bilayer.interweave.utils'
+            local parsed, err = utils.parse_interweave_response(
                 [[<editable_region>
 prefix line
 foo
@@ -148,10 +148,10 @@ suffix<cursor_position/> line
         end,
     },
     {
-        name = 'duet.utils preserves trailing empty line after trimming duplicated left context',
+        name = 'interweave.utils preserves trailing empty line after trimming duplicated left context',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     editable_region = {
                         before_region_filter_length = 3,
                         after_region_filter_length = 0,
@@ -159,8 +159,8 @@ suffix<cursor_position/> line
                 },
             }
 
-            local utils = helpers.reload 'bilayer.duet.utils'
-            local parsed, err = utils.parse_duet_response(
+            local utils = helpers.reload 'bilayer.interweave.utils'
+            local parsed, err = utils.parse_interweave_response(
                 [[<editable_region>
 prefix line
 foo
@@ -183,15 +183,15 @@ bar<cursor_position/>
         end,
     },
     {
-        name = 'duet.utils places cursor at the editable region end when the marker is missing',
+        name = 'interweave.utils places cursor at the editable region end when the marker is missing',
         run = function()
             helpers.setup_root_config {
                 notify = 'verbose',
             }
 
-            local utils = helpers.reload 'bilayer.duet.utils'
+            local utils = helpers.reload 'bilayer.interweave.utils'
             local notifications, restore_notifications = helpers.capture_notifications()
-            local parsed, err = utils.parse_duet_response [[<editable_region>
+            local parsed, err = utils.parse_interweave_response [[<editable_region>
 foo
 </editable_region>]]
             restore_notifications()
@@ -209,12 +209,12 @@ foo
         end,
     },
     {
-        name = 'duet.utils rejects responses with multiple cursor markers',
+        name = 'interweave.utils rejects responses with multiple cursor markers',
         run = function()
             helpers.setup_root_config()
 
-            local utils = helpers.reload 'bilayer.duet.utils'
-            local parsed, err = utils.parse_duet_response [[<editable_region>
+            local utils = helpers.reload 'bilayer.interweave.utils'
+            local parsed, err = utils.parse_interweave_response [[<editable_region>
 f<cursor_position/>o<cursor_position/>o
 </editable_region>]]
 

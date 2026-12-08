@@ -5,7 +5,7 @@
 -- repeat is refused and said so.
 local helpers = require 'tests.helpers'
 
-local diagnostic_namespace = vim.api.nvim_create_namespace 'bilayer_duet_repair_guard_spec'
+local diagnostic_namespace = vim.api.nvim_create_namespace 'bilayer_interweave_repair_guard_spec'
 
 ---@class RepairGuardBackend
 ---@field requests integer
@@ -17,7 +17,7 @@ local diagnostic_namespace = vim.api.nvim_create_namespace 'bilayer_duet_repair_
 local function install_fake_backend()
     local backend = { requests = 0, contexts = {} }
 
-    package.loaded['bilayer.duet.backends.test'] = {
+    package.loaded['bilayer.interweave.backends.test'] = {
         complete = function(context)
             backend.requests = backend.requests + 1
             table.insert(backend.contexts, context)
@@ -28,21 +28,21 @@ local function install_fake_backend()
 end
 
 ---@param overrides? table
----@return table duet
+---@return table interweave
 ---@return RepairGuardBackend backend
 local function setup(overrides)
     helpers.setup_root_config(vim.tbl_deep_extend('force', {
         notify = 'verbose',
-        duet = {
+        interweave = {
             provider = 'test',
         },
     }, overrides or {}))
 
     local backend = install_fake_backend()
-    local duet = helpers.reload 'bilayer.duet'
-    duet.setup()
+    local interweave = helpers.reload 'bilayer.interweave'
+    interweave.setup()
 
-    return duet, backend
+    return interweave, backend
 end
 
 ---Put one error on a line and clear anything else the buffer holds.
@@ -86,14 +86,14 @@ return {
     {
         name = 'a second repair is refused while the first one is still running',
         run = function()
-            local duet, backend = setup()
+            local interweave, backend = setup()
             local bufnr = helpers.create_buffer({ 'return value' }, { 1, 8 })
             set_error(bufnr, 0)
 
             local notifications, restore_notifications = helpers.capture_notifications()
             local ok, err = xpcall(function()
-                duet.action.repair()
-                duet.action.repair()
+                interweave.action.repair()
+                interweave.action.repair()
             end, debug.traceback)
             restore_notifications()
 

@@ -657,11 +657,11 @@ end
 
 ---Whether a repair preview is already naming its keys on screen.
 ---
----The duet module is only loaded when duet is in use, and without it no
+---The interweave module is only loaded when interweave is in use, and without it no
 ---preview can be on screen.
 ---@return boolean
 local function repair_keys_shown()
-    local preview = package.loaded['bilayer.duet.preview']
+    local preview = package.loaded['bilayer.interweave.preview']
     if type(preview) ~= 'table' or type(preview.key_box_visible) ~= 'function' then
         return false
     end
@@ -930,7 +930,7 @@ end
 ---the repair command takes.
 ---@return boolean
 local function repair_wanted()
-    local repair = require('bilayer').config.duet.repair
+    local repair = require('bilayer').config.interweave.repair
 
     if not repair or not repair.enable or not repair.key_hint or type(repair.keymap) ~= 'string' then
         return false
@@ -1240,7 +1240,7 @@ local function update_preview(ctx)
     -- reaches it while the cursor is still where the problem is. A key that
     -- starts with a character people type is bound in normal mode only, so it
     -- is named together with the Escape that gets there.
-    local repair_keymap = config.duet.repair.keymap
+    local repair_keymap = config.interweave.repair.keymap
     if repair_wanted() and type(repair_keymap) == 'string' then
         local key_text = utils.starts_with_typed_char(repair_keymap) and ('Esc %s'):format(repair_keymap)
             or repair_keymap

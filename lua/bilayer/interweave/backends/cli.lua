@@ -1,21 +1,21 @@
----Local CLI agent backend for `bilayer.duet` (e.g. `gemini`, `opencode`, `codex`).
+---Local CLI agent backend for `bilayer.interweave` (e.g. `gemini`, `opencode`, `codex`).
 local cli_runner = require 'bilayer.cli_runner'
-local utils = require 'bilayer.duet.utils'
+local utils = require 'bilayer.interweave.utils'
 
 local M = {}
 
----@param context bilayer.DuetContext
+---@param context bilayer.InterweaveContext
 ---@param callback fun(text: string?)
 function M.complete(context, callback)
     local root_config = require('bilayer').config
-    local duet_config = root_config.duet
-    local options = vim.deepcopy((duet_config.provider_options and duet_config.provider_options.cli) or {})
+    local interweave_config = root_config.interweave
+    local options = vim.deepcopy((interweave_config.provider_options and interweave_config.provider_options.cli) or {})
 
     local system = utils.make_system_prompt(options.system)
-    local shot = utils.make_duet_llm_shot(context, options.chat_input)
+    local shot = utils.make_interweave_llm_shot(context, options.chat_input)
     local prompt = system .. '\n\n' .. shot
 
-    utils.run_event('BilayerDuetRequestStartedPre', {
+    utils.run_event('BilayerInterweaveRequestStartedPre', {
         provider = 'cli',
         name = options.preset or 'cli',
         model = options.model or options.preset or 'cli',
@@ -26,7 +26,7 @@ function M.complete(context, callback)
     cli_runner.run(prompt, options, function(stdout, err)
         if err or not stdout or stdout == '' then
             if err then
-                utils.notify('Bilayer duet CLI failed: ' .. err, 'warn', vim.log.levels.WARN)
+                utils.notify('Bilayer interweave CLI failed: ' .. err, 'warn', vim.log.levels.WARN)
             end
             callback(nil)
             return

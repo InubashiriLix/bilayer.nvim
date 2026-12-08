@@ -58,8 +58,8 @@ local function with_workspace(opts, run)
     vim.api.nvim_buf_set_name(bufnr, root .. '/main.lua')
 
     local next_edit = helpers.reload 'bilayer.next_edit'
-    local duet = helpers.reload 'bilayer.duet'
-    local duet_preview = require 'bilayer.duet.preview'
+    local interweave = helpers.reload 'bilayer.interweave'
+    local interweave_preview = require 'bilayer.interweave.preview'
     local cross_file_box = require 'bilayer.next_edit.cross_file_box'
     next_edit.setup()
 
@@ -68,8 +68,8 @@ local function with_workspace(opts, run)
             root = root,
             bufnr = bufnr,
             next_edit = next_edit,
-            duet = duet,
-            duet_preview = duet_preview,
+            interweave = interweave,
+            interweave_preview = interweave_preview,
             cross_file_box = cross_file_box,
         }
     end, debug.traceback)
@@ -105,9 +105,9 @@ return {
                     require('bilayer').config.next_edit
                 ))
 
-                helpers.expect_truthy(ctx.duet.present(snap, pred))
+                helpers.expect_truthy(ctx.interweave.present(snap, pred))
                 local marks =
-                    vim.api.nvim_buf_get_extmarks(ctx.bufnr, ctx.duet_preview.ns_id, 0, -1, { details = true })
+                    vim.api.nvim_buf_get_extmarks(ctx.bufnr, ctx.interweave_preview.ns_id, 0, -1, { details = true })
                 local found_sign = false
                 for _, m in ipairs(marks) do
                     if m[4] and m[4].sign_text and m[4].sign_text:find('✦', 1, true) then
@@ -142,11 +142,16 @@ return {
                 local ok, err = pcall(function()
                     ctx.next_edit.predict()
                     helpers.wait_until(function()
-                        return ctx.duet.action.is_visible()
+                        return ctx.interweave.action.is_visible()
                     end, 1000, 'same-file prediction should become visible')
 
-                    local marks =
-                        vim.api.nvim_buf_get_extmarks(ctx.bufnr, ctx.duet_preview.ns_id, 0, -1, { details = true })
+                    local marks = vim.api.nvim_buf_get_extmarks(
+                        ctx.bufnr,
+                        ctx.interweave_preview.ns_id,
+                        0,
+                        -1,
+                        { details = true }
+                    )
                     local found_cue = false
                     for _, m in ipairs(marks) do
                         if
@@ -288,7 +293,7 @@ return {
                     helpers.expect_falsy(ctx.cross_file_box.is_open())
                     helpers.expect_equal(vim.api.nvim_buf_get_name(0), target)
                     helpers.expect_equal(vim.api.nvim_win_get_cursor(0)[1], 2)
-                    helpers.expect_truthy(ctx.duet.action.is_visible())
+                    helpers.expect_truthy(ctx.interweave.action.is_visible())
 
                     -- 2nd accept_or_jump applies the edit.
                     helpers.expect_truthy(ctx.next_edit.action.accept_or_jump())
@@ -311,7 +316,7 @@ return {
                 lines = { 'local a = 1', 'local b = 2' },
                 cursor = { 1, 0 },
                 root_config = {
-                    duet = { preview = { keymap = { apply = false, dismiss = false } } },
+                    interweave = { preview = { keymap = { apply = false, dismiss = false } } },
                 },
                 next_edit = {
                     keymap = { share_virtualtext_accept = true },
@@ -328,7 +333,7 @@ return {
                     snap,
                     require('bilayer').config.next_edit
                 ))
-                helpers.expect_truthy(ctx.duet.present(snap, pred))
+                helpers.expect_truthy(ctx.interweave.present(snap, pred))
 
                 local map = vim.fn.maparg('<C-y>', 'i', false, true)
                 helpers.expect_equal(type(map.callback), 'function')
@@ -419,7 +424,7 @@ return {
                         return not ctx.next_edit.status().pending
                     end, 500, 'prediction should settle')
                     helpers.expect_falsy(
-                        ctx.duet.action.is_visible(),
+                        ctx.interweave.action.is_visible(),
                         'deletion of newly added definition must be blocked'
                     )
                     helpers.expect_equal(ctx.next_edit.status().reason, 'revert_rejected')
@@ -437,7 +442,7 @@ return {
                     }
                     ctx.next_edit.predict()
                     helpers.wait_until(function()
-                        return ctx.duet.action.is_visible()
+                        return ctx.interweave.action.is_visible()
                     end, 500, 'forward edit should be presented normally')
                 end)
                 req.start = orig_start
@@ -471,7 +476,7 @@ return {
                 local ok, err = pcall(function()
                     ctx.next_edit.predict()
                     helpers.wait_until(function()
-                        return ctx.duet.action.is_visible()
+                        return ctx.interweave.action.is_visible()
                     end, 500, 'hunk 1/2 should become visible')
 
                     helpers.expect_equal(ctx.next_edit.lualine_state().label, 'NE L1 1/2')
@@ -485,17 +490,17 @@ return {
 
                     -- Skipping hunk 2 dismisses cleanly.
                     ctx.next_edit.action.dismiss()
-                    helpers.expect_falsy(ctx.duet.action.is_visible())
+                    helpers.expect_falsy(ctx.interweave.action.is_visible())
 
                     -- Re-predict with fresh queue and test skip from 1 -> 2 -> apply 2.
                     vim.api.nvim_buf_set_lines(ctx.bufnr, 0, -1, false, { 'local a = 1', 'local b = 2' })
                     ctx.next_edit.action.enable()
                     ctx.next_edit.predict()
                     helpers.wait_until(function()
-                        return ctx.duet.action.is_visible()
+                        return ctx.interweave.action.is_visible()
                     end, 500, 'fresh queue should become visible')
                     ctx.next_edit.action.dismiss()
-                    helpers.expect_truthy(ctx.duet.action.is_visible(), 'dismiss on 1/2 should advance to 2/2')
+                    helpers.expect_truthy(ctx.interweave.action.is_visible(), 'dismiss on 1/2 should advance to 2/2')
                     helpers.expect_equal(ctx.next_edit.lualine_state().label, 'NE L2 2/2')
                     helpers.expect_truthy(ctx.next_edit.action.accept_or_jump())
                     helpers.expect_equal(vim.api.nvim_buf_get_lines(ctx.bufnr, 0, -1, false), {
@@ -605,7 +610,7 @@ return {
                     snap,
                     opts
                 ))
-                helpers.expect_truthy(ctx.duet.present(snap, same_pred))
+                helpers.expect_truthy(ctx.interweave.present(snap, same_pred))
                 helpers.expect_equal(comp:format_segment('next_edit', 'idle', 0), '✦ NE L1')
                 ctx.next_edit.action.dismiss()
 
@@ -643,13 +648,13 @@ return {
                     opts
                 ))
 
-                helpers.expect_truthy(ctx.duet.present(snap, pred))
+                helpers.expect_truthy(ctx.interweave.present(snap, pred))
                 local marks =
-                    vim.api.nvim_buf_get_extmarks(ctx.bufnr, ctx.duet_preview.ns_id, 0, -1, { details = true })
+                    vim.api.nvim_buf_get_extmarks(ctx.bufnr, ctx.interweave_preview.ns_id, 0, -1, { details = true })
                 local found_del, found_ins = false, false
                 for _, m in ipairs(marks) do
                     local d = m[4]
-                    if d and d.hl_group == 'BilayerDuetDelete' then
+                    if d and d.hl_group == 'BilayerInterweaveDelete' then
                         found_del = true
                         helpers.expect_equal(m[3], 6, 'delete span should start at "user"')
                         helpers.expect_equal(d.end_col, 10, 'delete span should end after "user"')
@@ -732,7 +737,10 @@ return {
                         edits = { { op = 'replace', old = 'local v_15 = 15', new = 'local v_15 = 999' } },
                     })
 
-                    helpers.expect_truthy(ctx.duet.action.is_visible(), 'tolerant_stale should still present line 15')
+                    helpers.expect_truthy(
+                        ctx.interweave.action.is_visible(),
+                        'tolerant_stale should still present line 15'
+                    )
                     ctx.next_edit.action.jump()
                     ctx.next_edit.action.apply()
                     helpers.expect_equal(vim.api.nvim_buf_get_lines(ctx.bufnr, 14, 15, false)[1], 'local v_15 = 999')
@@ -825,7 +833,7 @@ return {
         end,
     },
     {
-        name = 'next-edit ux: duet preview does not steal <C-y> when next_edit keymap is configured',
+        name = 'next-edit ux: interweave preview does not steal <C-y> when next_edit keymap is configured',
         run = function()
             with_workspace({
                 lines = { 'local a = 1', 'local b = 2' },
@@ -844,9 +852,9 @@ return {
                     snap,
                     opts
                 ))
-                helpers.expect_truthy(ctx.duet.present(snap, pred))
+                helpers.expect_truthy(ctx.interweave.present(snap, pred))
                 local buf_cy = vim.fn.maparg('<C-y>', 'i', false, true)
-                helpers.expect_falsy(buf_cy.buffer == 1, 'duet preview must not bind buffer-local <C-y>')
+                helpers.expect_falsy(buf_cy.buffer == 1, 'interweave preview must not bind buffer-local <C-y>')
             end)
         end,
     },
@@ -888,7 +896,7 @@ return {
                         edits = { { op = 'replace', old = 'local v_15 = 15', new = 'local v_15 = 888' } },
                     })
                     helpers.expect_truthy(
-                        ctx.duet.action.is_visible(),
+                        ctx.interweave.action.is_visible(),
                         'in-flight prediction must survive TextChangedI'
                     )
                 end)
@@ -1046,13 +1054,13 @@ return {
         end,
     },
     {
-        name = 'next-edit ux: duet repair context preserves multi-line diagnostics and relatedInformation',
+        name = 'next-edit ux: interweave repair context preserves multi-line diagnostics and relatedInformation',
         run = function()
             with_workspace({
                 lines = { 'local x = contact("a")' },
                 cursor = { 1, 10 },
             }, function(ctx)
-                local context = require 'bilayer.duet.context'
+                local context = require 'bilayer.interweave.context'
                 local built = context.build(ctx.bufnr, {
                     diagnostic = {
                         lnum = 0,
@@ -1168,12 +1176,17 @@ return {
                 local ok, err = pcall(function()
                     ctx.next_edit.predict()
                     helpers.wait_until(function()
-                        return ctx.duet.action.is_visible()
+                        return ctx.interweave.action.is_visible()
                     end, 500, '3-hunk queue should become visible')
 
                     -- Queued rows 2 and 3 should have queued sign `✧` while row 1 has primary `✦`.
-                    local marks =
-                        vim.api.nvim_buf_get_extmarks(ctx.bufnr, ctx.duet_preview.ns_id, 0, -1, { details = true })
+                    local marks = vim.api.nvim_buf_get_extmarks(
+                        ctx.bufnr,
+                        ctx.interweave_preview.ns_id,
+                        0,
+                        -1,
+                        { details = true }
+                    )
                     local queued_count = 0
                     for _, m in ipairs(marks) do
                         if m[4] and m[4].sign_text and m[4].sign_text:find('✧', 1, true) then
@@ -1310,7 +1323,7 @@ return {
                 local ok, err = pcall(function()
                     ctx.next_edit.predict()
                     helpers.wait_until(function()
-                        return ctx.duet.action.is_visible()
+                        return ctx.interweave.action.is_visible()
                     end, 500, 'prediction should appear')
                     helpers.expect_truthy(ctx.next_edit.action.accept_or_jump())
                     local m1 = ctx.next_edit.metrics()
@@ -1362,7 +1375,7 @@ return {
                 local ok, err = pcall(function()
                     ctx.next_edit.predict()
                     helpers.expect_equal(calls, 0, 'fast_path must not invoke LLM API')
-                    helpers.expect_truthy(ctx.duet.action.is_visible())
+                    helpers.expect_truthy(ctx.interweave.action.is_visible())
                     helpers.expect_equal(ctx.next_edit.metrics().fast_path_hits, 1)
                     helpers.expect_equal(ctx.next_edit.status().reason, 'fast_path')
 
@@ -1430,7 +1443,7 @@ return {
                 local ok, err = pcall(function()
                     ctx.next_edit.predict()
                     helpers.wait_until(function()
-                        return ctx.duet.action.is_visible()
+                        return ctx.interweave.action.is_visible()
                     end, 500, 'same-file target should appear first')
 
                     helpers.expect_truthy(ctx.next_edit.action.accept_or_jump())
@@ -1494,7 +1507,7 @@ return {
                     snap,
                     opts
                 ))
-                helpers.expect_truthy(ctx.duet.present(snap, pred))
+                helpers.expect_truthy(ctx.interweave.present(snap, pred))
                 helpers.expect_truthy(ctx.next_edit.action.is_visible())
 
                 -- Calling the <C-t> expression handler while FIM is hidden should dismiss next_edit.
@@ -1549,7 +1562,7 @@ return {
                     snap,
                     opts
                 ))
-                helpers.expect_truthy(ctx.duet.present(snap, pred))
+                helpers.expect_truthy(ctx.interweave.present(snap, pred))
                 local next_map = n_maps['<C-N>'] or n_maps['<C-n>']
                 local out = next_map.callback()
                 helpers.expect_equal(out, vim.api.nvim_replace_termcodes('<C-n>', true, true, true))
@@ -1627,14 +1640,14 @@ return {
         end,
     },
     {
-        name = 'next-edit ux: duet preview never echoes unchanged cursor line or identical lines in Next Edit mode',
+        name = 'next-edit ux: interweave preview never echoes unchanged cursor line or identical lines in Next Edit mode',
         run = function()
             with_workspace({
                 lines = { 'local a = 1', '    ', 'local b = 2' },
                 cursor = { 2, 0 },
             }, function(ctx)
                 local protocol = require 'bilayer.next_edit.protocol'
-                local preview = require 'bilayer.duet.preview'
+                local preview = require 'bilayer.interweave.preview'
                 local opts = require('bilayer').config.next_edit
                 local snap = assert(protocol.snapshot(ctx.bufnr, opts))
                 local pred = assert(protocol.parse(
@@ -1644,7 +1657,7 @@ return {
                     snap,
                     opts
                 ))
-                helpers.expect_truthy(ctx.duet.present(snap, pred))
+                helpers.expect_truthy(ctx.interweave.present(snap, pred))
                 local marks = vim.api.nvim_buf_get_extmarks(ctx.bufnr, preview.ns_id, 0, -1, { details = true })
                 for _, mark in ipairs(marks) do
                     -- Row 1 (0-based) is the unchanged blank cursor line; it must have no extmarks.

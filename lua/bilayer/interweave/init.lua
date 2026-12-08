@@ -1,8 +1,8 @@
 local api = vim.api
-local context = require 'bilayer.duet.context'
-local edits = require 'bilayer.duet.edits'
-local preview = require 'bilayer.duet.preview'
-local utils = require 'bilayer.duet.utils'
+local context = require 'bilayer.interweave.context'
+local edits = require 'bilayer.interweave.edits'
+local preview = require 'bilayer.interweave.preview'
+local utils = require 'bilayer.interweave.utils'
 local shared_utils = require 'bilayer.utils'
 
 local M = {}
@@ -45,7 +45,7 @@ function M._apply_lines(bufnr, start_row, end_row, proposed)
     return true
 end
 
-M.augroup = api.nvim_create_augroup('BilayerDuet', { clear = true })
+M.augroup = api.nvim_create_augroup('BilayerInterweave', { clear = true })
 
 local internal = {
     states = {},
@@ -97,7 +97,7 @@ local function clear_state(bufnr, state)
 end
 
 local function current_provider()
-    return require('bilayer').config.duet.provider
+    return require('bilayer').config.interweave.provider
 end
 
 ---@param opts? { flush_timeout?: integer, context_lines?: integer, diagnostic?: vim.Diagnostic, on_done?: fun() } flush_timeout bounds the recent-edits wait in milliseconds; defaults to recent_edits.flush_timeout. The other fields are passed to the context builder. on_done runs once the request settles, whether or not it produced a preview.
@@ -114,7 +114,7 @@ local function predict(opts)
     clear_state(bufnr, state)
 
     -- With recent_edits.enabled = 'lazy' the recorder is set up on the first
-    -- prediction rather than at plugin setup, so users who never invoke duet
+    -- prediction rather than at plugin setup, so users who never invoke interweave
     -- pay nothing for it. No-op when already set up or disabled.
     edits.ensure_setup()
 
@@ -125,10 +125,10 @@ local function predict(opts)
 
     local current_context = context.build(bufnr, opts)
     local provider_name = (opts and opts.provider) or current_provider()
-    local ok, backend = pcall(require, 'bilayer.duet.backends.' .. provider_name)
+    local ok, backend = pcall(require, 'bilayer.interweave.backends.' .. provider_name)
 
     if not ok then
-        utils.notify('Bilayer duet provider is not supported: ' .. provider_name, 'error', vim.log.levels.ERROR)
+        utils.notify('Bilayer interweave provider is not supported: ' .. provider_name, 'error', vim.log.levels.ERROR)
         return
     end
 
@@ -136,7 +136,7 @@ local function predict(opts)
     local request_seq = internal.request_seq
     state.pending_seq = request_seq
 
-    utils.notify('Bilayer duet started', 'verbose', vim.log.levels.INFO)
+    utils.notify('Bilayer interweave started', 'verbose', vim.log.levels.INFO)
 
     backend.complete(current_context, function(text)
         vim.schedule(function()
@@ -153,16 +153,16 @@ local function predict(opts)
 
                 if utils.get_changedtick(bufnr) ~= current_context.changedtick then
                     utils.notify(
-                        'Bilayer duet result arrived after the buffer changed; discarded stale preview.',
+                        'Bilayer interweave result arrived after the buffer changed; discarded stale preview.',
                         'verbose',
                         vim.log.levels.INFO
                     )
                     return
                 end
 
-                local parsed, err = utils.parse_duet_response(text, current_context)
+                local parsed, err = utils.parse_interweave_response(text, current_context)
                 if not parsed then
-                    utils.notify('Bilayer duet returned invalid output: ' .. err, 'warn', vim.log.levels.WARN)
+                    utils.notify('Bilayer interweave returned invalid output: ' .. err, 'warn', vim.log.levels.WARN)
                     return
                 end
 
@@ -202,13 +202,13 @@ local function apply()
     local state = get_state(bufnr)
 
     if not state.proposed_lines or not state.range or not state.proposed_cursor then
-        utils.notify('No Bilayer duet prediction to apply.', 'warn', vim.log.levels.WARN)
+        utils.notify('No Bilayer interweave prediction to apply.', 'warn', vim.log.levels.WARN)
         return
     end
 
     if utils.get_changedtick(bufnr) ~= state.changedtick then
         clear_state(bufnr, state)
-        utils.notify('Bilayer duet prediction is stale and has been discarded.', 'warn', vim.log.levels.WARN)
+        utils.notify('Bilayer interweave prediction is stale and has been discarded.', 'warn', vim.log.levels.WARN)
         return
     end
 
@@ -269,14 +269,14 @@ end
 
 --- Repair the diagnostic on the cursor line, or the nearest one in the buffer.
 local function repair()
-    local config = require('bilayer').config.duet
+    local config = require('bilayer').config.interweave
     if not config.repair.enable then
-        utils.notify('Bilayer duet repair is disabled.', 'warn', vim.log.levels.WARN)
+        utils.notify('Bilayer interweave repair is disabled.', 'warn', vim.log.levels.WARN)
         return
     end
 
     if internal.repair_in_flight then
-        utils.notify('Bilayer duet is already repairing a diagnostic.', 'warn', vim.log.levels.WARN)
+        utils.notify('Bilayer interweave is already repairing a diagnostic.', 'warn', vim.log.levels.WARN)
         return
     end
 
@@ -314,7 +314,7 @@ local function repair()
 
     target = target or nearest
     if not target then
-        utils.notify('Bilayer duet found no diagnostic to repair.', 'warn', vim.log.levels.WARN)
+        utils.notify('Bilayer interweave found no diagnostic to repair.', 'warn', vim.log.levels.WARN)
         return
     end
 
@@ -332,12 +332,12 @@ local function repair()
         internal.repair_in_flight = false
         api.nvim_echo({ { '' } }, false, {})
         pcall(api.nvim_exec_autocmds, 'User', { pattern = 'BilayerNextEditChanged', modeline = false })
-        utils.notify('Bilayer duet stopped waiting for an answer', 'warn', vim.log.levels.WARN)
+        utils.notify('Bilayer interweave stopped waiting for an answer', 'warn', vim.log.levels.WARN)
     end, require('bilayer').config.unanswered_timeout_ms)
 
     predict {
         diagnostic = target,
-        provider = require('bilayer').config.duet.repair.provider,
+        provider = require('bilayer').config.interweave.repair.provider,
         on_done = function()
             if unanswered and not unanswered:is_closing() then
                 unanswered:stop()
@@ -370,17 +370,17 @@ local function schedule(bufnr)
         if
             bufnr ~= api.nvim_get_current_buf()
             or not api.nvim_buf_is_loaded(bufnr)
-            or not vim.b[bufnr].bilayer_duet_auto_trigger
+            or not vim.b[bufnr].bilayer_interweave_auto_trigger
             or vim.bo[bufnr].buftype ~= ''
             or not vim.bo[bufnr].modifiable
             or shared_utils.completion_menu_visible()
-            or not shared_utils.run_hooks_until_failure(config.duet.auto_trigger.enable_predicates)
+            or not shared_utils.run_hooks_until_failure(config.interweave.auto_trigger.enable_predicates)
         then
             return
         end
 
-        predict { flush_timeout = config.duet.auto_trigger.flush_timeout }
-    end, config.duet.auto_trigger.debounce)
+        predict { flush_timeout = config.interweave.auto_trigger.flush_timeout }
+    end, config.interweave.auto_trigger.debounce)
     internal.timer = scheduled
 end
 
@@ -393,7 +393,8 @@ local function on_text_changed(info)
 
     local next_edit = require('bilayer').config.next_edit
     if
-        vim.b[info.buf].bilayer_duet_auto_trigger and not (next_edit and next_edit.enable and next_edit.auto_trigger)
+        vim.b[info.buf].bilayer_interweave_auto_trigger
+        and not (next_edit and next_edit.enable and next_edit.auto_trigger)
     then
         schedule(info.buf)
     end
@@ -410,21 +411,21 @@ local action = {
         return preview.is_visible(bufnr, state)
     end,
     enable_auto_trigger = function()
-        vim.b.bilayer_duet_auto_trigger = true
-        vim.notify('Bilayer Duet auto trigger enabled', vim.log.levels.INFO)
+        vim.b.bilayer_interweave_auto_trigger = true
+        vim.notify('Bilayer Interweave auto trigger enabled', vim.log.levels.INFO)
     end,
     disable_auto_trigger = function()
-        vim.b.bilayer_duet_auto_trigger = false
+        vim.b.bilayer_interweave_auto_trigger = false
         stop_timer()
-        vim.notify('Bilayer Duet auto trigger disabled', vim.log.levels.INFO)
+        vim.notify('Bilayer Interweave auto trigger disabled', vim.log.levels.INFO)
     end,
     toggle_auto_trigger = function()
-        vim.b.bilayer_duet_auto_trigger = not vim.b.bilayer_duet_auto_trigger
-        if not vim.b.bilayer_duet_auto_trigger then
+        vim.b.bilayer_interweave_auto_trigger = not vim.b.bilayer_interweave_auto_trigger
+        if not vim.b.bilayer_interweave_auto_trigger then
             stop_timer()
         end
         vim.notify(
-            'Bilayer Duet auto trigger ' .. (vim.b.bilayer_duet_auto_trigger and 'enabled' or 'disabled'),
+            'Bilayer Interweave auto trigger ' .. (vim.b.bilayer_interweave_auto_trigger and 'enabled' or 'disabled'),
             vim.log.levels.INFO
         )
     end,
@@ -432,7 +433,7 @@ local action = {
 
 M.action = action
 
----Show a validated full-file edit prediction in the duet preview.
+---Show a validated full-file edit prediction in the interweave preview.
 ---@param snapshot table
 ---@param prediction table
 ---@param on_accept? fun()
@@ -532,7 +533,7 @@ end
 --- Return a short statusline hint for the current buffer, or an empty string.
 ---@return string
 function M.hint()
-    local repair = require('bilayer').config.duet.repair
+    local repair = require('bilayer').config.interweave.repair
     if not repair.enable or not repair.hint then
         return ''
     end
@@ -552,39 +553,39 @@ function M.setup()
 
     local config = require('bilayer').config
 
-    if type(config.duet.repair.keymap) == 'string' then
-        vim.keymap.set('n', config.duet.repair.keymap, repair, {
-            desc = 'Bilayer duet repair',
+    if type(config.interweave.repair.keymap) == 'string' then
+        vim.keymap.set('n', config.interweave.repair.keymap, repair, {
+            desc = 'Bilayer interweave repair',
         })
 
         -- The key works from insert mode too, where the error worth repairing
         -- is usually noticed. A key that starts with a character people type
         -- stays out of insert mode, where it would hold that character back
         -- while the editor waits for the rest of the mapping.
-        if not shared_utils.starts_with_typed_char(config.duet.repair.keymap) then
-            vim.keymap.set('i', config.duet.repair.keymap, repair, {
-                desc = 'Bilayer duet repair',
+        if not shared_utils.starts_with_typed_char(config.interweave.repair.keymap) then
+            vim.keymap.set('i', config.interweave.repair.keymap, repair, {
+                desc = 'Bilayer interweave repair',
             })
         end
     end
 
-    if #config.duet.auto_trigger.auto_trigger_ft > 0 then
+    if #config.interweave.auto_trigger.auto_trigger_ft > 0 then
         api.nvim_create_autocmd('FileType', {
-            pattern = config.duet.auto_trigger.auto_trigger_ft,
+            pattern = config.interweave.auto_trigger.auto_trigger_ft,
             callback = function()
-                if not vim.tbl_contains(config.duet.auto_trigger.auto_trigger_ignore_ft, vim.bo.ft) then
-                    vim.b.bilayer_duet_auto_trigger = true
+                if not vim.tbl_contains(config.interweave.auto_trigger.auto_trigger_ignore_ft, vim.bo.ft) then
+                    vim.b.bilayer_interweave_auto_trigger = true
                 end
             end,
             group = M.augroup,
-            desc = '[bilayer.duet] filetype auto trigger',
+            desc = '[bilayer.interweave] filetype auto trigger',
         })
     end
 
     api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI', 'TextChangedP' }, {
         group = M.augroup,
         callback = on_text_changed,
-        desc = '[bilayer.duet] clear preview and schedule auto trigger on text change',
+        desc = '[bilayer.interweave] clear preview and schedule auto trigger on text change',
     })
 
     api.nvim_create_autocmd('BufLeave', {
@@ -593,7 +594,7 @@ function M.setup()
             preview.hide_hint()
             require('bilayer.virtualtext').show_current_line_blame('preview:' .. info.buf)
         end,
-        desc = '[bilayer.duet] put the current-line blame back when the preview buffer is left',
+        desc = '[bilayer.interweave] put the current-line blame back when the preview buffer is left',
     })
 
     api.nvim_create_autocmd('BufEnter', {
@@ -610,7 +611,7 @@ function M.setup()
                 preview.render(info.buf, state)
             end
         end,
-        desc = '[bilayer.duet] draw the preview again when its buffer comes back',
+        desc = '[bilayer.interweave] draw the preview again when its buffer comes back',
     })
 
     api.nvim_create_autocmd('BufWipeout', {
@@ -620,7 +621,7 @@ function M.setup()
             preview.hide_hint()
             require('bilayer.virtualtext').show_current_line_blame('preview:' .. info.buf)
         end,
-        desc = '[bilayer.duet] clear state on buf wipeout',
+        desc = '[bilayer.interweave] clear state on buf wipeout',
     })
 
     edits.setup()

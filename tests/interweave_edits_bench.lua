@@ -1,4 +1,4 @@
--- Benchmarks the duet edit recorder's main resource costs:
+-- Benchmarks the interweave edit recorder's main resource costs:
 --   1. per-change debounce and autocmd callback overhead
 --   2. temp-file snapshot write and end-to-end async flush latency for
 --      sparse and bulk edits (write pending file + external diff + record)
@@ -7,7 +7,7 @@
 --
 -- Run from the repository root with:
 --   nvim --headless -u NONE -i NONE --cmd "set noswapfile" \
---     +"luafile tests/duet_edits_bench.lua" +"qa!"
+--     +"luafile tests/interweave_edits_bench.lua" +"qa!"
 
 local api = vim.api
 
@@ -25,7 +25,7 @@ end
 local function benchmark_flush_patterns(line_count)
     local helpers = require 'tests.helpers'
     helpers.setup_root_config {
-        duet = {
+        interweave = {
             recent_edits = {
                 -- Never let the bounded wait truncate a measured flush or
                 -- leak an in-flight diff into the next measurement.
@@ -38,7 +38,7 @@ local function benchmark_flush_patterns(line_count)
             },
         },
     }
-    local edits = require 'bilayer.duet.edits'
+    local edits = require 'bilayer.interweave.edits'
 
     local bufnr = api.nvim_create_buf(true, false)
     local original = make_source_lines(line_count)
@@ -104,7 +104,7 @@ end
 local function benchmark_change_callback()
     local helpers = require 'tests.helpers'
     helpers.setup_root_config {
-        duet = {
+        interweave = {
             recent_edits = {
                 enabled = true,
                 debounce = 60000,
@@ -112,7 +112,7 @@ local function benchmark_change_callback()
         },
     }
 
-    local edits = require 'bilayer.duet.edits'
+    local edits = require 'bilayer.interweave.edits'
     edits.setup()
 
     local timer = assert(vim.uv.new_timer())
@@ -155,20 +155,20 @@ local function benchmark_change_callback()
     )
 
     edits.reset()
-    api.nvim_del_augroup_by_name 'BilayerDuetEdits'
+    api.nvim_del_augroup_by_name 'BilayerInterweaveEdits'
 end
 
 local function benchmark_tracking_memory()
     local helpers = require 'tests.helpers'
     helpers.setup_root_config {
-        duet = {
+        interweave = {
             recent_edits = {
                 max_buffer_size = 1000000,
             },
         },
     }
 
-    local edits = require 'bilayer.duet.edits'
+    local edits = require 'bilayer.interweave.edits'
     local buffers = {}
     local repeated_text = string.rep('x', 890)
 

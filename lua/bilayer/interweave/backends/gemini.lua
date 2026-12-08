@@ -1,5 +1,5 @@
-local common = require 'bilayer.duet.backends.common'
-local utils = require 'bilayer.duet.utils'
+local common = require 'bilayer.interweave.backends.common'
+local utils = require 'bilayer.interweave.utils'
 
 local M = {}
 
@@ -33,19 +33,19 @@ end
 
 function M.complete(context, callback)
     local root_config = require('bilayer').config
-    local duet_config = root_config.duet
-    local options = vim.deepcopy(duet_config.provider_options.gemini)
+    local interweave_config = root_config.interweave
+    local options = vim.deepcopy(interweave_config.provider_options.gemini)
     local api_key = utils.get_api_key(options.api_key)
 
     if not api_key then
-        utils.notify('Bilayer duet Gemini API key is not set.', 'error', vim.log.levels.ERROR)
+        utils.notify('Bilayer interweave Gemini API key is not set.', 'error', vim.log.levels.ERROR)
         callback(nil)
         return
     end
 
     common.terminate_all_jobs()
 
-    local prompt = utils.make_duet_llm_shot(context, options.chat_input)
+    local prompt = utils.make_interweave_llm_shot(context, options.chat_input)
     local messages =
         transform_openai_chat_to_gemini_chat(vim.deepcopy(utils.get_or_eval_value(options.few_shots) or {}))
     table.insert(messages, {
@@ -84,11 +84,11 @@ function M.complete(context, callback)
         transformed_data.end_point,
         transformed_data.headers,
         data_file,
-        duet_config.request_timeout
+        interweave_config.request_timeout
     )
 
     local timestamp = os.time()
-    utils.run_event('BilayerDuetRequestStartedPre', {
+    utils.run_event('BilayerInterweaveRequestStartedPre', {
         provider = 'gemini',
         name = 'Gemini',
         model = options.model,
@@ -98,7 +98,7 @@ function M.complete(context, callback)
 
     local job = common.start_job(root_config.curl_cmd, args, {
         on_exit = function(_, result)
-            utils.run_event('BilayerDuetRequestFinished', {
+            utils.run_event('BilayerInterweaveRequestFinished', {
                 provider = 'gemini',
                 name = 'Gemini',
                 model = options.model,
@@ -112,7 +112,7 @@ function M.complete(context, callback)
         end,
         on_spawn_error = function()
             vim.uv.fs_unlink(data_file)
-            utils.run_event('BilayerDuetRequestFinished', {
+            utils.run_event('BilayerInterweaveRequestFinished', {
                 provider = 'gemini',
                 name = 'Gemini',
                 model = options.model,
@@ -128,7 +128,7 @@ function M.complete(context, callback)
         return
     end
 
-    utils.run_event('BilayerDuetRequestStarted', {
+    utils.run_event('BilayerInterweaveRequestStarted', {
         provider = 'gemini',
         name = 'Gemini',
         model = options.model,

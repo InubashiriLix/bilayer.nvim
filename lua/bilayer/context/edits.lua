@@ -180,7 +180,7 @@ end
 ---@return bilayer.context.edits.Record[]
 function M.recent()
     if shared_config() then
-        local actual = require('bilayer.duet.edits').get_events(shared_buffer or vim.api.nvim_get_current_buf())
+        local actual = require('bilayer.interweave.edits').get_events(shared_buffer or vim.api.nvim_get_current_buf())
         local out = {}
         local limit = math.max(0, settings().recent_edits_max or 3)
         for index = #actual, 1, -1 do
@@ -218,7 +218,7 @@ end
 function M.revision()
     if shared_config() then
         local bufnr = vim.api.nvim_get_current_buf()
-        local actual = require('bilayer.duet.edits').get_events(bufnr)
+        local actual = require('bilayer.interweave.edits').get_events(bufnr)
         local parts = { tostring(bufnr) }
         for _, event in ipairs(actual) do
             parts[#parts + 1] = tostring(event.seq) .. ':' .. (event.path or '')

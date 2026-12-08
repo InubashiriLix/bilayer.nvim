@@ -31,12 +31,12 @@
 
 ### 2.2 零 `Alt` · 零 `<leader>` 纯 `Ctrl` 键位与 Insert 焦点切换
 已同步插件代码（`config.lua`, `virtualtext.lua`, `next_edit/config.lua`, `next_edit/init.lua`, `lualine.lua`）与用户本地 [bilayer.lua](file:///home/inubashiri/.config/nvim/lua/plugins/ai/bilayer.lua)：
-- **Insert (`i`)**：`<C-y>` 统一接受（FIM 优先，FIM 隐藏时转 Next Edit）、`<C-u>` 接受一词、`<C-t>` 统一取消（FIM > Next Edit）、`<C-;>` 切换 `<C-n>/<C-p>` 焦点（`blink` ⇄ `FIM`，`InsertLeave` 自动复位，Lualine 显示 `⇄FIM`）、`<C-.>` 手动预测 Next Edit、`<C-'>` 诊断修复 `duet.repair`。
+- **Insert (`i`)**：`<C-y>` 统一接受（FIM 优先，FIM 隐藏时转 Next Edit）、`<C-u>` 接受一词、`<C-t>` 统一取消（FIM > Next Edit）、`<C-;>` 切换 `<C-n>/<C-p>` 焦点（`blink` ⇄ `FIM`，`InsertLeave` 自动复位，Lualine 显示 `⇄FIM`）、`<C-.>` 手动预测 Next Edit、`<C-'>` 诊断修复 `interweave.repair`。
 - **Normal (`n`)**：`<C-y>` 跳转/应用 hunk、`<C-t>` 跳过 hunk、`<C-n>`/`<C-p>` 仅多 hunk 队列（>1）时切 hunk、`<C-g>` 一键 `apply_all`、`<C-.>` 手动预测、`<C-'>` 诊断修复。
 - **禁区（绝不触碰）**：`<A-*>`（Kitty）、`<C-h/j/k/l>` `<C-s>` `<C-/>`（LazyVim）、`<C-b/f/e/k/Space>`（`blink.cmp`）、`<leader>a*`（Avante/Sidekick）。
 
 ### 2.3 NES 预览净化、触发收敛与 Fast-Path 加固
-- `lua/bilayer/duet/preview.lua`：Next Edit 模式下彻底禁止 `render_cursor_on_unchanged_line()`（修复未改动行被复制到行尾的 bug），跳过多行 hunk 内 `buffer_line == proposed_line` 的相同行。
+- `lua/bilayer/interweave/preview.lua`：Next Edit 模式下彻底禁止 `render_cursor_on_unchanged_line()`（修复未改动行被复制到行尾的 bug），跳过多行 hunk 内 `buffer_line == proposed_line` 的相同行。
 - `lua/bilayer/next_edit/protocol.lua`：`M.sanitize_prediction()` 与 `M.has_meaningful_history()`。
 - `lua/bilayer/next_edit/init.lua` + `config.lua`：`triggers.on_insert_edit`（用户配置设为 `false`，打字交给 FIM，聚焦 `InsertLeave` 60ms / `after_fim_accept` / Normal `TextChanged` / 诊断）和 `smart_abstain.require_signal_on_idle = true`；空行 `<CR><Esc>` 与无历史无报错的 `CursorHold` 自动静默。
 - `lua/bilayer/next_edit/request.lua`：收紧 `proactive_v1` 提示词并附加光标上下 20 行带行号 `focus_excerpt`（default 和 `grounded_v1` 保持原样，勿动）。
@@ -122,7 +122,7 @@ STYLUA=/home/inubashiri/.local/share/nvim/mason/bin/stylua
 # 1. Lua 格式检查
 $STYLUA --check \
   lua/bilayer/config.lua lua/bilayer/virtualtext.lua lua/bilayer/lualine.lua \
-  lua/bilayer/duet/init.lua lua/bilayer/duet/preview.lua \
+  lua/bilayer/interweave/init.lua lua/bilayer/interweave/preview.lua \
   lua/bilayer/next_edit/config.lua lua/bilayer/next_edit/init.lua \
   lua/bilayer/next_edit/protocol.lua lua/bilayer/next_edit/request.lua \
   lua/bilayer/next_edit/fast_path.lua lua/bilayer/core_client.lua \
@@ -131,7 +131,7 @@ $STYLUA --check \
 
 # 2. 10 个自包含单元测试集（真实执行断言，全部必须 rc=0）
 for spec in \
-  tests/next_edit_ux_spec.lua tests/duet_preview_spec.lua \
+  tests/next_edit_ux_spec.lua tests/interweave_preview_spec.lua \
   tests/next_edit_protocol_spec.lua tests/rust_core_spec.lua \
   tests/lualine_stats_spec.lua tests/fallback_preview_spec.lua \
   tests/blink_avoidance_spec.lua tests/virtualtext_spec.lua \
@@ -193,7 +193,7 @@ BENCH_LIVE=1 BENCH_ARM=proactive_v1 BENCH_BANK_CASES=24 BENCH_CONCURRENCY=8 \
 
 1. **`tests/next_edit_protocol_spec.lua:215`**：未开启 `ui.hunk_queue` 时强制 `max_edits <= 3`；保持该分支不动。
 2. **`tests/next_edit_grounded_prompt_spec.lua`**：锁死了 default 和 `grounded_v1` 的精确 prompt 字段与 SHA-256，所有新 prompt 实验只改 `proactive_v1`。注意该文件 `require 'identity'`，仓里没有这个模块，**跑不起来**——它是历史遗留文件，不在门禁里。
-3. **`tests/duet_preview_spec.lua`**：纯 Duet 模式（`state.next_edit_snapshot == nil`）依赖 `render_cursor_on_unchanged_line()`，不要破坏该分支。
+3. **`tests/interweave_preview_spec.lua`**：纯 Interweave 模式（`state.next_edit_snapshot == nil`）依赖 `render_cursor_on_unchanged_line()`，不要破坏该分支。
 4. **headless 里改 `vim.o.lines` 不会重排窗口**：没有 UI 就没有 resize 事件，窗口高度保持旧值。写依赖窗口高度的测试要同时 `nvim_win_set_height(0, ...)`（见 `tests/fallback_preview_spec.lua` 的 float 降级用例）。
 5. **`tests/next_edit_ux_spec.lua` 的 `with_workspace`**：配置要用 `next_edit = {...}` / `root_config = {...}` / `config = {...}`，**不是** `config.next_edit` 以外再包一层；早期 4 个用例写成 `config = {...}` 被静默忽略，导致键位断言假失败（已修）。
 6. **沙盒限制**：`bilayer.nvim` 和 `~/.config/nvim` 都在当前默认 workspace 外；`stylua` 和离线 `nvim` 测试可沙盒内跑（需指定 `XDG_STATE_HOME` 到可写目录），`git` 写操作和真机 API 请求需要 `BypassSandbox: true`。

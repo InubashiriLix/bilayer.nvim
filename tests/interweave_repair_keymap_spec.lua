@@ -17,7 +17,7 @@ end
 local function bind(key)
     clear_keymaps(key)
     helpers.setup_root_config {
-        duet = {
+        interweave = {
             repair = {
                 keymap = key,
             },
@@ -25,8 +25,8 @@ local function bind(key)
     }
 
     -- This is the call bilayer.setup() makes.
-    local duet = helpers.reload 'bilayer.duet'
-    duet.setup()
+    local interweave = helpers.reload 'bilayer.interweave'
+    interweave.setup()
 
     local normal = vim.fn.maparg(key, 'n')
     local insert = vim.fn.maparg(key, 'i')
@@ -60,15 +60,15 @@ return {
         run = function()
             clear_keymaps(leader_key)
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     repair = {
                         keymap = false,
                     },
                 },
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
 
             local normal = vim.fn.maparg(leader_key, 'n')
             local insert = vim.fn.maparg(leader_key, 'i')

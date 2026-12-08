@@ -1,14 +1,14 @@
 local api = vim.api
-local utils = require 'bilayer.duet.utils'
+local utils = require 'bilayer.interweave.utils'
 local M = {}
 
-M.ns_id = api.nvim_create_namespace 'bilayer.duet'
+M.ns_id = api.nvim_create_namespace 'bilayer.interweave'
 
 local default_highlights = {
-    BilayerDuetAdd = 'DiffAdd',
-    BilayerDuetDelete = 'DiffDelete',
-    BilayerDuetComment = 'Comment',
-    BilayerDuetCursor = 'IncSearch',
+    BilayerInterweaveAdd = 'DiffAdd',
+    BilayerInterweaveDelete = 'DiffDelete',
+    BilayerInterweaveComment = 'Comment',
+    BilayerInterweaveCursor = 'IncSearch',
     BilayerNextEditSign = 'Special',
     BilayerNextEditQueuedSign = 'Comment',
     BilayerNextEditJumpCue = 'Comment',
@@ -23,9 +23,9 @@ end
 ---@diagnostic disable-next-line: deprecated
 local diff = (vim.text and vim.text.diff) or vim.diff
 
----@alias BilayerDuetHunk integer[]
+---@alias BilayerInterweaveHunk integer[]
 
----@return BilayerDuetHunk[]
+---@return BilayerInterweaveHunk[]
 local function get_hunks(state)
     local original
     if not state.original_lines or #state.original_lines == 0 then
@@ -122,7 +122,7 @@ local function make_chunks(text, hl_group, cursor_col, cursor_char)
     if #before > 0 then
         table.insert(chunks, { before, hl_group })
     end
-    table.insert(chunks, { cursor_char, 'BilayerDuetCursor' })
+    table.insert(chunks, { cursor_char, 'BilayerInterweaveCursor' })
     if #after > 0 then
         table.insert(chunks, { after, hl_group })
     end
@@ -160,7 +160,7 @@ local function render_inserted_lines(bufnr, state, row, lines, proposed_indices,
     local virt_lines = {}
     for i = 1, limit do
         local col = cursor_col_for(state, proposed_indices[i])
-        local chunks = make_chunks(lines[i], 'BilayerDuetAdd', col, cursor_char)
+        local chunks = make_chunks(lines[i], 'BilayerInterweaveAdd', col, cursor_char)
         table.insert(virt_lines, chunks)
     end
     if state.virt_rows_left then
@@ -168,7 +168,7 @@ local function render_inserted_lines(bufnr, state, row, lines, proposed_indices,
     end
 
     if limit < #lines and limit > 0 then
-        table.insert(virt_lines, { { (' … (+%d lines) '):format(#lines - limit), 'BilayerDuetComment' } })
+        table.insert(virt_lines, { { (' … (+%d lines) '):format(#lines - limit), 'BilayerInterweaveComment' } })
     end
     if #virt_lines == 0 then
         return
@@ -180,7 +180,7 @@ local function render_inserted_lines(bufnr, state, row, lines, proposed_indices,
     })
 end
 
----@param hunk BilayerDuetHunk
+---@param hunk BilayerInterweaveHunk
 local function render_hunk(bufnr, state, hunk, cursor_char)
     local original_start, original_count, proposed_start, proposed_count = unpack(hunk)
     local pair_count = math.min(original_count, proposed_count)
@@ -214,12 +214,12 @@ local function render_hunk(bufnr, state, hunk, cursor_char)
                     if del_end > del_start then
                         add_extmark(bufnr, state, buffer_row, {
                             end_col = del_end,
-                            hl_group = 'BilayerDuetDelete',
+                            hl_group = 'BilayerInterweaveDelete',
                         }, del_start)
                     end
                     if ins_text ~= '' then
                         add_extmark(bufnr, state, buffer_row, {
-                            virt_text = { { ins_text, 'BilayerDuetAdd' } },
+                            virt_text = { { ins_text, 'BilayerInterweaveAdd' } },
                             virt_text_pos = 'inline',
                             hl_mode = 'replace',
                         }, del_end)
@@ -227,11 +227,11 @@ local function render_hunk(bufnr, state, hunk, cursor_char)
                 end
             end
             if not used_inline then
-                local chunks = make_chunks(proposed_line, 'BilayerDuetAdd', col, cursor_char)
+                local chunks = make_chunks(proposed_line, 'BilayerInterweaveAdd', col, cursor_char)
 
                 add_extmark(bufnr, state, buffer_row, {
                     end_col = #buffer_line,
-                    hl_group = 'BilayerDuetDelete',
+                    hl_group = 'BilayerInterweaveDelete',
                     virt_text = chunks,
                     virt_text_pos = 'eol',
                 })
@@ -244,7 +244,7 @@ local function render_hunk(bufnr, state, hunk, cursor_char)
         local buffer_line = api.nvim_buf_get_lines(bufnr, buffer_row, buffer_row + 1, false)[1] or ''
         add_extmark(bufnr, state, buffer_row, {
             end_col = #buffer_line,
-            hl_group = 'BilayerDuetDelete',
+            hl_group = 'BilayerInterweaveDelete',
         })
     end
 
@@ -279,7 +279,7 @@ local function render_hunk(bufnr, state, hunk, cursor_char)
 end
 
 --- Render the cursor on an unchanged line (not covered by any hunk).
----@param hunks BilayerDuetHunk[]
+---@param hunks BilayerInterweaveHunk[]
 local function render_cursor_on_unchanged_line(bufnr, state, hunks, cursor_char)
     local c = state.proposed_cursor
     if not c then
@@ -309,7 +309,7 @@ local function render_cursor_on_unchanged_line(bufnr, state, hunks, cursor_char)
     local buffer_row = state.range.start_row + original_row_1based - 1
 
     local line_text = state.proposed_lines[proposed_row_1based] or ''
-    local chunks = make_chunks(line_text, 'BilayerDuetComment', c.col, cursor_char)
+    local chunks = make_chunks(line_text, 'BilayerInterweaveComment', c.col, cursor_char)
 
     add_extmark(bufnr, state, buffer_row, {
         virt_text = chunks,
@@ -329,18 +329,18 @@ local hint = {
     drawn = nil,
 }
 
----@class bilayer.DuetPreviewKeys
+---@class bilayer.InterweavePreviewKeys
 ---@field apply? string
 ---@field dismiss? string
 
 ---The keys that apply or dismiss a preview.
 ---
----A key set in `duet.preview.keymap` is used as it is. An unset one falls back
+---A key set in `interweave.preview.keymap` is used as it is. An unset one falls back
 ---to the matching key in `virtualtext.keymap`; false binds no key.
----@return bilayer.DuetPreviewKeys
+---@return bilayer.InterweavePreviewKeys
 function M.keys()
     local config = require('bilayer').config
-    local preview_keymap = config.duet.preview.keymap or {}
+    local preview_keymap = config.interweave.preview.keymap or {}
     local virtualtext_keymap = config.virtualtext.keymap or {}
 
     local apply = preview_keymap.apply
@@ -361,13 +361,13 @@ end
 local function hint_text()
     local keys = M.keys()
 
-    local apply = keys.apply and (keys.apply .. ' apply') or ':Bilayer duet apply'
-    local dismiss = keys.dismiss and (keys.dismiss .. ' dismiss') or ':Bilayer duet dismiss'
+    local apply = keys.apply and (keys.apply .. ' apply') or ':Bilayer interweave apply'
+    local dismiss = keys.dismiss and (keys.dismiss .. ' dismiss') or ':Bilayer interweave dismiss'
 
     return ' ' .. apply .. '   ' .. dismiss
 end
 
----@class bilayer.DuetPreviewBinding
+---@class bilayer.InterweavePreviewBinding
 ---@field mode string
 ---@field key string
 
@@ -389,7 +389,7 @@ end
 local function bind_keys(bufnr, state)
     unbind_keys(bufnr, state)
 
-    local actions = require('bilayer.duet').action
+    local actions = require('bilayer.interweave').action
     if state.next_edit_snapshot ~= nil then
         local ne_cfg = require('bilayer').config.next_edit
         local km = ne_cfg and ne_cfg.keymap or {}
@@ -409,7 +409,7 @@ local function bind_keys(bufnr, state)
     end
     local keys = M.keys()
 
-    ---@type bilayer.DuetPreviewBinding[]
+    ---@type bilayer.InterweavePreviewBinding[]
     local bindings = {}
 
     for _, entry in ipairs {
@@ -421,7 +421,7 @@ local function bind_keys(bufnr, state)
             for _, mode in ipairs { 'n', 'i' } do
                 vim.keymap.set(mode, key, action, {
                     buffer = bufnr,
-                    desc = 'Bilayer duet ' .. name .. ' prediction',
+                    desc = 'Bilayer interweave ' .. name .. ' prediction',
                 })
                 table.insert(bindings, { mode = mode, key = key })
             end
@@ -650,14 +650,14 @@ local function preview_row_budget(state)
             return 0
         end
     end
-    local preview = require('bilayer').config.duet.preview or {}
+    local preview = require('bilayer').config.interweave.preview or {}
     local cap = preview.max_rows or 12
     local room = api.nvim_win_get_height(0) - vim.fn.winline()
     return math.max(0, math.min(cap, room - 1))
 end
 
 function M.render(bufnr, state)
-    local config = require('bilayer').config.duet
+    local config = require('bilayer').config.interweave
     -- Reserve the sign column up front, so the text does not shift sideways when
     -- the first gutter marker of a Next Edit preview appears.
     if type(state.next_edit_snapshot) == 'table' then
@@ -671,7 +671,7 @@ function M.render(bufnr, state)
             end)
         end
     end
-    -- Only Next Edit previews are kept from scrolling the window; the plain Duet
+    -- Only Next Edit previews are kept from scrolling the window; the plain Interweave
     -- preview places the cursor itself and keeps its old behaviour.
     local keep_view = state.next_edit_snapshot ~= nil
     local view = keep_view and vim.fn.winsaveview() or nil
@@ -679,7 +679,7 @@ function M.render(bufnr, state)
     M.clear(bufnr, state)
     state.virt_rows_left = keep_view and preview_row_budget(state) or nil
 
-    ---@type BilayerDuetHunk[]
+    ---@type BilayerInterweaveHunk[]
     local hunks = get_hunks(state)
     local cursor_char = config.preview.cursor
 
@@ -687,7 +687,7 @@ function M.render(bufnr, state)
         if state.next_edit_snapshot == nil then
             render_cursor_on_unchanged_line(bufnr, state, hunks, cursor_char)
             if not state.proposed_cursor then
-                utils.notify('Bilayer duet predicts no text changes.', 'warn', vim.log.levels.WARN)
+                utils.notify('Bilayer interweave predicts no text changes.', 'warn', vim.log.levels.WARN)
             end
         end
     else

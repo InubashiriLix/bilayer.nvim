@@ -43,7 +43,7 @@ function M.setup(config)
         require('cmp').register_source('bilayer', require('bilayer.cmp'):new())
     end
 
-    require('bilayer.duet').setup()
+    require('bilayer.interweave').setup()
     require('bilayer.next_edit').setup()
     require('bilayer.virtualtext').setup()
     require('bilayer.lsp').setup()
@@ -196,7 +196,7 @@ local function bilayer_complete(arglead, cmdline, _)
     local completions = {
         cmp = { enable = true, disable = true, toggle = true },
         blink = { enable = true, disable = true, toggle = true },
-        duet = {
+        interweave = {
             predict = true,
             apply = true,
             dismiss = true,
@@ -314,15 +314,15 @@ vim.api.nvim_create_user_command('Bilayer', function(args)
     actions.lsp = require('bilayer.lsp').actions
     actions.next_edit = require('bilayer.next_edit').action
 
-    local duet_action = require('bilayer.duet').action
-    actions.duet = {
-        predict = duet_action.predict,
-        apply = duet_action.apply,
-        dismiss = duet_action.dismiss,
-        repair = duet_action.repair,
-        enable = duet_action.enable_auto_trigger,
-        disable = duet_action.disable_auto_trigger,
-        toggle = duet_action.toggle_auto_trigger,
+    local interweave_action = require('bilayer.interweave').action
+    actions.interweave = {
+        predict = interweave_action.predict,
+        apply = interweave_action.apply,
+        dismiss = interweave_action.dismiss,
+        repair = interweave_action.repair,
+        enable = interweave_action.enable_auto_trigger,
+        disable = interweave_action.disable_auto_trigger,
+        toggle = interweave_action.toggle_auto_trigger,
     }
 
     actions.change_provider = setmetatable({}, {
@@ -346,9 +346,9 @@ vim.api.nvim_create_user_command('Bilayer', function(args)
         local ne = require 'bilayer.next_edit'
         local ne_state = ne.lualine_state()
         local m = ne.metrics()
-        local duet = require 'bilayer.duet'
-        local repair_str = duet.is_repairing() and 'repairing'
-            or (duet.is_repair_visible() and 'preview ready' or 'idle')
+        local interweave = require 'bilayer.interweave'
+        local repair_str = interweave.is_repairing() and 'repairing'
+            or (interweave.is_repair_visible() and 'preview ready' or 'idle')
         local lines = {
             ('Bilayer Status [%s]'):format(engine),
             ('  FIM: %s | req=%d err=%d acc=%d%%'):format(

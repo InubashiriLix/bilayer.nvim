@@ -2,7 +2,7 @@ local helpers = require 'tests.helpers'
 
 return {
     {
-        name = 'duet.action.predict works through the openai-compatible streaming transport',
+        name = 'interweave.action.predict works through the openai-compatible streaming transport',
         run = function()
             local original_api_key = vim.env.OPENROUTER_API_KEY
             local bufnr
@@ -14,7 +14,7 @@ return {
 
                 helpers.setup_root_config {
                     curl_cmd = mock,
-                    duet = {
+                    interweave = {
                         provider = 'openai_compatible',
                         request_timeout = 2,
                         editable_region = {
@@ -33,22 +33,22 @@ return 42<cursor_position/>
                     },
                 }
 
-                local duet = helpers.reload 'bilayer.duet'
-                duet.setup()
+                local interweave = helpers.reload 'bilayer.interweave'
+                interweave.setup()
 
                 bufnr = helpers.create_buffer({ 'return 1' }, { 1, 8 })
 
-                duet.action.predict()
+                interweave.action.predict()
 
                 helpers.wait_until(function()
-                    return duet.action.is_visible()
-                end, 3000, 'duet preview did not become visible through the transport test')
+                    return interweave.action.is_visible()
+                end, 3000, 'interweave preview did not become visible through the transport test')
 
-                duet.action.apply()
+                interweave.action.apply()
 
                 helpers.expect_equal(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { 'return 42' })
                 helpers.expect_equal(vim.api.nvim_win_get_cursor(0), { 1, 8 })
-                helpers.expect_falsy(duet.action.is_visible(), 'preview should be cleared after apply')
+                helpers.expect_falsy(interweave.action.is_visible(), 'preview should be cleared after apply')
             end, debug.traceback)
 
             vim.env.OPENROUTER_API_KEY = original_api_key

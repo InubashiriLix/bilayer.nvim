@@ -36,7 +36,7 @@ local function setup(overrides)
         -- the backend sent, so they switch it off.
         before_cursor_filter_length = 0,
         after_cursor_filter_length = 0,
-        duet = {
+        interweave = {
             repair = { keymap = '<leader>ar' },
         },
         virtualtext = {

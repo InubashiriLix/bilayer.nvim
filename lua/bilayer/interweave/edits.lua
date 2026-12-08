@@ -2,7 +2,7 @@ local api = vim.api
 
 local M = {}
 
----@class bilayer.DuetEditEvent
+---@class bilayer.InterweaveEditEvent
 ---@field bufnr integer
 ---@field filename string home-relative buffer name ('~'-shortened), or '[No Name]'
 ---@field diff string unified diff hunks without file headers or trailing newline
@@ -12,7 +12,7 @@ local M = {}
 ---@field first_line integer? First changed line, one-based.
 ---@field last_line integer? Last changed line, one-based.
 
----@class bilayer.DuetEditBufferState
+---@class bilayer.InterweaveEditBufferState
 ---@field snapshot_file string temp file holding the baseline text
 ---@field pending_file string temp file the next burst is written into
 ---@field changedtick integer changedtick when snapshot_file was written
@@ -21,14 +21,14 @@ local M = {}
 ---@field orphaned boolean? the buffer died while this state's final diff was in flight
 
 local internal = {
-    ---@type table<integer, bilayer.DuetEditBufferState>
+    ---@type table<integer, bilayer.InterweaveEditBufferState>
     buffers = {},
     ---States whose buffer died with a diff still in flight. They are no
     ---longer reachable through `buffers`, so reset needs this set to cancel
     ---them; a completing orphan removes itself.
-    ---@type table<bilayer.DuetEditBufferState, true>
+    ---@type table<bilayer.InterweaveEditBufferState, true>
     orphans = {},
-    ---@type bilayer.DuetEditEvent[] oldest first
+    ---@type bilayer.InterweaveEditEvent[] oldest first
     events = {},
     total_chars = 0,
     -- Set when the diff program vanishes mid-session, so the recorder fails
@@ -38,14 +38,14 @@ local internal = {
     started = false,
 }
 
--- The recorder owns its augroup (rather than sharing bilayer.duet's), so it
--- can clear its own registrations without touching duet's autocmds.
-local augroup_name = 'BilayerDuetEdits'
+-- The recorder owns its augroup (rather than sharing bilayer.interweave's), so it
+-- can clear its own registrations without touching interweave's autocmds.
+local augroup_name = 'BilayerInterweaveEdits'
 
----@return bilayer.DuetRecentEdits?
+---@return bilayer.InterweaveRecentEdits?
 local function get_config()
     local bilayer = require 'bilayer'
-    return bilayer.config and bilayer.config.duet.recent_edits or nil
+    return bilayer.config and bilayer.config.interweave.recent_edits or nil
 end
 
 ---@return table?
@@ -83,7 +83,7 @@ end
 ---Nils the process field before killing: the late on_exit callback compares
 ---its process object against state.process and reduces to a no-op after this
 ---swap, so a cancelled diff can never record an event.
----@param state bilayer.DuetEditBufferState
+---@param state bilayer.InterweaveEditBufferState
 local function cancel_state(state)
     local process = state.process
     state.process = nil
@@ -203,7 +203,7 @@ local function format_event(display_name, diff)
 end
 
 ---@param bufnr integer?
----@return bilayer.DuetEditEvent[]
+---@return bilayer.InterweaveEditEvent[]
 local function shared_events(bufnr)
     local config = shared_config()
     if not config then
@@ -217,7 +217,7 @@ local function shared_events(bufnr)
     local history = require 'bilayer.history'
     history.attach(bufnr)
     local actual = history.recent(snapshot, config.history)
-    local result = {} ---@type bilayer.DuetEditEvent[]
+    local result = {} ---@type bilayer.InterweaveEditEvent[]
     local options = get_config()
     ---@diagnostic disable-next-line: deprecated
     local diff = (vim.text and vim.text.diff) or vim.diff
@@ -331,7 +331,7 @@ end
 ---Restart the debounce timer so the pending burst flushes after the
 ---configured idle pause.
 ---@param bufnr integer
----@param state bilayer.DuetEditBufferState
+---@param state bilayer.InterweaveEditBufferState
 local function arm_debounce(bufnr, state)
     local config = get_config()
     if not config or not config.enabled then
@@ -459,7 +459,7 @@ local function start_flush(bufnr)
                 -- flush retries this burst.
                 utils.notify(
                     string.format(
-                        'bilayer duet recent-edits diff failed (code %d, signal %d): %s',
+                        'bilayer interweave recent-edits diff failed (code %d, signal %d): %s',
                         result.code,
                         result.signal,
                         vim.trim(result.stderr or '')
@@ -483,7 +483,7 @@ local function start_flush(bufnr)
                     -- Binary or otherwise unparseable output: skipping but
                     -- rotating is deliberate - retrying would loop forever.
                     utils.notify(
-                        'bilayer duet recent-edits: no hunks in diff output, burst skipped',
+                        'bilayer interweave recent-edits: no hunks in diff output, burst skipped',
                         'verbose',
                         vim.log.levels.INFO
                     )
@@ -526,7 +526,7 @@ local function start_flush(bufnr)
         internal.disabled = true
         require('bilayer.utils').notify(
             string.format(
-                'bilayer duet recent-edits recorder disabled: failed to run diff program "%s": %s',
+                'bilayer interweave recent-edits recorder disabled: failed to run diff program "%s": %s',
                 diff_program_name,
                 result
             ),
@@ -655,7 +655,7 @@ function M.render()
 end
 
 ---@param bufnr integer? Source buffer for shared root and privacy checks.
----@return bilayer.DuetEditEvent[] oldest first; independent copies.
+---@return bilayer.InterweaveEditEvent[] oldest first; independent copies.
 function M.get_events(bufnr)
     if shared_config() then
         return shared_events(bufnr)
@@ -701,8 +701,8 @@ end
 
 ---Start a fresh recorder lifecycle: tear down the previous one, including its
 ---autocmds. With `enabled = true` the recorder is set up immediately; with
----`'lazy'` it is set up on the first duet prediction, so users who never
----invoke duet pay nothing for the recorder.
+---`'lazy'` it is set up on the first interweave prediction, so users who never
+---invoke interweave pay nothing for the recorder.
 function M.setup()
     -- Reset tears down the previous lifecycle's snapshots and processes and
     -- clears a previous failure-disable state.
@@ -750,9 +750,9 @@ function M.ensure_setup()
         internal.disabled = true
         require('bilayer.utils').notify(
             string.format(
-                'bilayer duet recent-edits recorder disabled: diff program "%s" is not executable.'
+                'bilayer interweave recent-edits recorder disabled: diff program "%s" is not executable.'
                     .. ' Install diff (or git, via { "git", "diff", "--no-index", ... })'
-                    .. ' or set duet.recent_edits.diff_program.',
+                    .. ' or set interweave.recent_edits.diff_program.',
                 type(program) == 'table' and table.concat(program, ' ') or program
             ),
             'warn',
@@ -772,7 +772,7 @@ function M.ensure_setup()
         callback = function(info)
             M.track(info.buf)
         end,
-        desc = '[bilayer.duet.edits] establish edit baseline',
+        desc = '[bilayer.interweave.edits] establish edit baseline',
     })
 
     api.nvim_create_autocmd('BufReadPost', {
@@ -785,13 +785,13 @@ function M.ensure_setup()
             drop_buffer_state(info.buf)
             M.track(info.buf)
         end,
-        desc = '[bilayer.duet.edits] re-establish edit baseline after a disk read',
+        desc = '[bilayer.interweave.edits] re-establish edit baseline after a disk read',
     })
 
     api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI', 'TextChangedP' }, {
         group = augroup,
         callback = on_text_changed,
-        desc = '[bilayer.duet.edits] debounce edit burst',
+        desc = '[bilayer.interweave.edits] debounce edit burst',
     })
 
     api.nvim_create_autocmd('BufLeave', {
@@ -799,7 +799,7 @@ function M.ensure_setup()
         callback = function(info)
             M.flush(info.buf)
         end,
-        desc = '[bilayer.duet.edits] flush edit burst on buffer leave',
+        desc = '[bilayer.interweave.edits] flush edit burst on buffer leave',
     })
 
     -- Dropping on unload (not just wipeout) bounds disk usage: without it
@@ -815,7 +815,7 @@ function M.ensure_setup()
             -- than be cancelled.
             drop_buffer_state(info.buf, true)
         end,
-        desc = '[bilayer.duet.edits] drop edit tracking state on buf unload',
+        desc = '[bilayer.interweave.edits] drop edit tracking state on buf unload',
     })
 
     -- The current buffer was opened before the autocmds above existed.

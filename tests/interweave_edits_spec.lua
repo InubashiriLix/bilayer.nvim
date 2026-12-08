@@ -13,10 +13,10 @@ end
 -- keeps flush-behavior tests synchronous-looking by waiting generously for
 -- the in-flight diff to settle.
 local function flush_sync(bufnr)
-    local config = require('bilayer').config.duet.recent_edits
+    local config = require('bilayer').config.interweave.recent_edits
     local saved = config.flush_timeout
     config.flush_timeout = 5000
-    require('bilayer.duet.edits').flush(bufnr, { wait = true })
+    require('bilayer.interweave.edits').flush(bufnr, { wait = true })
     config.flush_timeout = saved
 end
 
@@ -28,18 +28,18 @@ local function has_fixture_support()
     return vim.fn.executable 'sh' == 1 and vim.fn.executable 'diff' == 1
 end
 
--- The recorder owns the BilayerDuetEdits augroup exclusively; the autocmd
+-- The recorder owns the BilayerInterweaveEdits augroup exclusively; the autocmd
 -- count tells whether (and how many times) it registered its autocmds.
 local function count_recorder_autocmds()
-    return #vim.api.nvim_get_autocmds { group = 'BilayerDuetEdits' }
+    return #vim.api.nvim_get_autocmds { group = 'BilayerInterweaveEdits' }
 end
 
 return {
     {
-        name = 'duet.edits.flush records a tracked edit burst as a unified diff event',
+        name = 'interweave.edits.flush records a tracked edit burst as a unified diff event',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -60,10 +60,10 @@ return {
         end,
     },
     {
-        name = 'duet.edits strips the diff file headers so temp paths never reach the prompt',
+        name = 'interweave.edits strips the diff file headers so temp paths never reach the prompt',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -84,10 +84,10 @@ return {
         end,
     },
     {
-        name = 'duet.edits.flush on an untracked buffer establishes the baseline without an event',
+        name = 'interweave.edits.flush on an untracked buffer establishes the baseline without an event',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
 
@@ -107,10 +107,10 @@ return {
         end,
     },
     {
-        name = 'duet.edits flushes a debounced burst after TextChanged and coalesces rapid changes',
+        name = 'interweave.edits flushes a debounced burst after TextChanged and coalesces rapid changes',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         enabled = true,
                         debounce = 20,
@@ -118,9 +118,9 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -143,10 +143,10 @@ return {
         end,
     },
     {
-        name = 'duet.edits coalesces bursts across InsertLeave into one debounced event',
+        name = 'interweave.edits coalesces bursts across InsertLeave into one debounced event',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         enabled = true,
                         debounce = 20,
@@ -154,9 +154,9 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -181,10 +181,10 @@ return {
         end,
     },
     {
-        name = 'duet.edits flushes a buffer switch before predicting in another buffer',
+        name = 'interweave.edits flushes a buffer switch before predicting in another buffer',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     provider = 'test',
                     recent_edits = {
                         enabled = true,
@@ -195,15 +195,15 @@ return {
             }
 
             local seen_context
-            package.loaded['bilayer.duet.backends.test'] = {
+            package.loaded['bilayer.interweave.backends.test'] = {
                 complete = function(context, _)
                     seen_context = context
                 end,
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr_a = create_normal_buffer { 'local a = 1' }
             edits.track(bufnr_a)
@@ -220,7 +220,7 @@ return {
             -- burst.
             vim.api.nvim_set_current_buf(bufnr_b)
             vim.api.nvim_buf_set_lines(bufnr_b, 0, -1, false, { 'local b = 2' })
-            duet.action.predict()
+            interweave.action.predict()
 
             helpers.expect_truthy(seen_context, 'backend did not receive a request')
             helpers.expect_match(
@@ -235,19 +235,19 @@ return {
         end,
     },
     {
-        name = 'duet.edits re-baselines on BufReadPost so a reload is not recorded as a user edit',
+        name = 'interweave.edits re-baselines on BufReadPost so a reload is not recorded as a user edit',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         enabled = true,
                     },
                 },
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -272,14 +272,14 @@ return {
         end,
     },
     {
-        name = 'duet.edits cancels an in-flight diff on BufReadPost so the pre-reload burst is discarded',
+        name = 'interweave.edits cancels an in-flight diff on BufReadPost so the pre-reload burst is discarded',
         run = function()
             if not has_fixture_support() then
                 return
             end
 
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         enabled = true,
                         diff_program = script_dir .. '/slow_diff.sh',
@@ -287,9 +287,9 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -321,19 +321,19 @@ return {
         end,
     },
     {
-        name = 'duet.edits drops tracking state on a real :bunload and re-tracks from disk',
+        name = 'interweave.edits drops tracking state on a real :bunload and re-tracks from disk',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         enabled = true,
                     },
                 },
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
 
             local path = vim.fn.tempname() .. '.lua'
             vim.fn.writefile({ 'return 1' }, path)
@@ -368,10 +368,10 @@ return {
         end,
     },
     {
-        name = 'duet.edits skips empty diffs but still resets the baseline',
+        name = 'interweave.edits skips empty diffs but still resets the baseline',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -393,15 +393,15 @@ return {
         end,
     },
     {
-        name = 'duet.edits keeps a chronological cross-buffer history with home-relative filenames',
+        name = 'interweave.edits keeps a chronological cross-buffer history with home-relative filenames',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr_a = create_normal_buffer { 'local a = 1' }
             edits.track(bufnr_a)
             local bufnr_b = create_normal_buffer { 'local b = 1' }
-            vim.api.nvim_buf_set_name(bufnr_b, 'duet_edits_spec_named.lua')
+            vim.api.nvim_buf_set_name(bufnr_b, 'interweave_edits_spec_named.lua')
             edits.track(bufnr_b)
 
             vim.api.nvim_buf_set_lines(bufnr_a, 0, -1, false, { 'local a = 2' })
@@ -425,17 +425,17 @@ return {
             helpers.expect_match(rendered, '\n</edit_history>$')
             helpers.expect_falsy(rendered:find('```', 1, true), 'rendered history must not contain markdown fences')
             helpers.expect_match(rendered, 'local a = 2.*local b = 2', 'render should join events oldest first')
-            helpers.expect_match(rendered, 'User edited ".*duet_edits_spec_named%.lua"')
+            helpers.expect_match(rendered, 'User edited ".*interweave_edits_spec_named%.lua"')
 
             helpers.delete_buffer(bufnr_a)
             helpers.delete_buffer(bufnr_b)
         end,
     },
     {
-        name = 'duet.edits names events home-relative, independent of the cwd',
+        name = 'interweave.edits names events home-relative, independent of the cwd',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local root_a = vim.fn.tempname()
             local root_b = vim.fn.tempname()
@@ -482,16 +482,16 @@ return {
         end,
     },
     {
-        name = 'duet.edits evicts the oldest events beyond max_events',
+        name = 'interweave.edits evicts the oldest events beyond max_events',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         max_events = 2,
                     },
                 },
             }
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -510,16 +510,16 @@ return {
         end,
     },
     {
-        name = 'duet.edits evicts the oldest events beyond max_total_chars',
+        name = 'interweave.edits evicts the oldest events beyond max_total_chars',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         max_total_chars = 100,
                     },
                 },
             }
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -539,16 +539,16 @@ return {
         end,
     },
     {
-        name = 'duet.edits truncates an oversized burst to the leading hunks that fit',
+        name = 'interweave.edits truncates an oversized burst to the leading hunks that fit',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         max_event_chars = 90,
                     },
                 },
             }
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local lines = {}
             for i = 1, 20 do
@@ -573,16 +573,16 @@ return {
         end,
     },
     {
-        name = 'duet.edits drops a burst whose first hunk already exceeds max_event_chars',
+        name = 'interweave.edits drops a burst whose first hunk already exceeds max_event_chars',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         max_event_chars = 10,
                     },
                 },
             }
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -600,10 +600,10 @@ return {
         end,
     },
     {
-        name = 'duet.edits.render returns an empty string while disabled at runtime',
+        name = 'interweave.edits.render returns an empty string while disabled at runtime',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -611,26 +611,26 @@ return {
             flush_sync(bufnr)
             helpers.expect_match(edits.render(), '%+return 2')
 
-            require('bilayer').config.duet.recent_edits.enabled = false
+            require('bilayer').config.interweave.recent_edits.enabled = false
             helpers.expect_equal(edits.render(), '', 'disabling must hide recorded history from prompts')
 
-            require('bilayer').config.duet.recent_edits.enabled = true
+            require('bilayer').config.interweave.recent_edits.enabled = true
             helpers.expect_match(edits.render(), '%+return 2', 're-enabling should restore the recorded history')
 
             helpers.delete_buffer(bufnr)
         end,
     },
     {
-        name = 'duet.edits truncates a burst that alone would exceed max_total_chars instead of self-evicting',
+        name = 'interweave.edits truncates a burst that alone would exceed max_total_chars instead of self-evicting',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         max_total_chars = 120,
                     },
                 },
             }
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local lines = {}
             for i = 1, 20 do
@@ -656,16 +656,16 @@ return {
         end,
     },
     {
-        name = 'duet.edits never tracks buffers larger than max_buffer_size',
+        name = 'interweave.edits never tracks buffers larger than max_buffer_size',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         max_buffer_size = 16,
                     },
                 },
             }
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'this line alone is well beyond sixteen bytes' }
             edits.track(bufnr)
@@ -679,10 +679,10 @@ return {
         end,
     },
     {
-        name = 'duet.edits flushes once and cancels the debounce when the buffer is wiped out',
+        name = 'interweave.edits flushes once and cancels the debounce when the buffer is wiped out',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         enabled = true,
                         debounce = 20,
@@ -690,9 +690,9 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -719,19 +719,19 @@ return {
         end,
     },
     {
-        name = 'duet.edits deletes the snapshot temp files when a tracked buffer is wiped out',
+        name = 'interweave.edits deletes the snapshot temp files when a tracked buffer is wiped out',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         enabled = true,
                     },
                 },
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
 
             local tempdir = vim.fn.fnamemodify(vim.fn.tempname(), ':h')
             local files_before = #vim.fn.readdir(tempdir)
@@ -755,14 +755,14 @@ return {
         end,
     },
     {
-        name = 'duet.edits.reset cancels an orphaned in-flight diff so no event lands after the reset',
+        name = 'interweave.edits.reset cancels an orphaned in-flight diff so no event lands after the reset',
         run = function()
             if not has_fixture_support() then
                 return
             end
 
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         enabled = true,
                         diff_program = script_dir .. '/slow_diff.sh',
@@ -770,9 +770,9 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
 
             -- Set, not count: reset also unlinks snapshots of other tracked
             -- buffers (e.g. the one setup tracked), so the total may shrink.
@@ -808,14 +808,14 @@ return {
         end,
     },
     {
-        name = 'duet.edits.flush with wait includes an orphaned in-flight diff',
+        name = 'interweave.edits.flush with wait includes an orphaned in-flight diff',
         run = function()
             if not has_fixture_support() then
                 return
             end
 
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         enabled = true,
                         diff_program = script_dir .. '/slow_diff.sh',
@@ -824,9 +824,9 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
             local bufnr_a = create_normal_buffer { 'local a = 1' }
             edits.track(bufnr_a)
             vim.api.nvim_buf_set_lines(bufnr_a, 0, -1, false, { 'local a = 2' })
@@ -845,10 +845,10 @@ return {
         end,
     },
     {
-        name = 'duet.edits never tracks non-file buffers',
+        name = 'interweave.edits never tracks non-file buffers',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = helpers.create_buffer { 'return 1' }
             edits.track(bufnr)
@@ -862,10 +862,10 @@ return {
         end,
     },
     {
-        name = 'duet.edits default predicates never track dotenv buffers',
+        name = 'interweave.edits default predicates never track dotenv buffers',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             for _, name in ipairs { '.env', '.env.local' } do
                 local bufnr = create_normal_buffer { 'SECRET=1' }
@@ -896,11 +896,11 @@ return {
         end,
     },
     {
-        name = 'duet.edits custom enable_predicates replace the default and receive the buffer number',
+        name = 'interweave.edits custom enable_predicates replace the default and receive the buffer number',
         run = function()
             local seen_bufnr
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         enable_predicates = {
                             function(bufnr)
@@ -911,7 +911,7 @@ return {
                     },
                 },
             }
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             -- The custom predicate permits a dotenv buffer, proving that it
             -- replaces rather than supplements the default dotenv guard.
@@ -929,11 +929,11 @@ return {
         end,
     },
     {
-        name = 'duet.edits drops state and snapshots when a predicate starts failing mid-session',
+        name = 'interweave.edits drops state and snapshots when a predicate starts failing mid-session',
         run = function()
             local allow = true
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         enable_predicates = {
                             function()
@@ -944,12 +944,12 @@ return {
                 },
             }
 
-            -- duet.setup clears the duet augroup; without it, stale autocmds
+            -- interweave.setup clears the interweave augroup; without it, stale autocmds
             -- from earlier tests would track this test's buffer through an
             -- old recorder instance and skew the temp-file counting below.
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
 
             local tempdir = vim.fn.fnamemodify(vim.fn.tempname(), ':h')
             local files_before = #vim.fn.readdir(tempdir)
@@ -988,10 +988,10 @@ return {
         end,
     },
     {
-        name = 'duet.edits round-trips non-ASCII buffer content through the snapshot files',
+        name = 'interweave.edits round-trips non-ASCII buffer content through the snapshot files',
         run = function()
             helpers.setup_root_config {}
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'héllo', '世界' }
             edits.track(bufnr)
@@ -1009,11 +1009,11 @@ return {
         end,
     },
     {
-        name = 'duet.edits leaves the recorder off when the diff program is not executable',
+        name = 'interweave.edits leaves the recorder off when the diff program is not executable',
         run = function()
             helpers.setup_root_config {
                 notify = 'verbose',
-                duet = {
+                interweave = {
                     recent_edits = {
                         enabled = true,
                         diff_program = 'bilayer-no-such-diff-program',
@@ -1022,9 +1022,9 @@ return {
             }
 
             local notifications, restore_notifications = helpers.capture_notifications()
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -1042,20 +1042,20 @@ return {
         end,
     },
     {
-        name = 'duet.edits records a burst with a list-valued diff program (git diff --no-index)',
+        name = 'interweave.edits records a burst with a list-valued diff program (git diff --no-index)',
         run = function()
             if vim.fn.executable 'git' ~= 1 then
                 return
             end
 
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         diff_program = { 'git', 'diff', '--no-index', '--no-color', '--no-ext-diff', '--no-textconv' },
                     },
                 },
             }
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -1075,11 +1075,11 @@ return {
         end,
     },
     {
-        name = 'duet.edits leaves the recorder off when a list-valued diff program is not executable',
+        name = 'interweave.edits leaves the recorder off when a list-valued diff program is not executable',
         run = function()
             helpers.setup_root_config {
                 notify = 'verbose',
-                duet = {
+                interweave = {
                     recent_edits = {
                         enabled = true,
                         diff_program = { 'bilayer-no-such-diff-program', 'diff', '--no-index' },
@@ -1088,9 +1088,9 @@ return {
             }
 
             local notifications, restore_notifications = helpers.capture_notifications()
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -1112,14 +1112,14 @@ return {
         end,
     },
     {
-        name = 'duet.edits setup recovers after the diff program becomes executable',
+        name = 'interweave.edits setup recovers after the diff program becomes executable',
         run = function()
             if not has_fixture_support() then
                 return
             end
 
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         enabled = true,
                         diff_program = 'bilayer-no-such-diff-program',
@@ -1127,12 +1127,12 @@ return {
                 },
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
 
-            require('bilayer').config.duet.recent_edits.diff_program = 'diff'
-            duet.setup()
+            require('bilayer').config.interweave.recent_edits.diff_program = 'diff'
+            interweave.setup()
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -1147,23 +1147,23 @@ return {
         end,
     },
     {
-        name = 'duet.edits repeated setup cleans snapshots before a missing-program return',
+        name = 'interweave.edits repeated setup cleans snapshots before a missing-program return',
         run = function()
             if not has_fixture_support() then
                 return
             end
 
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         enabled = true,
                     },
                 },
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
 
             local tempdir = vim.fn.fnamemodify(vim.fn.tempname(), ':h')
             local files_before = {}
@@ -1184,8 +1184,8 @@ return {
             end
             helpers.expect_equal(#snapshot_files, 2, 'a tracked, flushed buffer must own two snapshot files')
 
-            require('bilayer').config.duet.recent_edits.diff_program = 'bilayer-no-such-diff-program'
-            duet.setup()
+            require('bilayer').config.interweave.recent_edits.diff_program = 'bilayer-no-such-diff-program'
+            interweave.setup()
 
             local leaked_files = {}
             for _, file in ipairs(snapshot_files) do
@@ -1207,20 +1207,20 @@ return {
         end,
     },
     {
-        name = 'duet.edits retries a burst after the diff program fails and recovers with a working one',
+        name = 'interweave.edits retries a burst after the diff program fails and recovers with a working one',
         run = function()
             if not has_fixture_support() then
                 return
             end
 
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         diff_program = script_dir .. '/diff_exit_2.sh',
                     },
                 },
             }
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -1231,7 +1231,7 @@ return {
 
             -- The failed run did not rotate the snapshot, so the same burst
             -- is retried once the program works again.
-            require('bilayer').config.duet.recent_edits.diff_program = 'diff'
+            require('bilayer').config.interweave.recent_edits.diff_program = 'diff'
             flush_sync(bufnr)
 
             local events = edits.get_events()
@@ -1243,21 +1243,21 @@ return {
         end,
     },
     {
-        name = 'duet.edits.flush with wait returns at the timeout and records the event later',
+        name = 'interweave.edits.flush with wait returns at the timeout and records the event later',
         run = function()
             if not has_fixture_support() then
                 return
             end
 
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         diff_program = script_dir .. '/slow_diff.sh',
                         flush_timeout = 50,
                     },
                 },
             }
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -1279,20 +1279,20 @@ return {
         end,
     },
     {
-        name = 'duet.edits skips flushes while a diff is in flight and never duplicates a burst',
+        name = 'interweave.edits skips flushes while a diff is in flight and never duplicates a burst',
         run = function()
             if not has_fixture_support() then
                 return
             end
 
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         diff_program = script_dir .. '/slow_diff.sh',
                     },
                 },
             }
-            local edits = require 'bilayer.duet.edits'
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.track(bufnr)
@@ -1317,10 +1317,10 @@ return {
         end,
     },
     {
-        name = 'duet.action.predict flushes the pending burst into context.recent_edits',
+        name = 'interweave.action.predict flushes the pending burst into context.recent_edits',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     provider = 'test',
                     editable_region = {
                         lines_before = 0,
@@ -1334,22 +1334,22 @@ return {
 
             local seen_context
 
-            package.loaded['bilayer.duet.backends.test'] = {
+            package.loaded['bilayer.interweave.backends.test'] = {
                 complete = function(context, _)
                     seen_context = context
                 end,
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer({ 'return 1' }, { 1, 8 })
             edits.track(bufnr)
 
             vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { 'return 42' })
 
-            duet.action.predict()
+            interweave.action.predict()
 
             helpers.expect_truthy(seen_context, 'backend did not receive a request')
             helpers.expect_match(seen_context.recent_edits, '%-return 1')
@@ -1359,13 +1359,13 @@ return {
         end,
     },
     {
-        name = 'duet.edits default lazy setting registers no recorder autocmds at setup',
+        name = 'interweave.edits default lazy setting registers no recorder autocmds at setup',
         run = function()
             helpers.setup_root_config {}
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
 
             helpers.expect_equal(count_recorder_autocmds(), 0, 'the lazy default must not register autocmds at setup')
 
@@ -1378,13 +1378,13 @@ return {
         end,
     },
     {
-        name = 'duet.edits.ensure_setup registers the recorder autocmds once and baselines the current buffer',
+        name = 'interweave.edits.ensure_setup registers the recorder autocmds once and baselines the current buffer',
         run = function()
             helpers.setup_root_config {}
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            local edits = require 'bilayer.duet.edits'
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            local edits = require 'bilayer.interweave.edits'
 
             local bufnr = create_normal_buffer { 'return 1' }
             edits.ensure_setup()
@@ -1413,60 +1413,60 @@ return {
         end,
     },
     {
-        name = 'duet.edits enabled = true starts the recorder at setup',
+        name = 'interweave.edits enabled = true starts the recorder at setup',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         enabled = true,
                     },
                 },
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
 
             helpers.expect_truthy(count_recorder_autocmds() > 0, 'enabled = true must register the autocmds at setup')
         end,
     },
     {
-        name = 'duet.edits enabled = false keeps ensure_setup a no-op',
+        name = 'interweave.edits enabled = false keeps ensure_setup a no-op',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     recent_edits = {
                         enabled = false,
                     },
                 },
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
-            require('bilayer.duet.edits').ensure_setup()
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
+            require('bilayer.interweave.edits').ensure_setup()
 
             helpers.expect_equal(count_recorder_autocmds(), 0, 'enabled = false must never register the autocmds')
         end,
     },
     {
-        name = 'duet.action.predict starts the lazy recorder on first use',
+        name = 'interweave.action.predict starts the lazy recorder on first use',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     provider = 'test',
                 },
             }
 
-            package.loaded['bilayer.duet.backends.test'] = {
+            package.loaded['bilayer.interweave.backends.test'] = {
                 complete = function() end,
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
 
             helpers.expect_equal(count_recorder_autocmds(), 0, 'the recorder must not run before the first prediction')
 
             local bufnr = create_normal_buffer({ 'return 1' }, { 1, 0 })
-            duet.action.predict()
+            interweave.action.predict()
 
             helpers.expect_truthy(count_recorder_autocmds() > 0, 'the first prediction must start the recorder')
 
@@ -1474,11 +1474,11 @@ return {
         end,
     },
     {
-        name = 'duet chat input template renders recent edits before the context',
+        name = 'interweave chat input template renders recent edits before the context',
         run = function()
             helpers.setup_root_config {}
-            local utils = helpers.reload 'bilayer.duet.utils'
-            local chat_input = require('bilayer').config.duet.provider_options.openai.chat_input
+            local utils = helpers.reload 'bilayer.interweave.utils'
+            local chat_input = require('bilayer').config.interweave.provider_options.openai.chat_input
 
             local context = {
                 non_editable_region_before = 'before',
@@ -1488,11 +1488,11 @@ return {
                 recent_edits = '',
             }
 
-            local rendered_without = utils.make_duet_llm_shot(context, chat_input)
+            local rendered_without = utils.make_interweave_llm_shot(context, chat_input)
             helpers.expect_match(rendered_without, '^before\n', 'empty history should leave no leading blank lines')
 
             context.recent_edits = '<edit_history>\nUser edited "foo.lua":\n\n@@ -1 +1 @@\n-a\n+b\n</edit_history>'
-            local rendered_with = utils.make_duet_llm_shot(context, chat_input)
+            local rendered_with = utils.make_interweave_llm_shot(context, chat_input)
 
             helpers.expect_equal(
                 rendered_with,

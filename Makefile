@@ -12,7 +12,7 @@ typecheck:
 	VIMRUNTIME="$(VIMRUNTIME)" $(LUA_LS) --check . --checklevel=Warning
 
 benchmark:
-	$(NVIM) --headless -u NONE -i NONE --cmd "set noswapfile" +"luafile tests/duet_edits_bench.lua" +"qa!"
+	$(NVIM) --headless -u NONE -i NONE --cmd "set noswapfile" +"luafile tests/interweave_edits_bench.lua" +"qa!"
 
 format:
 	$(STYLUA) lua/ tests/

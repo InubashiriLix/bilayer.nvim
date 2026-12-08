@@ -23,8 +23,8 @@ local dataset = require 'bench.nes_dataset'
 local protocol = require 'bilayer.next_edit.protocol'
 local fast_path = require 'bilayer.next_edit.fast_path'
 local request = require 'bilayer.next_edit.request'
-local duet = require 'bilayer.duet'
-local preview = require 'bilayer.duet.preview'
+local interweave = require 'bilayer.interweave'
+local preview = require 'bilayer.interweave.preview'
 
 local is_live = vim.env.BENCH_LIVE == '1'
 local arm = vim.env.BENCH_ARM or 'proactive_v1'
@@ -196,7 +196,7 @@ end
 ---@param base_dir string
 ---@param bufnr integer
 local function unmount_case(base_dir, bufnr)
-    duet.action.dismiss()
+    interweave.action.dismiss()
     helpers.delete_buffer(bufnr)
     vim.fn.delete(base_dir, 'rf')
 end
@@ -338,7 +338,7 @@ if not is_live then
         unmount_case(base_dir, bufnr)
     end
 
-    -- Verify sanitize_prediction & duet preview invariants
+    -- Verify sanitize_prediction & interweave preview invariants
     do
         local base_dir, _, bufnr = mount_case(dataset.cases[1])
         local opts = require('bilayer').config.next_edit

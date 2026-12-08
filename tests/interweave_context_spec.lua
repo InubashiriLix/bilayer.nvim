@@ -2,10 +2,10 @@ local helpers = require 'tests.helpers'
 
 return {
     {
-        name = 'duet.context.build captures the editable region around the cursor',
+        name = 'interweave.context.build captures the editable region around the cursor',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     editable_region = {
                         lines_before = 1,
                         lines_after = 1,
@@ -13,7 +13,7 @@ return {
                 },
             }
 
-            local context = helpers.reload 'bilayer.duet.context'
+            local context = helpers.reload 'bilayer.interweave.context'
             local bufnr = helpers.create_buffer({ 'zero', 'one', 'two', 'three' }, { 3, 2 })
 
             local built = context.build(bufnr)
@@ -32,10 +32,10 @@ return {
         end,
     },
     {
-        name = 'duet.context.build handles an empty buffer',
+        name = 'interweave.context.build handles an empty buffer',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     editable_region = {
                         lines_before = 2,
                         lines_after = 2,
@@ -43,7 +43,7 @@ return {
                 },
             }
 
-            local context = helpers.reload 'bilayer.duet.context'
+            local context = helpers.reload 'bilayer.interweave.context'
             local bufnr = helpers.create_buffer({ '' }, { 1, 0 })
             vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {})
 
@@ -63,10 +63,10 @@ return {
         end,
     },
     {
-        name = 'duet.context.build keeps non-editable regions within the context window unchanged',
+        name = 'interweave.context.build keeps non-editable regions within the context window unchanged',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     editable_region = {
                         lines_before = 0,
                         lines_after = 0,
@@ -78,7 +78,7 @@ return {
                 },
             }
 
-            local context = helpers.reload 'bilayer.duet.context'
+            local context = helpers.reload 'bilayer.interweave.context'
             local bufnr = helpers.create_buffer({ 'alpha', 'edit', 'omega' }, { 2, 2 })
 
             local built = context.build(bufnr)
@@ -93,10 +93,10 @@ return {
         end,
     },
     {
-        name = 'duet.context.build truncates only the non-editable region before the editable region',
+        name = 'interweave.context.build truncates only the non-editable region before the editable region',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     editable_region = {
                         lines_before = 0,
                         lines_after = 0,
@@ -108,7 +108,7 @@ return {
                 },
             }
 
-            local context = helpers.reload 'bilayer.duet.context'
+            local context = helpers.reload 'bilayer.interweave.context'
             local bufnr = helpers.create_buffer({ 'before-one', 'before-two', 'before-three', 'edit', 'x' }, { 4, 2 })
 
             local built = context.build(bufnr)
@@ -123,10 +123,10 @@ return {
         end,
     },
     {
-        name = 'duet.context.build truncates only the non-editable region after the editable region',
+        name = 'interweave.context.build truncates only the non-editable region after the editable region',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     editable_region = {
                         lines_before = 0,
                         lines_after = 0,
@@ -138,7 +138,7 @@ return {
                 },
             }
 
-            local context = helpers.reload 'bilayer.duet.context'
+            local context = helpers.reload 'bilayer.interweave.context'
             local bufnr = helpers.create_buffer({ 'b', 'edit', 'after-one', 'after-two', 'after-three' }, { 2, 2 })
 
             local built = context.build(bufnr)
@@ -153,10 +153,10 @@ return {
         end,
     },
     {
-        name = 'duet.context.build truncates both non-editable regions using context ratio',
+        name = 'interweave.context.build truncates both non-editable regions using context ratio',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     editable_region = {
                         lines_before = 0,
                         lines_after = 0,
@@ -168,7 +168,7 @@ return {
                 },
             }
 
-            local context = helpers.reload 'bilayer.duet.context'
+            local context = helpers.reload 'bilayer.interweave.context'
             local bufnr = helpers.create_buffer({
                 'before-one',
                 'before-two',

@@ -669,7 +669,7 @@ M.provider_options = {
     },
 }
 
-M.duet = require 'bilayer.duet.config'
+M.interweave = require 'bilayer.interweave.config'
 M.next_edit = require 'bilayer.next_edit.config'
 
 M.presets = {}

@@ -322,7 +322,7 @@ return {
         name = 'the box stands down while a repair preview names its own keys',
         run = function()
             local module, backend, candidates = setup()
-            local preview = helpers.reload 'bilayer.duet.preview'
+            local preview = helpers.reload 'bilayer.interweave.preview'
             local bufnr = helpers.create_buffer({ 'def add(a, b):' }, { 1, 14 })
 
             deliver_suggestion(module, backend, 'return a + b')

@@ -10,10 +10,10 @@ end
 
 return {
     {
-        name = 'duet auto trigger fires a single prediction after the debounce gap',
+        name = 'interweave auto trigger fires a single prediction after the debounce gap',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     provider = 'test',
                     auto_trigger = {
                         debounce = 20,
@@ -27,17 +27,17 @@ return {
 
             local complete_count = 0
 
-            package.loaded['bilayer.duet.backends.test'] = {
+            package.loaded['bilayer.interweave.backends.test'] = {
                 complete = function()
                     complete_count = complete_count + 1
                 end,
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
 
             local bufnr = create_normal_buffer({ 'return 1' }, { 1, 8 })
-            duet.action.enable_auto_trigger()
+            interweave.action.enable_auto_trigger()
 
             vim.api.nvim_exec_autocmds('TextChangedI', { buffer = bufnr, modeline = false })
             vim.wait(5, function()
@@ -60,19 +60,19 @@ return {
         end,
     },
     {
-        name = 'duet auto trigger ignores a cancelled callback that was already queued',
+        name = 'interweave auto trigger ignores a cancelled callback that was already queued',
         run = function()
-            helpers.setup_root_config { duet = { provider = 'test', auto_trigger = { debounce = 20 } } }
+            helpers.setup_root_config { interweave = { provider = 'test', auto_trigger = { debounce = 20 } } }
             local calls = 0
-            package.loaded['bilayer.duet.backends.test'] = {
+            package.loaded['bilayer.interweave.backends.test'] = {
                 complete = function()
                     calls = calls + 1
                 end,
             }
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
             local bufnr = create_normal_buffer({ 'return 1' }, { 1, 8 })
-            duet.action.enable_auto_trigger()
+            interweave.action.enable_auto_trigger()
             local original = vim.defer_fn
             local deferred = {}
             vim.defer_fn = function(callback, timeout)
@@ -103,7 +103,7 @@ return {
                 helpers.expect_equal(calls, 1)
             end, debug.traceback)
             vim.defer_fn = original
-            duet.action.dismiss()
+            interweave.action.dismiss()
             helpers.delete_buffer(bufnr)
             if not ok then
                 error(err)
@@ -111,10 +111,10 @@ return {
         end,
     },
     {
-        name = 'duet auto trigger stays quiet when disabled or gated by its own enable_predicates',
+        name = 'interweave auto trigger stays quiet when disabled or gated by its own enable_predicates',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     provider = 'test',
                     auto_trigger = {
                         debounce = 20,
@@ -124,14 +124,14 @@ return {
 
             local complete_count = 0
 
-            package.loaded['bilayer.duet.backends.test'] = {
+            package.loaded['bilayer.interweave.backends.test'] = {
                 complete = function()
                     complete_count = complete_count + 1
                 end,
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
 
             local bufnr = create_normal_buffer({ 'return 1' }, { 1, 8 })
 
@@ -142,14 +142,14 @@ return {
             end, 10)
             helpers.expect_equal(complete_count, 0, 'auto trigger fired in a buffer where it is disabled')
 
-            -- With the buffer enabled but a failing duet predicate, it must
+            -- With the buffer enabled but a failing interweave predicate, it must
             -- stay quiet as well.
-            require('bilayer').config.duet.auto_trigger.enable_predicates = {
+            require('bilayer').config.interweave.auto_trigger.enable_predicates = {
                 function()
                     return false
                 end,
             }
-            duet.action.enable_auto_trigger()
+            interweave.action.enable_auto_trigger()
 
             vim.api.nvim_exec_autocmds('TextChangedI', { buffer = bufnr, modeline = false })
             vim.wait(100, function()
@@ -161,10 +161,10 @@ return {
         end,
     },
     {
-        name = 'duet auto trigger ignores the global enable_predicates',
+        name = 'interweave auto trigger ignores the global enable_predicates',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     provider = 'test',
                     auto_trigger = {
                         debounce = 20,
@@ -172,7 +172,7 @@ return {
                 },
             }
 
-            -- The global predicate list gates inline completion only; duet
+            -- The global predicate list gates inline completion only; interweave
             -- has its own list, so a failing global predicate must not stop
             -- an automatic prediction.
             require('bilayer').config.enable_predicates = {
@@ -183,17 +183,17 @@ return {
 
             local complete_count = 0
 
-            package.loaded['bilayer.duet.backends.test'] = {
+            package.loaded['bilayer.interweave.backends.test'] = {
                 complete = function()
                     complete_count = complete_count + 1
                 end,
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
 
             local bufnr = create_normal_buffer({ 'return 1' }, { 1, 8 })
-            duet.action.enable_auto_trigger()
+            interweave.action.enable_auto_trigger()
 
             vim.api.nvim_exec_autocmds('TextChangedI', { buffer = bufnr, modeline = false })
 
@@ -205,10 +205,10 @@ return {
         end,
     },
     {
-        name = 'duet auto trigger flushes recent edits with its shorter timeout while manual predict keeps the default',
+        name = 'interweave auto trigger flushes recent edits with its shorter timeout while manual predict keeps the default',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     provider = 'test',
                     auto_trigger = {
                         debounce = 20,
@@ -219,10 +219,10 @@ return {
 
             local captured_flush_opts
 
-            -- Stub the edits module before bilayer.duet is (re)loaded: it is
+            -- Stub the edits module before bilayer.interweave is (re)loaded: it is
             -- required at module top level, and context.build calls
             -- edits.render() while building the prompt.
-            package.loaded['bilayer.duet.edits'] = {
+            package.loaded['bilayer.interweave.edits'] = {
                 setup = function() end,
                 ensure_setup = function() end,
                 render = function()
@@ -233,15 +233,15 @@ return {
                 end,
             }
 
-            package.loaded['bilayer.duet.backends.test'] = {
+            package.loaded['bilayer.interweave.backends.test'] = {
                 complete = function() end,
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
 
             local bufnr = create_normal_buffer({ 'return 1' }, { 1, 8 })
-            duet.action.enable_auto_trigger()
+            interweave.action.enable_auto_trigger()
 
             vim.api.nvim_exec_autocmds('TextChangedI', { buffer = bufnr, modeline = false })
 
@@ -252,7 +252,7 @@ return {
             helpers.expect_equal(captured_flush_opts, { wait = true, timeout = 50 })
 
             captured_flush_opts = nil
-            duet.action.predict()
+            interweave.action.predict()
 
             helpers.expect_equal(
                 captured_flush_opts,
@@ -264,28 +264,28 @@ return {
         end,
     },
     {
-        name = 'disabling Duet auto trigger cancels pending predictions',
+        name = 'disabling Interweave auto trigger cancels pending predictions',
         run = function()
-            helpers.setup_root_config { duet = { provider = 'test', auto_trigger = { debounce = 20 } } }
+            helpers.setup_root_config { interweave = { provider = 'test', auto_trigger = { debounce = 20 } } }
             local calls = 0
-            package.loaded['bilayer.duet.backends.test'] = {
+            package.loaded['bilayer.interweave.backends.test'] = {
                 complete = function()
                     calls = calls + 1
                 end,
             }
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
             local bufnr = create_normal_buffer({ 'return 1' }, { 1, 8 })
-            duet.action.enable_auto_trigger()
+            interweave.action.enable_auto_trigger()
             vim.api.nvim_exec_autocmds('TextChangedI', { buffer = bufnr })
-            duet.action.disable_auto_trigger()
+            interweave.action.disable_auto_trigger()
             vim.wait(70, function()
                 return false
             end, 5)
             helpers.expect_equal(calls, 0, 'disabled auto trigger must not finish its pending prediction')
-            duet.action.enable_auto_trigger()
+            interweave.action.enable_auto_trigger()
             vim.api.nvim_exec_autocmds('TextChangedI', { buffer = bufnr })
-            duet.action.toggle_auto_trigger()
+            interweave.action.toggle_auto_trigger()
             vim.wait(70, function()
                 return false
             end, 5)
@@ -294,21 +294,21 @@ return {
         end,
     },
     {
-        name = 'reconfiguring Duet cancels an earlier auto-trigger timer',
+        name = 'reconfiguring Interweave cancels an earlier auto-trigger timer',
         run = function()
-            helpers.setup_root_config { duet = { provider = 'test', auto_trigger = { debounce = 20 } } }
+            helpers.setup_root_config { interweave = { provider = 'test', auto_trigger = { debounce = 20 } } }
             local calls = 0
-            package.loaded['bilayer.duet.backends.test'] = {
+            package.loaded['bilayer.interweave.backends.test'] = {
                 complete = function()
                     calls = calls + 1
                 end,
             }
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
             local bufnr = create_normal_buffer({ 'return 1' }, { 1, 8 })
-            duet.action.enable_auto_trigger()
+            interweave.action.enable_auto_trigger()
             vim.api.nvim_exec_autocmds('TextChangedI', { buffer = bufnr })
-            duet.setup()
+            interweave.setup()
             vim.wait(70, function()
                 return false
             end, 5)
@@ -317,30 +317,30 @@ return {
         end,
     },
     {
-        name = 'duet auto_trigger_ft enables the buffer variable per filetype and honors the ignore list',
+        name = 'interweave auto_trigger_ft enables the buffer variable per filetype and honors the ignore list',
         run = function()
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     auto_trigger = {
                         auto_trigger_ft = { 'lua' },
                     },
                 },
             }
 
-            local duet = helpers.reload 'bilayer.duet'
-            duet.setup()
+            local interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
 
             local lua_bufnr = create_normal_buffer { 'return 1' }
             vim.bo[lua_bufnr].filetype = 'lua'
             helpers.expect_truthy(
-                vim.b[lua_bufnr].bilayer_duet_auto_trigger,
+                vim.b[lua_bufnr].bilayer_interweave_auto_trigger,
                 'lua buffer should have auto trigger enabled'
             )
 
             local text_bufnr = create_normal_buffer { 'hello' }
             vim.bo[text_bufnr].filetype = 'text'
             helpers.expect_falsy(
-                vim.b[text_bufnr].bilayer_duet_auto_trigger,
+                vim.b[text_bufnr].bilayer_interweave_auto_trigger,
                 'text buffer should not have auto trigger enabled'
             )
 
@@ -348,7 +348,7 @@ return {
             helpers.delete_buffer(text_bufnr)
 
             helpers.setup_root_config {
-                duet = {
+                interweave = {
                     auto_trigger = {
                         auto_trigger_ft = { '*' },
                         auto_trigger_ignore_ft = { 'text' },
@@ -356,20 +356,20 @@ return {
                 },
             }
 
-            duet = helpers.reload 'bilayer.duet'
-            duet.setup()
+            interweave = helpers.reload 'bilayer.interweave'
+            interweave.setup()
 
             local ignored_bufnr = create_normal_buffer { 'hello' }
             vim.bo[ignored_bufnr].filetype = 'text'
             helpers.expect_falsy(
-                vim.b[ignored_bufnr].bilayer_duet_auto_trigger,
+                vim.b[ignored_bufnr].bilayer_interweave_auto_trigger,
                 'ignored filetype should not have auto trigger enabled'
             )
 
             local enabled_bufnr = create_normal_buffer { 'return 1' }
             vim.bo[enabled_bufnr].filetype = 'lua'
             helpers.expect_truthy(
-                vim.b[enabled_bufnr].bilayer_duet_auto_trigger,
+                vim.b[enabled_bufnr].bilayer_interweave_auto_trigger,
                 'wildcard filetype should enable auto trigger'
             )
 

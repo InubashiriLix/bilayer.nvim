@@ -6,13 +6,13 @@ function M.get_root_config()
 end
 
 function M.get_config()
-    return M.get_root_config().duet
+    return M.get_root_config().interweave
 end
 
 local function get_markers()
     local config = M.get_config()
     local markers = config and config.markers or {}
-    local default_markers = require('bilayer.duet.config').markers
+    local default_markers = require('bilayer.interweave.config').markers
     return {
         editable_region_start = markers.editable_region_start or default_markers.editable_region_start,
         editable_region_end = markers.editable_region_end or default_markers.editable_region_end,
@@ -36,9 +36,9 @@ function M.make_system_prompt(template)
 end
 
 ---@param context table
----@param chat_input bilayer.DuetChatInput
+---@param chat_input bilayer.InterweaveChatInput
 ---@return string
-function M.make_duet_llm_shot(context, chat_input)
+function M.make_interweave_llm_shot(context, chat_input)
     local values = vim.deepcopy(M.get_or_eval_value(chat_input)) or {}
     local template = M.get_or_eval_value(values.template) or ''
     ---@cast template string
@@ -128,25 +128,25 @@ local function trim_boundary_newlines(text, side)
     return text
 end
 
----@class bilayer.DuetParseCursor
+---@class bilayer.InterweaveParseCursor
 ---@field row_offset integer
 ---@field col integer
 
----@class bilayer.DuetParseResult
+---@class bilayer.InterweaveParseResult
 ---@field lines string[]
----@field cursor bilayer.DuetParseCursor
+---@field cursor bilayer.InterweaveParseCursor
 
----@class bilayer.DuetFilterContext
+---@class bilayer.InterweaveFilterContext
 ---@field non_editable_region_before? string
 ---@field non_editable_region_after? string
 
----@alias bilayer.DuetParseContext bilayer.DuetFilterContext|bilayer.DuetContext
+---@alias bilayer.InterweaveParseContext bilayer.InterweaveFilterContext|bilayer.InterweaveContext
 
 ---Trim duplicated non-editable text from the start of the editable response.
 ---The boolean return is true only when duplicated left context was removed;
 ---callers use it to decide whether a left boundary newline was only a separator.
 ---@param inner string
----@param context bilayer.DuetParseContext?
+---@param context bilayer.InterweaveParseContext?
 ---@return string inner The possibly trimmed response body.
 ---@return boolean trimmed True when duplicated left context was removed.
 local function trim_inner_left(inner, context)
@@ -174,7 +174,7 @@ end
 ---The boolean return is true only when duplicated right context was removed;
 ---callers use it to decide whether a right boundary newline was only a separator.
 ---@param inner string
----@param context bilayer.DuetParseContext?
+---@param context bilayer.InterweaveParseContext?
 ---@return string inner The possibly trimmed response body.
 ---@return boolean trimmed True when duplicated right context was removed.
 local function trim_inner_right(inner, context)
@@ -200,9 +200,9 @@ local function trim_inner_right(inner, context)
 end
 
 ---@param text string
----@param context bilayer.DuetParseContext?
----@return bilayer.DuetParseResult?, string?
-function M.parse_duet_response(text, context)
+---@param context bilayer.InterweaveParseContext?
+---@return bilayer.InterweaveParseResult?, string?
+function M.parse_interweave_response(text, context)
     local markers = get_markers()
 
     if type(text) ~= 'string' or text == '' then
@@ -234,7 +234,7 @@ function M.parse_duet_response(text, context)
     local cursor_marker_count = count_occurrences(inner, markers.cursor_position)
     if cursor_marker_count == 0 then
         M.notify(
-            'Bilayer duet response did not include a cursor marker; placing the cursor at the end of the editable region.',
+            'Bilayer interweave response did not include a cursor marker; placing the cursor at the end of the editable region.',
             'verbose',
             vim.log.levels.INFO
         )

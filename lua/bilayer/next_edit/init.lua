@@ -141,7 +141,7 @@ local function maybe_render_jump_cue(bufnr, prediction, opts, queue_info)
                 key_label and (' · ' .. key_label) or ''
             )
         end
-        require('bilayer.duet').render_jump_cue(bufnr, prediction.first_row, key_label, cue_cfg.icon)
+        require('bilayer.interweave').render_jump_cue(bufnr, prediction.first_row, key_label, cue_cfg.icon)
     end
 end
 ---@class bilayer.NextEditLastRequest
@@ -520,8 +520,8 @@ function M.predict()
 
     require('bilayer.next_edit.cross_file_box').hide()
     active_cross_file = nil
-    require('bilayer.duet').action.dismiss()
-    require('bilayer.duet.backends.common').terminate_all_jobs()
+    require('bilayer.interweave').action.dismiss()
+    require('bilayer.interweave.backends.common').terminate_all_jobs()
     local ticket = generation
     snapshot.runtime_generation = ticket
     local started = vim.uv.hrtime()
@@ -572,7 +572,7 @@ function M.predict()
                     local sig = edit_signature(snapshot.path, queue_edits[1])
                     if single_pred and (not sig or not dismissed_signatures[sig]) then
                         local before_lines = vim.deepcopy(snapshot.lines)
-                        local shown = require('bilayer.duet').present(snapshot, single_pred, function()
+                        local shown = require('bilayer.interweave').present(snapshot, single_pred, function()
                             consecutive_dismisses = 0
                             stats.accepted = stats.accepted + 1
                             situation.note_accepted()
@@ -770,7 +770,7 @@ function M.predict()
             emit_state_changed()
             return
         end
-        local duet = require 'bilayer.duet'
+        local interweave = require 'bilayer.interweave'
         local queue_edits = prediction.ordered_edits or prediction.edits
         if opts.ui and opts.ui.hunk_queue ~= false and type(queue_edits) == 'table' and #queue_edits > 1 then
             local filtered = {}
@@ -861,7 +861,7 @@ function M.predict()
             return
         end
         local before_lines = vim.deepcopy(snapshot.lines)
-        local shown = duet.present(snapshot, prediction, function()
+        local shown = interweave.present(snapshot, prediction, function()
             consecutive_dismisses = 0
             stats.accepted = stats.accepted + 1
             situation.note_accepted()
@@ -1175,8 +1175,8 @@ function M.lualine_state()
         local p = phase == 'think' and 'think' or 'scan'
         return { state = 'pending', phase = p, label = 'NE ' .. p }
     end
-    local duet = require 'bilayer.duet'
-    if duet.is_repairing and duet.is_repairing() then
+    local interweave = require 'bilayer.interweave'
+    if interweave.is_repairing and interweave.is_repairing() then
         return { state = 'repairing', label = 'FIX' }
     end
     local box = require 'bilayer.next_edit.cross_file_box'
@@ -1185,11 +1185,11 @@ function M.lualine_state()
         local name = pred and vim.fs.basename(pred.rel_path or pred.target_path or '') or 'file'
         return { state = 'cross_file', label = ('NE %s:%d'):format(name, (pred and pred.first_row) or 1) }
     end
-    if duet.action.is_visible() then
-        if duet.is_repair_visible and duet.is_repair_visible() then
+    if interweave.action.is_visible() then
+        if interweave.is_repair_visible and interweave.is_repair_visible() then
             return { state = 'repair_ready', label = 'FIX ready' }
         end
-        local row = duet.first_hunk_row() or 1
+        local row = interweave.first_hunk_row() or 1
         local q = ''
         if active_queue and active_queue.total > 1 then
             q = (' %d/%d'):format(active_queue.index, active_queue.total)
@@ -1232,8 +1232,8 @@ function M._present_queue_item()
     local sig = edit_signature(q.path, edit)
     local before_lines = vim.deepcopy(snap.lines)
     local history = require 'bilayer.history'
-    local duet = require 'bilayer.duet'
-    local shown = duet.present(snap, single_pred, function()
+    local interweave = require 'bilayer.interweave'
+    local shown = interweave.present(snap, single_pred, function()
         consecutive_dismisses = 0
         stats.accepted = stats.accepted + 1
         situation.note_accepted()
@@ -1270,7 +1270,7 @@ function M._present_queue_item()
             end
         end
     end
-    duet.render_queued_signs(bufnr, other_rows, opts.ui and opts.ui.sign)
+    interweave.render_queued_signs(bufnr, other_rows, opts.ui and opts.ui.sign)
     maybe_render_jump_cue(bufnr, single_pred, opts, { index = q.index, total = q.total })
     if q.index == 1 and not q.counted then
         q.counted = true
@@ -1353,13 +1353,17 @@ function M.setup()
                                     local sig = edit_signature(snapshot.path, queue_edits[1])
                                     if not sig or not dismissed_signatures[sig] then
                                         local before_lines = vim.deepcopy(snapshot.lines)
-                                        local shown = require('bilayer.duet').present(snapshot, fp_pred, function()
-                                            consecutive_dismisses = 0
-                                            stats.accepted = stats.accepted + 1
-                                            last_applied = { bufnr = bufnr, before = before_lines, sig = sig }
-                                            history.flush(bufnr)
-                                            emit_state_changed()
-                                        end)
+                                        local shown = require('bilayer.interweave').present(
+                                            snapshot,
+                                            fp_pred,
+                                            function()
+                                                consecutive_dismisses = 0
+                                                stats.accepted = stats.accepted + 1
+                                                last_applied = { bufnr = bufnr, before = before_lines, sig = sig }
+                                                history.flush(bufnr)
+                                                emit_state_changed()
+                                            end
+                                        )
                                         if shown then
                                             maybe_render_jump_cue(bufnr, fp_pred, opts)
                                             stats.fast_path_hits = stats.fast_path_hits + 1
@@ -1634,11 +1638,12 @@ end
 M.action = {
     predict = M.predict,
     is_visible = function()
-        return require('bilayer.next_edit.cross_file_box').is_open() or require('bilayer.duet').action.is_visible()
+        return require('bilayer.next_edit.cross_file_box').is_open()
+            or require('bilayer.interweave').action.is_visible()
     end,
     jump = function()
         local box = require 'bilayer.next_edit.cross_file_box'
-        local duet = require 'bilayer.duet'
+        local interweave = require 'bilayer.interweave'
         if box.is_open() and active_cross_file then
             local pred = active_cross_file
             box.hide()
@@ -1667,7 +1672,7 @@ M.action = {
                 local history = require 'bilayer.history'
                 history.attach(target_buf)
                 history.flush(target_buf)
-                return duet.present(snap, pred, function()
+                return interweave.present(snap, pred, function()
                     history.flush(target_buf)
                     if config().enable then
                         accepted = { bufnr = target_buf, changedtick = api.nvim_buf_get_changedtick(target_buf) }
@@ -1678,28 +1683,28 @@ M.action = {
             jumping = false
             return ok_jump and jump_res == true
         end
-        if duet.action.is_visible() then
+        if interweave.action.is_visible() then
             local bufnr = api.nvim_get_current_buf()
-            local target_row = duet.first_hunk_row(bufnr)
+            local target_row = interweave.first_hunk_row(bufnr)
             if target_row then
                 local line_count = api.nvim_buf_line_count(bufnr)
                 api.nvim_win_set_cursor(0, { math.max(1, math.min(target_row, line_count)), 0 })
                 pcall(vim.cmd, 'normal! zz')
             end
-            duet.clear_jump_cue(bufnr)
+            interweave.clear_jump_cue(bufnr)
             return true
         end
         return false
     end,
     accept_or_jump = function()
         local box = require 'bilayer.next_edit.cross_file_box'
-        local duet = require 'bilayer.duet'
+        local interweave = require 'bilayer.interweave'
         if box.is_open() then
             return M.action.jump()
         end
-        if duet.action.is_visible() then
+        if interweave.action.is_visible() then
             local bufnr = api.nvim_get_current_buf()
-            local target_row = duet.first_hunk_row(bufnr)
+            local target_row = interweave.first_hunk_row(bufnr)
             if target_row then
                 local cur_row = api.nvim_win_get_cursor(0)[1]
                 local cue_cfg = config().ui and config().ui.jump_cue
@@ -1711,19 +1716,19 @@ M.action = {
                     return M.action.jump()
                 end
             end
-            duet.clear_jump_cue(bufnr)
+            interweave.clear_jump_cue(bufnr)
             applying_hunk = true
-            pcall(duet.action.apply)
+            pcall(interweave.action.apply)
             applying_hunk = false
             return true
         end
         return false
     end,
     apply = function()
-        local duet = require 'bilayer.duet'
-        duet.clear_jump_cue()
+        local interweave = require 'bilayer.interweave'
+        interweave.clear_jump_cue()
         applying_hunk = true
-        pcall(duet.action.apply)
+        pcall(interweave.action.apply)
         applying_hunk = false
     end,
     next_hunk = function()
@@ -1741,9 +1746,9 @@ M.action = {
         return M._present_queue_item()
     end,
     apply_all = function()
-        local duet = require 'bilayer.duet'
+        local interweave = require 'bilayer.interweave'
         if not active_queue or active_queue.index > active_queue.total then
-            if duet.action.is_visible() then
+            if interweave.action.is_visible() then
                 M.action.apply()
                 return true
             end
@@ -1769,7 +1774,7 @@ M.action = {
             return false
         end
         local history = require 'bilayer.history'
-        local shown = duet.present(snap, batch_pred, function()
+        local shown = interweave.present(snap, batch_pred, function()
             consecutive_dismisses = 0
             active_queue = nil
             history.flush(bufnr)
@@ -1786,7 +1791,7 @@ M.action = {
             return false
         end
         applying_hunk = true
-        pcall(duet.action.apply)
+        pcall(interweave.action.apply)
         applying_hunk = false
         return true
     end,
@@ -1813,7 +1818,7 @@ M.action = {
         M.cancel()
         require('bilayer.next_edit.cross_file_box').hide()
         active_cross_file = nil
-        require('bilayer.duet').action.dismiss()
+        require('bilayer.interweave').action.dismiss()
         if ignored then
             situation.note_ignored()
         end
@@ -1831,7 +1836,7 @@ M.action = {
         M.cancel()
         require('bilayer.next_edit.cross_file_box').hide()
         active_cross_file = nil
-        require('bilayer.duet').action.dismiss()
+        require('bilayer.interweave').action.dismiss()
         if ignored then
             situation.note_ignored()
         end
@@ -1843,7 +1848,7 @@ M.action = {
         consecutive_dismisses = 0
         config().enable = true
         M.setup()
-        require('bilayer.duet.edits').setup()
+        require('bilayer.interweave.edits').setup()
     end,
     disable = function()
         active_queue = nil
@@ -1851,7 +1856,7 @@ M.action = {
         dismissed_signatures = {}
         config().enable = false
         M.cancel()
-        require('bilayer.duet').action.dismiss()
+        require('bilayer.interweave').action.dismiss()
         require('bilayer.history').reset()
         require('bilayer.next_edit.attention').disable()
         local index = package.loaded['bilayer.next_edit.workspace_index']
@@ -1859,7 +1864,7 @@ M.action = {
             index.reset()
         end
         require('bilayer.context.edits').reset()
-        require('bilayer.duet.edits').setup()
+        require('bilayer.interweave.edits').setup()
     end,
 }
 

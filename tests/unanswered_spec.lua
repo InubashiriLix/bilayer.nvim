@@ -94,20 +94,20 @@ return {
             helpers.setup_root_config {
                 unanswered_timeout_ms = 20,
                 recent_edits = { enabled = false },
-                duet = {
+                interweave = {
                     provider = 'fake',
                     repair = { keymap = false },
                 },
             }
 
             local requests = 0
-            package.loaded['bilayer.duet.backends.fake'] = {
+            package.loaded['bilayer.interweave.backends.fake'] = {
                 complete = function()
                     requests = requests + 1
                 end,
             }
 
-            local duet = helpers.reload 'bilayer.duet'
+            local interweave = helpers.reload 'bilayer.interweave'
             local bufnr = helpers.create_buffer({ 'def add(a, b):', '    ' }, { 2, 4 })
 
             vim.diagnostic.set(diagnostic_namespace, bufnr, {
@@ -121,17 +121,17 @@ return {
                 },
             })
 
-            duet.action.repair()
+            interweave.action.repair()
             helpers.expect_equal(requests, 1, 'the repair should be requested')
 
-            duet.action.repair()
+            interweave.action.repair()
             helpers.expect_equal(requests, 1, 'a repair already in flight should not be started again')
 
             -- Once the plugin has given up on the answer, the key repairs again
             -- instead of staying blocked for the rest of the session.
             vim.wait(120)
 
-            duet.action.repair()
+            interweave.action.repair()
             helpers.expect_equal(requests, 2, 'the repair key should work again after giving up')
 
             helpers.delete_buffer(bufnr)
