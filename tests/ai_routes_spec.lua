@@ -103,4 +103,32 @@ return {
             helpers.expect_equal(profile.capabilities.chat, false)
         end,
     },
+    {
+        name = 'supports explicit workload inheritance without changing the base route',
+        run = function()
+            local root = config()
+            root.ai_routes.workloads.document_explainer_followup = {
+                inherit = 'document_explainer',
+                model = 'followup-model',
+                effort = 'medium',
+            }
+            local routes = require 'bilayer.ai_routes'
+            local base = routes.resolve(root, 'document_explainer')
+            local followup = routes.resolve(root, 'document_explainer_followup')
+            helpers.expect_equal(base.model, 'explain-model')
+            helpers.expect_equal(followup.model, 'followup-model')
+            helpers.expect_equal(followup.inherited_from, 'document_explainer')
+            helpers.expect_equal(followup.effort, 'medium')
+        end,
+    },
+    {
+        name = 'preflight rejects a chat route for FIM work',
+        run = function()
+            local root = config()
+            local route = require('bilayer.ai_routes').resolve(root, 'document_explainer')
+            local ok, err = require('bilayer.ai_routes').preflight(route, { fim = true })
+            helpers.expect_falsy(ok)
+            helpers.expect_match(err, '^route_does_not_support_fim:')
+        end,
+    },
 }

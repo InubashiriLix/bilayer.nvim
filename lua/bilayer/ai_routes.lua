@@ -35,7 +35,21 @@ local function resolve_entry(config, workload, entry)
         return nil, 'invalid_route_entry'
     end
 
+    local inherited_from = override.inherit
     local provider = override.provider
+    if provider == nil and override.inherit then
+        local inherited = (config.ai_routes.workloads or {})[override.inherit]
+        if type(inherited) == 'table' then
+            local merged = copy(inherited)
+            for key, value in pairs(override) do
+                if key ~= 'inherit' then
+                    merged[key] = value
+                end
+            end
+            override = merged
+            provider = override.provider
+        end
+    end
     if type(provider) ~= 'string' or provider == '' then
         return nil, 'missing_provider'
     end
@@ -69,8 +83,31 @@ local function resolve_entry(config, workload, entry)
         capabilities = copy(profile_capabilities(profile)),
         timeout = profile.timeout_ms or (config.request_timeout or 20) * 1000,
         profile = copy(profile),
+        inherited_from = inherited_from,
     }
     return route
+end
+
+---@param route table
+---@param requirements table?
+---@return boolean ok
+---@return string? error
+function M.preflight(route, requirements)
+    requirements = requirements or {}
+    local capabilities = route and route.capabilities or {}
+    if requirements.chat and capabilities.chat == false then
+        return false, 'route_does_not_support_chat:' .. tostring(route.provider) .. ':' .. tostring(route.model)
+    end
+    if requirements.fim and capabilities.fim ~= true then
+        return false, 'route_does_not_support_fim:' .. tostring(route.provider) .. ':' .. tostring(route.model)
+    end
+    if requirements.streaming and route.profile and route.profile.stream == false then
+        return false, 'route_does_not_support_streaming:' .. tostring(route.provider) .. ':' .. tostring(route.model)
+    end
+    if requirements.transport and route.transport ~= requirements.transport then
+        return false, 'unsupported_transport:' .. tostring(route.transport)
+    end
+    return true
 end
 
 ---@param config table

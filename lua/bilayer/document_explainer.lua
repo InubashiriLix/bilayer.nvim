@@ -4,6 +4,16 @@ local api = vim.api
 local common = require 'bilayer.backends.common'
 local routes = require 'bilayer.ai_routes'
 local utils = require 'bilayer.utils'
+local cache = require 'bilayer.document_explainer_cache'
+local cli_runner = require 'bilayer.cli_runner'
+
+local SYSTEM_CONTRACT = [[
+You are a careful Document Explainer. Return Markdown with these sections when the
+source contains enough evidence: 概念, 用法, 最小示例, 参数与返回值, 边界条件与常见错误,
+推断, 依据. Keep API names, identifiers, and code syntax exactly as written. Do not
+invent facts or secrets. Mark uncertain statements as “推断”. Examples are not
+compiled or executed; say “未编译验证” instead of claiming they work.
+]]
 
 ---@class bilayer.DocumentExplainerState
 ---@field source_buf integer
@@ -22,9 +32,16 @@ local utils = require 'bilayer.utils'
 ---@field reference_used boolean
 ---@field closed boolean
 ---@field changedtick integer
+---@field base_explanation string?
+---@field status string
+---@field cancel fun()?
+---@field diagnostic_text string?
+---@field diagnostic_fingerprint string?
+---@field has_diagnostics boolean
 local state_by_buf = {}
 local fallback_by_buf = {}
 local owned_by_buf = {}
+local config_generation = 0
 
 local function config()
     return require('bilayer').config.document_explainer
@@ -60,24 +77,49 @@ local function flatten_hover(contents)
         if type(item) == 'string' then
             parts[#parts + 1] = item
         elseif type(item) == 'table' and type(item.value) == 'string' then
-            parts[#parts + 1] = item.value
+            if type(item.language) == 'string' and item.language ~= '' then
+                parts[#parts + 1] = ('```%s\n%s\n```'):format(item.language, item.value)
+            else
+                parts[#parts + 1] = item.value
+            end
         end
     end
     return table.concat(parts, '\n')
 end
 
-local function first_hover(response)
+local function first_hover(response, clients)
     if type(response) ~= 'table' then
         return ''
     end
-    for _, item in pairs(response) do
+    local parts = {}
+    local seen = {}
+    for _, client in ipairs(clients or {}) do
+        local item = response[client.id] or response[tostring(client.id)]
         local result = type(item) == 'table' and item.result or nil
         local text = trim_markdown(flatten_hover(result and result.contents))
         if text ~= '' then
-            return text
+            parts[#parts + 1] = text
+            seen[client.id] = true
         end
     end
-    return ''
+    local remaining = {}
+    for key, item in pairs(response) do
+        local numeric = tonumber(key)
+        if not numeric or not seen[numeric] then
+            remaining[#remaining + 1] = { key = tostring(key), item = item }
+        end
+    end
+    table.sort(remaining, function(a, b)
+        return a.key < b.key
+    end)
+    for _, entry in ipairs(remaining) do
+        local result = type(entry.item) == 'table' and entry.item.result or nil
+        local text = trim_markdown(flatten_hover(result and result.contents))
+        if text ~= '' then
+            parts[#parts + 1] = text
+        end
+    end
+    return table.concat(parts, '\n\n')
 end
 
 local function hover_text(bufnr, row, col, win)
@@ -99,25 +141,68 @@ local function hover_text(bufnr, row, col, win)
     if not ok then
         return '', 'hover_request_failed'
     end
-    local text = first_hover(result)
+    table.sort(clients, function(a, b)
+        return (a.id or 0) < (b.id or 0)
+    end)
+    local text = first_hover(result, clients)
     if text == '' then
         return '', 'no_hover'
     end
     return text
 end
 
-local function current_diagnostics(bufnr, row)
-    local lines = {}
-    for _, diagnostic in ipairs(vim.diagnostic.get(bufnr, { lnum = row })) do
-        local message = vim.trim((diagnostic.message or ''):gsub('\n.*', ''))
-        if message ~= '' then
-            lines[#lines + 1] = ('- %s'):format(message)
+local severity_names = {
+    [vim.diagnostic.severity.ERROR] = 'error',
+    [vim.diagnostic.severity.WARN] = 'warning',
+    [vim.diagnostic.severity.INFO] = 'info',
+    [vim.diagnostic.severity.HINT] = 'hint',
+}
+
+local function collect_diagnostics(bufnr, row)
+    local cfg = config()
+    local radius = cfg.diagnostic_context_lines or 3
+    local diagnostics = {}
+    for _, diagnostic in ipairs(vim.diagnostic.get(bufnr)) do
+        local end_lnum = diagnostic.end_lnum or diagnostic.lnum
+        if diagnostic.lnum <= row + radius and end_lnum >= row - radius then
+            diagnostics[#diagnostics + 1] = diagnostic
         end
     end
-    if #lines == 0 then
-        return ''
+    table.sort(diagnostics, function(a, b)
+        return (a.lnum or 0) < (b.lnum or 0)
+            or ((a.lnum or 0) == (b.lnum or 0) and (a.col or 0) < (b.col or 0))
+    end)
+    if #diagnostics == 0 then
+        return '', '', false
     end
-    return '\n\n## 当前诊断\n' .. table.concat(lines, '\n')
+    local lines = { '## 当前诊断' }
+    local fingerprint = {}
+    for _, diagnostic in ipairs(diagnostics) do
+        local range = ('%d:%d-%d:%d'):format(
+            (diagnostic.lnum or 0) + 1,
+            (diagnostic.col or 0) + 1,
+            (diagnostic.end_lnum or diagnostic.lnum or 0) + 1,
+            (diagnostic.end_col or diagnostic.col or 0) + 1
+        )
+        local message = vim.trim(diagnostic.message or '')
+        local code = diagnostic.code and tostring(diagnostic.code) or ''
+        local source = diagnostic.source and tostring(diagnostic.source) or ''
+        lines[#lines + 1] = ('- severity=%s source=%s code=%s range=%s message=%s'):format(
+            severity_names[diagnostic.severity] or tostring(diagnostic.severity or ''),
+            source,
+            code,
+            range,
+            message
+        )
+        fingerprint[#fingerprint + 1] = table.concat({ source, code, range, message }, '|')
+    end
+    local text = limit_text(table.concat(lines, '\n'), cfg.max_diagnostic_chars or 2000)
+    local start_row = math.max(0, row - radius)
+    local end_row = math.min(api.nvim_buf_line_count(bufnr), row + radius + 1)
+    local context = api.nvim_buf_get_lines(bufnr, start_row, end_row, false)
+    text = text .. '\n\n## 诊断附近代码\n```' .. (vim.bo[bufnr].filetype or 'text') .. '\n'
+        .. limit_text(table.concat(context, '\n'), cfg.max_diagnostic_chars or 2000) .. '\n```'
+    return text, table.concat(fingerprint, '\n'), true
 end
 
 local function word_at_cursor(bufnr, row, col)
@@ -209,15 +294,41 @@ end
 
 local function close(state, restore_focus)
     state.closed = true
+    state.status = 'closed'
     state.request_generation = state.request_generation + 1
     if state.job and state.job.pid then
         pcall(state.job.kill, state.job, 'sigterm')
         state.job = nil
     end
+    if state.cancel then
+        pcall(state.cancel)
+        state.cancel = nil
+    end
     local origin = state.source_win
     close_window(state)
     if restore_focus and origin and api.nvim_win_is_valid(origin) then
         api.nvim_set_current_win(origin)
+    end
+end
+
+local function cancel_request(state, restore_focus)
+    state.request_generation = state.request_generation + 1
+    state.status = 'error'
+    if state.job and state.job.pid then
+        pcall(state.job.kill, state.job, 'sigterm')
+        state.job = nil
+    end
+    if state.cancel then
+        pcall(state.cancel)
+        state.cancel = nil
+    end
+    utils.run_event('BilayerDocumentExplainerCancelled', {
+        workload = state.workload,
+        reason = 'user',
+        output_chars = vim.fn.strchars(state.partial or ''),
+    })
+    if restore_focus and state.source_win and api.nvim_win_is_valid(state.source_win) then
+        api.nvim_set_current_win(state.source_win)
     end
 end
 
@@ -257,6 +368,7 @@ local function install_float_maps(state)
     local input_key = cfg.input_key or 'i'
     local reference_key = cfg.reference_key or cfg.retry_key or 'r'
     local clear_key = cfg.clear_history_key or 'c'
+    local diagnostic_key = cfg.diagnostic_key or 'd'
     vim.keymap.set('n', toggle_key, function()
         if state.mode == 'original' then
             show_explanation(state, true)
@@ -277,11 +389,20 @@ local function install_float_maps(state)
     end, opts)
     vim.keymap.set('n', reference_key, function()
         state.reference_used = true
-        M.request(state, nil, true)
+        M.request(state, nil, state.status == 'error' and false or true)
+    end, opts)
+    vim.keymap.set('n', diagnostic_key, function()
+        if not state.has_diagnostics then
+            utils.notify('Document Explainer: no diagnostics near the symbol', 'info', vim.log.levels.INFO)
+            return
+        end
+        state.diagnostic_requested = true
+        M.request(state)
     end, opts)
     vim.keymap.set('n', clear_key, function()
         state.history = {}
         state.partial = nil
+        state.explanation = state.base_explanation
         if state.explanation then
             show_explanation(state, true)
         end
@@ -290,7 +411,11 @@ local function install_float_maps(state)
         close(state, false)
     end, opts)
     vim.keymap.set('n', '<Esc>', function()
-        close(state, true)
+        if state.status == 'preparing' or state.status == 'streaming' then
+            cancel_request(state, true)
+        else
+            close(state, true)
+        end
     end, opts)
 end
 
@@ -298,17 +423,24 @@ local function build_prompt(state, question, use_reference)
     local bufnr = state.source_buf
     local row = state.origin_cursor[1] - 1
     local line = api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ''
-    local before = line:sub(1, state.origin_cursor[2])
-    local after = line:sub(state.origin_cursor[2] + 1)
+    local radius = config().reference_context_lines or 3
+    local start_row = math.max(0, row - radius)
+    local end_row = math.min(api.nvim_buf_line_count(bufnr), row + radius + 1)
+    local nearby = api.nvim_buf_get_lines(bufnr, start_row, end_row, false)
+    nearby[row - start_row + 1] = (nearby[row - start_row + 1] or '') .. ' <cursor>'
+    local diagnostic_text = state.diagnostic_text or ''
     local prompt = table.concat({
+        SYSTEM_CONTRACT,
         config().style_prompt or '',
         config().task_prompt or '',
+        '\n## Language\n' .. (config().language or 'zh'),
         '\n## Symbol\n' .. word_at_cursor(bufnr, row, state.origin_cursor[2]),
         '\n## Original LSP Markdown\n' .. limit_text(state.original, config().max_context_chars),
     }, '\n')
     if use_reference then
-        prompt = prompt .. '\n\n## Reference code\n```' .. (vim.bo[bufnr].filetype or '') .. '\n'
-            .. limit_text(before .. '<cursor>\n' .. after, config().max_context_chars) .. '\n```'
+        state.reference_text = table.concat(nearby, '\n')
+        prompt = prompt .. '\n\n## Reference code\n```' .. (vim.bo[bufnr].filetype or 'text') .. '\n'
+            .. limit_text(table.concat(nearby, '\n'), config().max_reference_chars or 6000) .. '\n```'
             .. '\n\n## Current explanation\n' .. (state.explanation or '')
     end
     if question and state.explanation and not use_reference then
@@ -321,14 +453,68 @@ local function build_prompt(state, question, use_reference)
         end
     end
     if question then
-        prompt = prompt .. '\nAnswer the latest question as a new `## 追问` section:\n' .. question
+        prompt = prompt .. '\nAnswer the latest question as a new `## 追问` section. Keep the base explanation unless the user clearly asks to rewrite or replace it:\n' .. question
     end
-    prompt = prompt .. current_diagnostics(bufnr, row)
+    prompt = prompt .. diagnostic_text
     return limit_text(prompt, (config().max_context_chars or 2400) * 3)
+end
+
+local function rewrite_requested(question)
+    if type(question) ~= 'string' then
+        return false
+    end
+    return question:lower():find('rewrite', 1, true) ~= nil
+        or question:lower():find('replace', 1, true) ~= nil
+        or question:find('重写', 1, true) ~= nil
+        or question:find('重新整理', 1, true) ~= nil
+        or question:find('替换整页', 1, true) ~= nil
+end
+
+local function safe_explanation(text)
+    text = trim_markdown(text)
+    if text == '' then
+        return ''
+    end
+    local has_example = text:find('```', 1, true)
+        or text:find('示例', 1, true)
+        or text:lower():find('example', 1, true)
+    if has_example and not text:find('未编译验证', 1, true) and not text:lower():find('not compiled', 1, true) then
+        text = text .. '\n\n> 示例未编译验证。'
+    end
+    return limit_text(text, config().max_output_chars)
 end
 
 local function route_options(route)
     local profile = route.profile
+    if profile.transport == 'codex_cli' then
+        local ok, err = routes.preflight(route, { chat = true })
+        if not ok then
+            return nil, err
+        end
+        local argv, command_err = cli_runner.build_command {
+            preset = profile.preset or 'codex',
+            cmd = profile.cmd,
+            model = route.model,
+            extra_args = profile.extra_args,
+        }
+        if not argv then
+            return nil, command_err
+        end
+        if vim.fn.executable(argv[1]) ~= 1 then
+            return nil, 'cli_executable_unavailable:' .. tostring(argv[1])
+        end
+        return {
+            cli = true,
+            cli_options = vim.tbl_deep_extend('force', {
+                preset = profile.preset or 'codex',
+                model = route.model,
+                timeout_ms = route.timeout,
+                extra_args = profile.extra_args,
+                cwd = profile.cwd,
+                env = profile.env,
+            }, profile.cli_options or {}),
+        }
+    end
     local endpoint = profile.endpoint or profile.end_point
     local key = utils.get_api_key(profile.api_key)
     if type(endpoint) ~= 'string' or endpoint == '' then
@@ -343,6 +529,10 @@ local function route_options(route)
     if profile.capabilities and profile.capabilities.chat == false then
         return nil, 'route_does_not_support_chat:' .. route.provider .. ':' .. route.model
     end
+    local preflight_ok, preflight_err = routes.preflight(route, { chat = true })
+    if not preflight_ok then
+        return nil, preflight_err
+    end
     if profile.stream ~= false and profile.capabilities and profile.capabilities.streaming == false then
         return nil, 'route_does_not_support_streaming:' .. route.provider .. ':' .. route.model
     end
@@ -351,7 +541,12 @@ local function route_options(route)
         ['Authorization'] = 'Bearer ' .. key,
     }
     for name, value in pairs(profile.headers or {}) do
+        if type(value) == 'string' and value:sub(1, 1) == '$' then
+            value = vim.env[value:sub(2)]
+        end
+        if value ~= nil then
         headers[name] = value
+        end
     end
     local body = {
         model = route.model,
@@ -365,9 +560,37 @@ local function route_options(route)
     body.stream = profile.stream ~= false
     body.messages = {}
     if route.effort then
-        body.reasoning_effort = route.effort
+        body[profile.effort_field or 'reasoning_effort'] = route.effort
     end
     return { endpoint = endpoint, headers = headers, body = body, stream = body.stream }
+end
+
+local function state_is_current(state, generation)
+    return not state.closed
+        and generation == state.request_generation
+        and state.config_generation == config_generation
+        and api.nvim_buf_is_valid(state.source_buf)
+        and api.nvim_buf_get_changedtick(state.source_buf) == state.changedtick
+        and (not state.source_win or api.nvim_win_is_valid(state.source_win))
+        and (not state.winid or api.nvim_win_is_valid(state.winid))
+        and (not state.origin_cursor or (api.nvim_win_get_cursor(state.source_win)[1] == state.origin_cursor[1]
+            and api.nvim_win_get_cursor(state.source_win)[2] == state.origin_cursor[2]))
+end
+
+local function current_cache_key(state, route, reference)
+    return cache.key {
+        symbol = word_at_cursor(state.source_buf, state.origin_cursor[1] - 1, state.origin_cursor[2]),
+        original = state.original,
+        filetype = vim.bo[state.source_buf].filetype,
+        language = config().language or 'zh',
+        style_prompt = config().style_prompt,
+        task_prompt = config().task_prompt,
+        provider = route.provider,
+        model = route.model,
+        effort = route.effort,
+        reference = reference and state.reference_text or '',
+        diagnostics = state.diagnostic_fingerprint,
+    }
 end
 
 ---@param state bilayer.DocumentExplainerState
@@ -375,6 +598,7 @@ end
 ---@param use_reference boolean?
 function M.request(state, question, use_reference)
     state.closed = false
+    state.status = 'preparing'
     state.request_generation = state.request_generation + 1
     local generation = state.request_generation
     if state.job and state.job.pid then
@@ -383,12 +607,15 @@ function M.request(state, question, use_reference)
     end
 
     local config_root = require('bilayer').config
+    local workload = question and 'document_explainer_followup'
+        or (state.diagnostic_requested and state.has_diagnostics and 'document_diagnostic' or 'document_explainer')
     local fallback = config_root.ai_routes
         and config_root.ai_routes.fallback
-        and config_root.ai_routes.fallback.document_explainer
+        and config_root.ai_routes.fallback[workload]
+    state.workload = workload
     local route_candidates, route_err = routes.resolve_candidates(
         config_root,
-        'document_explainer',
+        workload,
         fallback
     )
     if #route_candidates == 0 then
@@ -399,10 +626,7 @@ function M.request(state, question, use_reference)
     local prompt = build_prompt(state, question, use_reference)
     local attempt = 0
     local function start_attempt()
-        if state.closed or generation ~= state.request_generation
-            or not api.nvim_buf_is_valid(state.source_buf)
-            or api.nvim_buf_get_changedtick(state.source_buf) ~= state.changedtick
-        then
+        if not state_is_current(state, generation) then
             return
         end
         attempt = attempt + 1
@@ -412,15 +636,97 @@ function M.request(state, question, use_reference)
             render_current(state, false)
             return
         end
+        utils.run_event('BilayerDocumentExplainerPrepareStarted', {
+            workload = workload,
+            requested_provider = route_candidates[1] and route_candidates[1].provider,
+            selected_provider = route.provider,
+            transport = route.transport,
+            model = route.model,
+            effort = route.effort,
+            fallback_attempt = attempt > 1,
+        })
         local options, options_err = route_options(route)
         if not options then
             state.partial = '路由 ' .. route.provider .. ' 不可用：' .. options_err
             if attempt < #route_candidates then
+                utils.run_event('BilayerDocumentExplainerRouteFallback', {
+                    workload = workload,
+                    failed_provider = route.provider,
+                    failed_model = route.model,
+                    reason = 'preflight:' .. tostring(options_err),
+                })
                 vim.schedule(start_attempt)
             else
+                state.status = 'error'
                 render_current(state, false)
             end
             return
+        end
+        if options.cli then
+            state.partial = ''
+            state.status = 'preparing'
+            render_current(state, false)
+            state.cancel = cli_runner.run(prompt, options.cli_options, function(text, err)
+                if not state_is_current(state, generation) then
+                    return
+                end
+                state.cancel = nil
+                if err then
+                    if attempt < #route_candidates then
+                        utils.run_event('BilayerDocumentExplainerRouteFallback', {
+                            workload = workload,
+                            failed_provider = route.provider,
+                            failed_model = route.model,
+                            reason = tostring(err):find('timeout', 1, true) and 'timeout' or 'cli_error',
+                        })
+                        vim.schedule(start_attempt)
+                        return
+                    end
+                    state.status = 'error'
+                    state.partial = state.partial ~= '' and state.partial or ('Codex CLI 请求失败：' .. tostring(err))
+                    render_current(state, false)
+                    return
+                end
+                state.explanation = safe_explanation(text)
+                if not question and not use_reference then
+                    state.base_explanation = state.explanation
+                end
+                state.partial = nil
+                state.status = 'ready'
+                if not question and not use_reference then
+                    cache.put(current_cache_key(state, route, false), state.explanation)
+                end
+                utils.run_event('BilayerDocumentExplainerFinished', {
+                    workload = workload,
+                    provider = route.provider,
+                    model = route.model,
+                    effort = route.effort,
+                    cache_hit = false,
+                    output_chars = vim.fn.strchars(state.explanation or ''),
+                })
+                render_current(state, state.mode == 'explanation')
+            end)
+            return
+        end
+        if not question and not use_reference then
+            local key = current_cache_key(state, route, false)
+            local cached = cache.get(key)
+            if cached then
+                state.explanation = cached
+                state.base_explanation = cached
+                state.partial = nil
+                state.status = 'ready'
+                state.cache_hit = true
+                utils.run_event('BilayerDocumentExplainerFinished', {
+                    workload = workload,
+                    provider = route.provider,
+                    model = route.model,
+                    cache_hit = true,
+                    output_chars = vim.fn.strchars(cached),
+                })
+                render_current(state, false)
+                return
+            end
         end
         options.body.messages = { { role = 'user', content = prompt } }
         local data_file = utils.make_tmp_file(options.body)
@@ -440,13 +746,13 @@ function M.request(state, question, use_reference)
                 and json.choices[1].delta.content
         end) or nil
         state.partial = ''
+            state.status = options.stream and 'streaming' or 'preparing'
+        state.cache_hit = false
         render_current(state, false)
         local handlers = {
+            job_group = 'document',
             on_exit = function(_, result)
-                if state.closed or generation ~= state.request_generation
-                    or not api.nvim_buf_is_valid(state.source_buf)
-                    or api.nvim_buf_get_changedtick(state.source_buf) ~= state.changedtick
-                then
+                if not state_is_current(state, generation) then
                     state.job = nil
                     pcall(vim.uv.fs_unlink, data_file)
                     return
@@ -455,9 +761,16 @@ function M.request(state, question, use_reference)
                 if result.code ~= 0 then
                     pcall(vim.uv.fs_unlink, data_file)
                     if attempt < #route_candidates then
+                        utils.run_event('BilayerDocumentExplainerRouteFallback', {
+                            workload = workload,
+                            failed_provider = route.provider,
+                            failed_model = route.model,
+                            reason = result.code == 28 and 'timeout' or ('exit_' .. tostring(result.code)),
+                        })
                         vim.schedule(start_attempt)
                         return
                     end
+                    state.status = 'error'
                     state.partial = state.partial ~= '' and state.partial
                         or ('请求失败（curl exit ' .. result.code .. '）。')
                     render_current(state, false)
@@ -467,52 +780,110 @@ function M.request(state, question, use_reference)
                 if reader then
                     pcall(vim.uv.fs_unlink, data_file)
                     text = reader.text()
+                    local stream_error = reader.error and reader.error()
+                    if stream_error and text == '' then
+                        text = ''
+                        if attempt < #route_candidates then
+                            utils.run_event('BilayerDocumentExplainerRouteFallback', {
+                                workload = workload,
+                                failed_provider = route.provider,
+                                failed_model = route.model,
+                                reason = 'stream_error',
+                            })
+                            vim.schedule(start_attempt)
+                            return
+                        end
+                        state.status = 'error'
+                        state.partial = '模型流式请求失败：' .. limit_text(stream_error, 500)
+                        render_current(state, false)
+                        return
+                    end
                 else
                     text = utils.no_stream_decode(result, data_file, 'Document Explainer', function(json)
                         return json.choices and json.choices[1] and json.choices[1].message
                             and json.choices[1].message.content
                     end)
                 end
-                text = limit_text(trim_markdown(text), config().max_output_chars)
+                text = safe_explanation(text)
                 if text == '' then
                     if attempt < #route_candidates then
+                        utils.run_event('BilayerDocumentExplainerRouteFallback', {
+                            workload = workload,
+                            failed_provider = route.provider,
+                            failed_model = route.model,
+                            reason = 'empty_response',
+                        })
                         vim.schedule(start_attempt)
                         return
                     end
-                    state.partial = '模型没有返回可显示的解释。'
+                    state.status = 'error'
+                    state.partial = state.partial ~= '' and state.partial or '模型没有返回可显示的解释。'
+                    render_current(state, false)
+                    return
                 elseif question and state.explanation then
-                    state.explanation = state.explanation .. '\n\n## 追问\n' .. text
+                    if rewrite_requested(question) then
+                        state.explanation = text
+                    else
+                        state.explanation = state.explanation .. '\n\n## 追问\n' .. text
+                    end
                     state.partial = nil
                 else
                     state.explanation = text
+                    if not question then
+                        state.base_explanation = text
+                        cache.put(current_cache_key(state, route, use_reference), text)
+                    end
                     state.partial = nil
                 end
+                state.status = 'ready'
+                utils.run_event('BilayerDocumentExplainerFinished', {
+                    workload = workload,
+                    provider = route.provider,
+                    model = route.model,
+                    effort = route.effort,
+                    cache_hit = false,
+                    output_chars = vim.fn.strchars(state.explanation or text or ''),
+                })
                 render_current(state, state.mode == 'explanation')
             end,
             on_spawn_error = function()
                 pcall(vim.uv.fs_unlink, data_file)
-                if state.closed or generation ~= state.request_generation then
+                if not state_is_current(state, generation) then
                     return
                 end
                 state.job = nil
                 if attempt < #route_candidates then
+                    utils.run_event('BilayerDocumentExplainerRouteFallback', {
+                        workload = workload,
+                        failed_provider = route.provider,
+                        failed_model = route.model,
+                        reason = 'spawn_failed',
+                    })
                     vim.schedule(start_attempt)
                     return
                 end
+                state.status = 'error'
                 state.partial = '无法启动 curl。'
                 render_current(state, false)
             end,
         }
         if reader then
             handlers.on_stdout = function(chunk)
-                if state.closed or generation ~= state.request_generation
-                    or not api.nvim_buf_is_valid(state.source_buf)
-                    or api.nvim_buf_get_changedtick(state.source_buf) ~= state.changedtick
-                then
+                if not state_is_current(state, generation) then
                     return
                 end
                 reader.push(chunk)
                 state.partial = limit_text(reader.text(), config().max_output_chars)
+                state.status = 'streaming'
+                if not state.first_chunk_at then
+                    state.first_chunk_at = vim.uv.now()
+                    utils.run_event('BilayerDocumentExplainerFirstChunk', {
+                        workload = workload,
+                        provider = route.provider,
+                        model = route.model,
+                        output_chars = vim.fn.strchars(state.partial),
+                    })
+                end
                 if state.mode == 'explanation' then
                     render_current(state, false)
                 end
@@ -527,7 +898,7 @@ function M.request(state, question, use_reference)
 end
 
 function M.open_or_toggle(bufnr)
-    if not config() or config().enable == false then
+    if not config() or config().enable == false or config().enabled == false then
         return
     end
     bufnr = bufnr or api.nvim_get_current_buf()
@@ -556,7 +927,9 @@ function M.open_or_toggle(bufnr)
 
     local original, err = hover_text(bufnr, cursor[1] - 1, cursor[2], win)
     if original == '' then
-        utils.notify('Document Explainer: ' .. tostring(err), 'warn', vim.log.levels.WARN)
+        if err ~= 'no_lsp_client' then
+            utils.notify('Document Explainer: ' .. tostring(err), 'warn', vim.log.levels.WARN)
+        end
         run_fallback(bufnr, config().keymap or 'K')
         return
     end
@@ -572,7 +945,12 @@ function M.open_or_toggle(bufnr)
         reference_used = false,
         closed = false,
         changedtick = api.nvim_buf_get_changedtick(bufnr),
+        config_generation = config_generation,
+        diagnostic_requested = false,
+        status = 'idle',
     }
+    state.diagnostic_text, state.diagnostic_fingerprint = collect_diagnostics(bufnr, cursor[1] - 1)
+    state.has_diagnostics = state.diagnostic_text ~= ''
     state_by_buf[bufnr] = state
     show_original(state)
     install_float_maps(state)
@@ -582,8 +960,13 @@ function M.open_or_toggle(bufnr)
 end
 
 function M.setup()
+    config_generation = config_generation + 1
+    for bufnr, state in pairs(state_by_buf) do
+        close(state, false)
+        state_by_buf[bufnr] = nil
+    end
     local cfg = config()
-    if not cfg or cfg.enable == false then
+    if not cfg or cfg.enable == false or cfg.enabled == false then
         return
     end
     local group = api.nvim_create_augroup('BilayerDocumentExplainer', { clear = true })
@@ -616,6 +999,16 @@ function M.setup()
         if not cfg.keymap or cfg.keymap == '' then
             return
         end
+        if not api.nvim_buf_is_valid(bufnr) then
+            return
+        end
+        local filetype = vim.bo[bufnr].filetype
+        if vim.tbl_contains(cfg.disabled_filetypes or {}, filetype) then
+            return
+        end
+        if #vim.lsp.get_clients { bufnr = bufnr } == 0 then
+            return
+        end
         if fallback_by_buf[bufnr] == nil then
             fallback_by_buf[bufnr] = vim.fn.maparg(cfg.keymap, 'n', false, true)
         end
@@ -626,6 +1019,12 @@ function M.setup()
         owned_by_buf[bufnr] = callback
     end
     api.nvim_create_autocmd('FileType', {
+        group = group,
+        callback = function(args)
+            map_buffer(args.buf)
+        end,
+    })
+    api.nvim_create_autocmd('LspAttach', {
         group = group,
         callback = function(args)
             map_buffer(args.buf)

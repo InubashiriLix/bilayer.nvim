@@ -3,6 +3,7 @@ local utils = require 'bilayer.utils'
 
 -- Currently running completion jobs, basically forked curl processes.
 M.current_jobs = {}
+M.document_jobs = {}
 
 ---@type table<integer, boolean>
 local aborted_pids = {}
@@ -21,16 +22,18 @@ function M.consume_aborted(job)
 end
 
 ---@param job vim.SystemObj
-function M.register_job(job)
-    table.insert(M.current_jobs, job)
+function M.register_job(job, group)
+    local jobs = group == 'document' and M.document_jobs or M.current_jobs
+    table.insert(jobs, job)
     utils.notify('Registered completion job', 'debug')
 end
 
 ---@param job vim.SystemObj
-function M.remove_job(job)
-    for i, j in ipairs(M.current_jobs) do
+function M.remove_job(job, group)
+    local jobs = group == 'document' and M.document_jobs or M.current_jobs
+    for i, j in ipairs(jobs) do
         if j.pid == job.pid then
-            table.remove(M.current_jobs, i)
+            table.remove(jobs, i)
             utils.notify('Completion job ' .. job.pid .. ' finished and removed from current_jobs', 'debug')
             break
         end
@@ -61,6 +64,16 @@ function M.terminate_all_jobs()
     M.current_jobs = {}
 end
 
+function M.terminate_document_jobs()
+    for _, job in ipairs(M.document_jobs) do
+        if job.pid then
+            aborted_pids[job.pid] = true
+        end
+        terminate_job(job)
+    end
+    M.document_jobs = {}
+end
+
 ---@class bilayer.JobHandlers
 ---@field on_exit fun(job: vim.SystemObj, result: vim.SystemCompleted)
 ---@field on_spawn_error? fun()
@@ -83,6 +96,7 @@ function M.start_job(command, args, handlers)
     local opts = { text = true }
 
     local on_stdout = handlers.on_stdout
+    local job_group = handlers.job_group
     if on_stdout then
         opts.stdout = function(_, data)
             if finished or not data then
@@ -103,7 +117,7 @@ function M.start_job(command, args, handlers)
             end
 
             finished = true
-            M.remove_job(job)
+            M.remove_job(job, job_group)
             handlers.on_exit(job, out)
         end)
     )
@@ -118,7 +132,7 @@ function M.start_job(command, args, handlers)
 
     ---@cast result vim.SystemObj
     job = result
-    M.register_job(result)
+    M.register_job(result, job_group)
 
     return job
 end

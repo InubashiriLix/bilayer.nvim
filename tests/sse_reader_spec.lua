@@ -69,4 +69,15 @@ return {
             helpers.expect_equal(reader.text(), 'x', 'only real text counts')
         end,
     },
+    {
+        name = 'provider error chunks are exposed separately from text',
+        run = function()
+            local reader = new_reader()
+            reader.push('data: ' .. vim.json.encode {
+                error = { message = 'rate limited' },
+            } .. '\n')
+            helpers.expect_equal(reader.text(), '')
+            helpers.expect_equal(reader.error(), 'rate limited')
+        end,
+    },
 }

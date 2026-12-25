@@ -295,12 +295,22 @@ local M = {
     },
     document_explainer = {
         enable = true,
+        enabled = true,
         keymap = 'K',
         first_k = 'prepare', -- 'prepare' or 'original_only'
         input_key = 'i',
         reference_key = 'r',
         retry_key = 'r',
         clear_history_key = 'c',
+        diagnostic_key = 'd',
+        language = 'zh',
+        reference_context_lines = 3,
+        max_reference_chars = 6000,
+        diagnostic_context_lines = 3,
+        max_diagnostic_chars = 2000,
+        cache_max_chars = 2 * 1024 * 1024,
+        cache_max_entries = 16,
+        disabled_filetypes = {},
         style_prompt = [[
 Write a clear Chinese Markdown learning card. Keep API names, identifiers, and
 code unchanged. Mark information that is not present in the source as “推断”.
@@ -528,6 +538,33 @@ common mistakes, and a short evidence section.
                 model = 'deepseek-v4-flash',
                 capabilities = { chat = false, fim = true, streaming = true },
             },
+            deepseek = {
+                transport = 'openai_compatible',
+                model = 'deepseek-chat',
+                endpoint = 'https://api.deepseek.com/chat/completions',
+                api_key = 'DEEPSEEK_API_KEY',
+                timeout_ms = 20000,
+                stream = true,
+                effort_field = 'reasoning_effort',
+                capabilities = { chat = true, fim = false, streaming = true },
+            },
+            deepseek_reasoner = {
+                transport = 'openai_compatible',
+                model = 'deepseek-reasoner',
+                endpoint = 'https://api.deepseek.com/chat/completions',
+                api_key = 'DEEPSEEK_API_KEY',
+                timeout_ms = 30000,
+                stream = true,
+                effort_field = 'reasoning_effort',
+                capabilities = { chat = true, fim = false, streaming = true, effort = { 'low', 'medium', 'high' } },
+            },
+            codex = {
+                transport = 'codex_cli',
+                preset = 'codex',
+                timeout_ms = 30000,
+                extra_args = {},
+                capabilities = { chat = true, fim = false, streaming = false },
+            },
             relay = {
                 transport = 'openai_compatible',
                 model = 'deepseek-chat',
@@ -540,6 +577,8 @@ common mistakes, and a short evidence section.
         },
         workloads = {
             document_explainer = { provider = 'relay', model = 'deepseek-reasoner', effort = 'high' },
+            document_explainer_followup = { inherit = 'document_explainer', effort = 'medium' },
+            document_diagnostic = { inherit = 'document_explainer', effort = 'high' },
         },
         fallback = {},
     },

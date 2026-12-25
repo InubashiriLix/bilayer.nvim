@@ -856,6 +856,7 @@ end
 function M.new_sse_reader(get_text_fn)
     local parts = {}
     local pending = ''
+    local error_message = nil
     local stats = require 'bilayer.stats'
     ---@type bilayer.TokenUsage?
     local usage = nil
@@ -879,6 +880,11 @@ function M.new_sse_reader(get_text_fn)
 
             local ok, json = pcall(vim.json.decode, line)
             if not ok then
+                goto continue
+            end
+
+            if type(json.error) == 'table' then
+                error_message = vim.trim(tostring(json.error.message or json.error.code or 'provider_error'))
                 goto continue
             end
 
@@ -910,6 +916,9 @@ function M.new_sse_reader(get_text_fn)
         end,
         usage = function()
             return usage
+        end,
+        error = function()
+            return error_message
         end,
     }
 end
@@ -989,6 +998,9 @@ function M.make_curl_args(end_point, headers, data_file, timeout_seconds)
     end
 
     table.insert(args, '-L')
+    -- Treat HTTP 4xx/5xx responses as process failures so callers can apply
+    -- their configured fallback policy instead of displaying an error body.
+    table.insert(args, '--fail-with-body')
 
     for k, v in pairs(headers) do
         table.insert(args, '-H')

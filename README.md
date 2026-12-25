@@ -80,10 +80,11 @@ With an LSP hover available, press `K` to open the original documentation. Press
 `document_explainer.first_k = 'original_only'` to wait until the second `K`.
 
 The explanation float supports `i` for a follow-up question, `r` to include the
-current code as a reference and retry, `c` to clear follow-up history, `Esc` to
-return to the code window, and `q` to close the float. These keys can be changed
-with `document_explainer.input_key`, `reference_key`, and
-`clear_history_key`.
+current code as a reference and retry, `d` to request a diagnostic-focused repair
+explanation when diagnostics are present, `c` to clear follow-up history, `Esc`
+to cancel an active request or return to the code window, and `q` to close the
+float. These keys can be changed with `document_explainer.input_key`,
+`reference_key`, `diagnostic_key`, and `clear_history_key`.
 
 Document Explainer uses its own workload route. A route can select a different
 provider profile, model, and reasoning effort without changing completion:
@@ -119,9 +120,10 @@ require('bilayer').setup {
 }
 ```
 
-API keys are read from the named environment variable. The current first slice
-supports OpenAI-compatible chat routes; unsupported transports fail clearly and
-do not silently switch providers.
+API keys are read from the named environment variable. Document Explainer supports
+OpenAI-compatible chat routes and the configured Codex CLI route. Add fallback
+entries explicitly under `ai_routes.fallback`; a failed request never changes
+providers silently.
 
 **AI code completion for Neovim that reads your project before it writes.**
 
