@@ -72,6 +72,57 @@
 
 # Bilayer
 
+## Document Explainer
+
+With an LSP hover available, press `K` to open the original documentation. Press
+`K` again in the float to switch to a Chinese Markdown explanation. The first
+`K` prepares the explanation in the background by default; set
+`document_explainer.first_k = 'original_only'` to wait until the second `K`.
+
+The explanation float supports `i` for a follow-up question, `r` to include the
+current code as a reference and retry, `c` to clear follow-up history, `Esc` to
+return to the code window, and `q` to close the float. These keys can be changed
+with `document_explainer.input_key`, `reference_key`, and
+`clear_history_key`.
+
+Document Explainer uses its own workload route. A route can select a different
+provider profile, model, and reasoning effort without changing completion:
+
+```lua
+require('bilayer').setup {
+  document_explainer = {
+    first_k = 'prepare',
+  },
+  ai_routes = {
+    profiles = {
+      relay = {
+        transport = 'openai_compatible',
+        endpoint = 'https://relay.example.com/v1/chat/completions',
+        api_key = 'MY_RELAY_API_KEY',
+        model = 'deepseek-reasoner',
+        stream = true,
+        capabilities = {
+          chat = true,
+          streaming = true,
+          effort = { 'low', 'medium', 'high' },
+        },
+      },
+    },
+    workloads = {
+      document_explainer = {
+        provider = 'relay',
+        model = 'deepseek-reasoner',
+        effort = 'high',
+      },
+    },
+  },
+}
+```
+
+API keys are read from the named environment variable. The current first slice
+supports OpenAI-compatible chat routes; unsupported transports fail clearly and
+do not silently switch providers.
+
 **AI code completion for Neovim that reads your project before it writes.**
 
 Bilayer sends the model more than the lines around your cursor. It also looks

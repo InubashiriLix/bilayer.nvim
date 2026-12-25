@@ -976,8 +976,9 @@ end
 ---@param end_point string
 ---@param headers table<string, string>
 ---@param data_file string
+---@param timeout_seconds integer?
 ---@return string[]
-function M.make_curl_args(end_point, headers, data_file)
+function M.make_curl_args(end_point, headers, data_file, timeout_seconds)
     local config = require('bilayer').config
     local curl_extra_args = M.get_or_eval_value(config.curl_extra_args)
     ---@cast curl_extra_args string[]
@@ -994,9 +995,10 @@ function M.make_curl_args(end_point, headers, data_file)
         table.insert(args, k .. ': ' .. v)
     end
 
-    if config.request_timeout > 0 then
+    timeout_seconds = timeout_seconds or config.request_timeout
+    if timeout_seconds and timeout_seconds > 0 then
         table.insert(args, '--max-time')
-        table.insert(args, tostring(config.request_timeout))
+        table.insert(args, tostring(timeout_seconds))
     end
 
     table.insert(args, '-d')

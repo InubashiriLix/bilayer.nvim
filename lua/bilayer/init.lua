@@ -47,6 +47,7 @@ function M.setup(config)
     require('bilayer.next_edit').setup()
     require('bilayer.virtualtext').setup()
     require('bilayer.lsp').setup()
+    require('bilayer.document_explainer').setup()
     if M.config.context_providers and M.config.context_providers.repo and M.config.context_providers.repo.enable then
         local group = vim.api.nvim_create_augroup('BilayerRepoWarm', { clear = true })
         vim.api.nvim_create_autocmd('BufEnter', {
@@ -227,6 +228,7 @@ local function bilayer_complete(arglead, cmdline, _)
             completion = { enable_auto_trigger = true, disable_auto_trigger = true },
             inline_completion = { enable_auto_trigger = true, disable_auto_trigger = true },
         },
+        document_explainer = { open = true },
         change_model = complete_change_model_options,
         change_provider = function()
             local providers = {}
@@ -312,6 +314,12 @@ vim.api.nvim_create_user_command('Bilayer', function(args)
     }
 
     actions.lsp = require('bilayer.lsp').actions
+    local document_explainer = require('bilayer.document_explainer')
+    actions.document_explainer = {
+        open = function()
+            document_explainer.open_or_toggle()
+        end,
+    }
     actions.next_edit = require('bilayer.next_edit').action
 
     local interweave_action = require('bilayer.interweave').action
