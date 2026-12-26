@@ -1027,7 +1027,13 @@ function M.setup()
     api.nvim_create_autocmd('LspAttach', {
         group = group,
         callback = function(args)
-            map_buffer(args.buf)
+            -- Other LSP plugins may refresh their buffer mappings shortly after
+            -- this event. Apply this mapping after that refresh has completed.
+            vim.defer_fn(function()
+                if api.nvim_buf_is_valid(args.buf) then
+                    map_buffer(args.buf)
+                end
+            end, 150)
         end,
     })
     map_buffer(api.nvim_get_current_buf())
