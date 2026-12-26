@@ -1,5 +1,6 @@
 local M = {}
 local utils = require 'bilayer.utils'
+local routes = require 'bilayer.ai_routes'
 
 if vim.tbl_isempty(vim.api.nvim_get_hl(0, { name = 'BlinkCmpItemKindBilayer' })) then
     vim.api.nvim_set_hl(0, 'BlinkCmpItemKindBilayer', { link = 'BlinkCmpItemKind' })
@@ -11,8 +12,7 @@ end
 
 function M:enabled()
     local config = require('bilayer').config
-    local provider = require('bilayer.backends.' .. config.provider)
-    return provider.is_available()
+    return routes.is_available(config, 'completion')
 end
 
 function M.new()
@@ -56,9 +56,7 @@ function M:get_completions(ctx, callback)
         local context = utils.get_context(utils.make_cmp_context(ctx))
         utils.notify('Bilayer completion started', 'verbose')
 
-        local provider = require('bilayer.backends.' .. config.provider)
-
-        provider.complete(context, function(data)
+        routes.complete(config, 'completion', context, function(data)
             if not data then
                 callback()
                 return
@@ -118,7 +116,7 @@ function M:get_completions(ctx, callback)
                 table.insert(items, {
                     label = item_label,
                     insertText = result,
-                    kind_name = config.provider_options[config.provider].name or config.provider,
+                    kind_name = routes.display_name(config, 'completion'),
                     kind_hl = 'BlinkCmpItemKindBilayer',
                     documentation = {
                         kind = 'markdown',

@@ -87,7 +87,10 @@ float. These keys can be changed with `document_explainer.input_key`,
 `reference_key`, `diagnostic_key`, and `clear_history_key`.
 
 Document Explainer uses its own workload route. A route can select a different
-provider profile, model, and reasoning effort without changing completion:
+provider profile, model, and reasoning effort without changing completion. The
+same route table can also select the model used by completion, Interweave, or
+Next Edit. Existing provider settings remain the fallback when a workload has
+no explicit route.
 
 ```lua
 require('bilayer').setup {
@@ -115,15 +118,28 @@ require('bilayer').setup {
         model = 'deepseek-reasoner',
         effort = 'high',
       },
+      completion = {
+        provider = 'relay',
+        model = 'deepseek-chat',
+      },
+      interweave = {
+        inherit = 'completion',
+      },
+      next_edit = {
+        inherit = 'completion',
+      },
     },
   },
 }
 ```
 
 API keys are read from the named environment variable. Document Explainer supports
-OpenAI-compatible chat routes and the configured Codex CLI route. Add fallback
-entries explicitly under `ai_routes.fallback`; a failed request never changes
-providers silently.
+OpenAI-compatible chat routes, FIM-compatible completion routes, and the
+configured Codex CLI route for Document Explainer and Interweave. Add fallback
+entries explicitly under `ai_routes.fallback`; a failed Document Explainer
+request never changes providers silently. Workload routes are passed to the
+existing backend implementations, so the old provider-specific settings still
+work when no route is configured.
 
 **AI code completion for Neovim that reads your project before it writes.**
 

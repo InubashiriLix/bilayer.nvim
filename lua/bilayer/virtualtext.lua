@@ -1,6 +1,7 @@
 -- referenced from copilot.lua https://github.com/zbirenbaum/copilot.lua
 local M = {}
 local utils = require 'bilayer.utils'
+local routes = require 'bilayer.ai_routes'
 local candidates = require 'bilayer.candidates'
 local preview_float = require 'bilayer.preview_float'
 local common = require 'bilayer.backends.common'
@@ -1435,7 +1436,11 @@ local function request_candidates(fresh)
     local row, col = unpack(api.nvim_win_get_cursor(0))
     internal.request_position = { bufnr = bufnr, row = row }
 
-    local provider = require('bilayer.backends.' .. config.provider)
+    local backend = routes.backend_for(config, 'completion', 'completion')
+    local provider = backend and require('bilayer.backends.' .. backend) or nil
+    if not provider then
+        return
+    end
 
     -- A backend that leaves this out is asked as before. One that can only
     -- answer with a single suggestion per request sets it to false.
@@ -1474,7 +1479,7 @@ local function request_candidates(fresh)
         update_preview(get_ctx())
     end, config.unanswered_timeout_ms)
 
-    local ok, err = pcall(provider.complete, context, function(data)
+    local ok, err = pcall(routes.complete, config, 'completion', context, function(data)
         -- A newer request has taken over, and this answer is about code the
         -- list no longer shows.
         if request_id ~= internal.candidates_request_id then
@@ -1627,7 +1632,12 @@ local function trigger(bufnr)
 
     local context = utils.get_context(utils.make_cmp_context())
 
-    local provider = require('bilayer.backends.' .. config.provider)
+    local backend = routes.backend_for(config, 'completion', 'completion')
+    local provider = backend and require('bilayer.backends.' .. backend) or nil
+    if not provider then
+        utils.notify('Bilayer completion route is not available', 'warn', vim.log.levels.WARN)
+        return
+    end
     local timestamp = uv.now()
     internal.current_completion_timestamp = timestamp
 
@@ -1635,7 +1645,7 @@ local function trigger(bufnr)
     internal.request_position = { bufnr = bufnr, row = start_row }
     start_row = start_row - 1
 
-    provider.complete(context, function(data, request_opts)
+    routes.complete(config, 'completion', context, function(data, request_opts)
         if timestamp ~= internal.current_completion_timestamp then
             internal.streaming = false
 

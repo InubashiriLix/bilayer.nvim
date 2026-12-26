@@ -14,6 +14,39 @@ local function profile_capabilities(profile)
     return type(profile.capabilities) == 'table' and profile.capabilities or {}
 end
 
+local function legacy_route(config, workload, provider_override)
+    local provider
+    local options
+    local nested
+    if workload == 'interweave' then
+        nested = config.interweave or {}
+        provider = provider_override or nested.provider
+        options = nested.provider_options and nested.provider_options[provider] or nil
+    elseif workload == 'next_edit' then
+        nested = config.next_edit or {}
+        provider = provider_override or 'next_edit'
+        options = nested.provider
+    else
+        provider = provider_override or config.provider
+        options = config.provider_options and config.provider_options[provider] or nil
+    end
+    if type(provider) ~= 'string' or provider == '' or type(options) ~= 'table' then
+        return nil
+    end
+    return {
+        workload = workload,
+        provider = provider,
+        transport = 'legacy',
+        model = options.model or options.name or provider,
+        effort = nil,
+        capabilities = { chat = true, fim = true },
+        timeout = config.request_timeout and config.request_timeout * 1000 or nil,
+        profile = vim.deepcopy(options),
+        legacy = true,
+        backend = workload == 'next_edit' and 'next_edit' or provider,
+    }
+end
+
 local function supports_effort(profile, effort)
     if effort == nil then
         return true
@@ -55,6 +88,17 @@ local function resolve_entry(config, workload, entry)
     end
     local profile = (config.ai_routes.profiles or {})[provider]
     if type(profile) ~= 'table' then
+        local legacy = legacy_route(config, workload, provider)
+        if legacy then
+            if override.model ~= nil then
+                legacy.model = override.model
+            end
+            if override.effort ~= nil then
+                legacy.effort = override.effort
+            end
+            legacy.inherited_from = inherited_from
+            return legacy
+        end
         return nil, 'unknown_provider:' .. provider
     end
 
@@ -121,9 +165,145 @@ function M.resolve(config, workload)
     local routes = config.ai_routes.workloads or {}
     local requested = routes[workload]
     if requested == nil then
+        local fallback = legacy_route(config, workload)
+        if fallback then
+            return fallback
+        end
         return nil, 'workload_not_configured:' .. workload
     end
     return resolve_entry(config, workload, requested)
+end
+
+---@param config table
+---@param workload string
+---@return table? route
+---@return string? error
+function M.resolve_workload(config, workload)
+    return M.resolve(config, workload)
+end
+
+---@param config table
+---@param workload string
+---@param namespace? string
+---@return string? backend
+---@return table? route
+---@return string? error
+function M.backend_for(config, workload, namespace)
+    local route, err = M.resolve(config, workload)
+    if not route then
+        return nil, nil, err
+    end
+    if route.legacy then
+        return route.provider, route
+    end
+    if namespace == 'interweave' and route.transport == 'openai_compatible' then
+        return 'openai_compatible', route
+    end
+    if namespace == 'interweave' and route.transport == 'codex_cli' then
+        return 'cli', route
+    end
+    if namespace == 'completion' and route.transport == 'openai_fim_compatible' then
+        return 'openai_fim_compatible', route
+    end
+    if namespace == 'completion' and route.transport == 'openai_compatible' then
+        return 'openai_compatible', route
+    end
+    return nil, route, 'no_backend_adapter:' .. tostring(route.transport)
+end
+
+---@param route table
+---@param base_options table
+---@return table options
+function M.options_for(route, base_options)
+    local options = copy(base_options or {})
+    if not route or route.legacy then
+        if route and route.model then
+            options.model = route.model
+        end
+        return options
+    end
+
+    local profile = route.profile or {}
+    for key, value in pairs(profile) do
+        options[key] = copy(value)
+    end
+    if profile.endpoint and not profile.end_point then
+        options.end_point = profile.endpoint
+    end
+    options.model = route.model
+    options.name = profile.name or route.provider
+    if profile.optional then
+        options.optional = vim.tbl_deep_extend('force', copy(base_options.optional or {}), copy(profile.optional))
+    end
+    if route.effort then
+        options.optional = options.optional or {}
+        options.optional[profile.effort_field or 'reasoning_effort'] = route.effort
+    end
+    return options
+end
+
+---@param config table
+---@param workload string
+---@return string label
+function M.display_name(config, workload)
+    local route = M.resolve(config, workload)
+    if not route then
+        return tostring(config.provider or workload)
+    end
+    if route.profile and route.profile.name then
+        return route.profile.name
+    end
+    return tostring(route.provider or workload)
+end
+
+---@param config table
+---@param workload string
+---@param context table
+---@param callback fun(data: string[]?)
+---@return boolean ok
+function M.complete(config, workload, context, callback)
+    local backend, route, err = M.backend_for(config, workload, 'completion')
+    if not backend then
+        vim.notify('Bilayer route is not available: ' .. tostring(err), vim.log.levels.WARN)
+        callback(nil)
+        return false
+    end
+    context.request = context.request or {}
+    context.request.route = route
+    local ok, provider = pcall(require, 'bilayer.backends.' .. backend)
+    if not ok or type(provider.complete) ~= 'function' then
+        vim.notify('Bilayer backend is not available: ' .. tostring(backend), vim.log.levels.WARN)
+        callback(nil)
+        return false
+    end
+    provider.complete(context, callback)
+    return true
+end
+
+---@param config table
+---@param workload string
+---@return boolean available
+function M.is_available(config, workload)
+    local backend, route = M.backend_for(config, workload, 'completion')
+    if not backend then
+        return false
+    end
+    if route and not route.legacy then
+        if route.transport == 'codex_cli' then
+            return false
+        end
+        local key_name = route.profile and route.profile.api_key
+        if type(key_name) == 'string' and key_name ~= '' then
+            local ok, utils = pcall(require, 'bilayer.utils')
+            if ok and type(utils.get_api_key) == 'function' then
+                return utils.get_api_key(key_name) ~= nil
+            end
+            return vim.env[key_name] ~= nil and vim.env[key_name] ~= ''
+        end
+        return true
+    end
+    local ok, provider = pcall(require, 'bilayer.backends.' .. backend)
+    return ok and type(provider.is_available) == 'function' and provider.is_available() or false
 end
 
 ---@param config table

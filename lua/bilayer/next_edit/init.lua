@@ -1,5 +1,6 @@
 local api = vim.api
 local situation = require 'bilayer.next_edit.situation'
+local routes = require 'bilayer.ai_routes'
 local M = {}
 local pending
 local timer
@@ -997,7 +998,15 @@ function M.predict()
             local attention = require 'bilayer.next_edit.attention'
             local attention_ctx = opts.attention and opts.attention.enable and attention.collect(snapshot, opts) or nil
             snapshot.attention_context = attention_ctx
-            local body = request.build(snapshot, safe_events, selected, opts, attention_ctx)
+            local request_opts = vim.deepcopy(opts)
+            local route = routes.resolve(require('bilayer').config, 'next_edit')
+            if route and not route.legacy then
+                request_opts.provider = routes.options_for(route, opts.provider)
+                if route.transport == 'codex_cli' then
+                    request_opts.provider.transport = 'cli'
+                end
+            end
+            local body = request.build(snapshot, safe_events, selected, request_opts, attention_ctx)
             if ticket ~= generation or pending ~= active then
                 return nil
             end
@@ -1018,7 +1027,7 @@ function M.predict()
                 col = snapshot.cursor[2],
                 at = vim.uv.hrtime(),
             }
-            return request.start(body, opts, complete, nil, function()
+            return request.start(body, request_opts, complete, nil, function()
                 return ticket == generation
                     and pending == active
                     and api.nvim_get_current_buf() == bufnr

@@ -1,5 +1,6 @@
 local M = {}
 local utils = require 'bilayer.utils'
+local routes = require 'bilayer.ai_routes'
 local cmp = require 'cmp'
 local lsp = require 'cmp.types.lsp'
 
@@ -9,8 +10,7 @@ end
 
 function M:is_available()
     local config = require('bilayer').config
-    local provider = require('bilayer.backends.' .. config.provider)
-    return provider.is_available()
+    return routes.is_available(config, 'completion')
 end
 
 function M.get_trigger_characters()
@@ -66,9 +66,7 @@ function M:complete(ctx, callback)
         local context = utils.get_context(ctx.context)
         utils.notify('Bilayer completion started', 'verbose')
 
-        local provider = require('bilayer.backends.' .. config.provider)
-
-        provider.complete(context, function(data)
+        routes.complete(config, 'completion', context, function(data)
             if not data then
                 callback()
                 return
@@ -91,7 +89,7 @@ function M:complete(ctx, callback)
                     insertTextMode = lsp.InsertTextMode.AdjustIndentation,
                     cmp = {
                         kind_hl_group = 'CmpItemKindBilayer',
-                        kind_text = config.provider_options[config.provider].name or config.provider,
+                        kind_text = routes.display_name(config, 'completion'),
                     },
                 })
             end
