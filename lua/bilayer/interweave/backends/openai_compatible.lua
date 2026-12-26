@@ -1,12 +1,16 @@
 local base = require 'bilayer.interweave.backends.openai_base'
 local utils = require 'bilayer.interweave.utils'
+local routes = require 'bilayer.ai_routes'
 
 local M = {}
 
 local notified_on_endpoint = false
 
 function M.complete(context, callback)
-    local options = vim.deepcopy(require('bilayer').config.interweave.provider_options.openai_compatible)
+    local options = routes.options_for(
+        context.request and context.request.route,
+        require('bilayer').config.interweave.provider_options.openai_compatible
+    )
     local api_key = utils.get_api_key(options.api_key)
 
     if not api_key then

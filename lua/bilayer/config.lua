@@ -293,6 +293,38 @@ local M = {
             disabled_auto_trigger_ft = {},
         },
     },
+    document_explainer = {
+        enable = true,
+        enabled = true,
+        keymap = 'K',
+        first_k = 'prepare', -- 'prepare' or 'original_only'
+        input_key = 'i',
+        reference_key = 'r',
+        retry_key = 'r',
+        clear_history_key = 'c',
+        diagnostic_key = 'd',
+        language = 'zh',
+        reference_context_lines = 3,
+        max_reference_chars = 6000,
+        diagnostic_context_lines = 3,
+        max_diagnostic_chars = 2000,
+        cache_max_chars = 2 * 1024 * 1024,
+        cache_max_entries = 16,
+        disabled_filetypes = {},
+        style_prompt = [[
+Write a clear Chinese Markdown learning card. Keep API names, identifiers, and
+code unchanged. Mark information that is not present in the source as “推断”.
+]],
+        task_prompt = [[
+Explain the API documentation below. Include: what it does, when to use it, a
+minimal correct example, parameters and return values, boundary conditions,
+common mistakes, and a short evidence section.
+]],
+        max_hover_chars = 12000,
+        max_context_chars = 2400,
+        max_output_chars = 16000,
+        request_timeout_ms = 3000,
+    },
     virtualtext = {
         -- Specify the filetypes to enable automatic virtual text completion,
         -- e.g., { 'python', 'lua' }. Note that you can still invoke manual
@@ -496,6 +528,60 @@ local M = {
     -- chat LLM cannot guarantee the exact number of completion items
     -- specified, as this parameter serves only as a prompt guideline.
     n_completions = 3,
+    -- Optional routes for workloads that need a different model or transport.
+    -- Existing completion settings remain the source of truth unless a route is
+    -- configured explicitly.
+    ai_routes = {
+        profiles = {
+            deepseek_fim = {
+                transport = 'openai_fim_compatible',
+                model = 'deepseek-v4-flash',
+                capabilities = { chat = false, fim = true, streaming = true },
+            },
+            deepseek = {
+                transport = 'openai_compatible',
+                model = 'deepseek-chat',
+                endpoint = 'https://api.deepseek.com/chat/completions',
+                api_key = 'DEEPSEEK_API_KEY',
+                timeout_ms = 20000,
+                stream = true,
+                effort_field = 'reasoning_effort',
+                capabilities = { chat = true, fim = false, streaming = true },
+            },
+            deepseek_reasoner = {
+                transport = 'openai_compatible',
+                model = 'deepseek-reasoner',
+                endpoint = 'https://api.deepseek.com/chat/completions',
+                api_key = 'DEEPSEEK_API_KEY',
+                timeout_ms = 30000,
+                stream = true,
+                effort_field = 'reasoning_effort',
+                capabilities = { chat = true, fim = false, streaming = true, effort = { 'low', 'medium', 'high' } },
+            },
+            codex = {
+                transport = 'codex_cli',
+                preset = 'codex',
+                timeout_ms = 30000,
+                extra_args = {},
+                capabilities = { chat = true, fim = false, streaming = false },
+            },
+            relay = {
+                transport = 'openai_compatible',
+                model = 'deepseek-chat',
+                endpoint = 'https://relay.example.com/v1/chat/completions',
+                api_key = 'MY_RELAY_API_KEY',
+                timeout_ms = 20000,
+                stream = true,
+                capabilities = { chat = true, fim = false, streaming = true, effort = { 'low', 'medium', 'high' } },
+            },
+        },
+        workloads = {
+            document_explainer = { provider = 'relay', model = 'deepseek-reasoner', effort = 'high' },
+            document_explainer_followup = { inherit = 'document_explainer', effort = 'medium' },
+            document_diagnostic = { inherit = 'document_explainer', effort = 'high' },
+        },
+        fallback = {},
+    },
     --  Length of context after cursor used to filter completion text.
     --
     -- This setting helps prevent the language model from generating redundant

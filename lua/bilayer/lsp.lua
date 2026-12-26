@@ -5,6 +5,7 @@ if vim.tbl_isempty(vim.api.nvim_get_hl(0, { name = 'LspKindBilayer' })) then
 end
 
 local utils = require 'bilayer.utils'
+local routes = require 'bilayer.ai_routes'
 
 M.augroup = vim.api.nvim_create_augroup('BilayerLSP', { clear = true })
 
@@ -121,9 +122,7 @@ M.request_handler['textDocument/completion'] = function(_, params, callback, not
         local context = utils.get_context(ctx)
         utils.notify('Bilayer completion started', 'verbose')
 
-        local provider = require('bilayer.backends.' .. config.provider)
-
-        provider.complete(context, function(data)
+        routes.complete(config, 'completion', context, function(data)
             if not data then
                 callback(nil, { isIncomplete = false, items = {} })
                 return
@@ -182,14 +181,14 @@ M.request_handler['textDocument/completion'] = function(_, params, callback, not
                         value = '```' .. (vim.bo.ft or '') .. '\n' .. result .. '\n```',
                     },
                     kind = vim.lsp.protocol.CompletionItemKind.Text,
-                    detail = config.provider_options[config.provider].name or config.provider,
+                    detail = routes.display_name(config, 'completion'),
                     -- for nvim-cmp
                     cmp = {
-                        kind_text = config.provider_options[config.provider].name or config.provider,
+                        kind_text = routes.display_name(config, 'completion'),
                         kind_hl = 'LspKindBilayer',
                     },
                     -- for blink-cmp
-                    kind_name = config.provider_options[config.provider].name or config.provider,
+                    kind_name = routes.display_name(config, 'completion'),
                     kind_hl_group = 'LspKindBilayer',
                 })
             end
@@ -262,9 +261,7 @@ M.request_handler['textDocument/inlineCompletion'] = function(_, params, callbac
         local context = utils.get_context(ctx)
         utils.notify('Bilayer inline completion started', 'verbose')
 
-        local provider = require('bilayer.backends.' .. config.provider)
-
-        provider.complete(context, function(data)
+        routes.complete(config, 'completion', context, function(data)
             if not data then
                 callback(nil, { items = {} })
                 return

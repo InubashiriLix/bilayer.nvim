@@ -30,6 +30,27 @@ return {
         end,
     },
     {
+        name = 'utils.make_curl_args treats HTTP error responses as failures',
+        run = function()
+            helpers.setup_root_config { request_timeout = 7 }
+            local utils = helpers.reload 'bilayer.utils'
+            local args = utils.make_curl_args('https://example.invalid', {
+                ['Content-Type'] = 'application/json',
+            }, '/tmp/request.json', 3)
+            local found_fail = false
+            local found_timeout = false
+            for index, value in ipairs(args) do
+                if value == '--fail-with-body' then
+                    found_fail = true
+                elseif value == '--max-time' and args[index + 1] == '3' then
+                    found_timeout = true
+                end
+            end
+            helpers.expect_truthy(found_fail)
+            helpers.expect_truthy(found_timeout)
+        end,
+    },
+    {
         name = 'utils.trim_completion_items skips whitespace-only completion items',
         run = function()
             helpers.setup_root_config()

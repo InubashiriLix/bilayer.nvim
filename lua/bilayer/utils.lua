@@ -856,6 +856,7 @@ end
 function M.new_sse_reader(get_text_fn)
     local parts = {}
     local pending = ''
+    local error_message = nil
     local stats = require 'bilayer.stats'
     ---@type bilayer.TokenUsage?
     local usage = nil
@@ -879,6 +880,11 @@ function M.new_sse_reader(get_text_fn)
 
             local ok, json = pcall(vim.json.decode, line)
             if not ok then
+                goto continue
+            end
+
+            if type(json.error) == 'table' then
+                error_message = vim.trim(tostring(json.error.message or json.error.code or 'provider_error'))
                 goto continue
             end
 
@@ -910,6 +916,9 @@ function M.new_sse_reader(get_text_fn)
         end,
         usage = function()
             return usage
+        end,
+        error = function()
+            return error_message
         end,
     }
 end
@@ -976,8 +985,9 @@ end
 ---@param end_point string
 ---@param headers table<string, string>
 ---@param data_file string
+---@param timeout_seconds integer?
 ---@return string[]
-function M.make_curl_args(end_point, headers, data_file)
+function M.make_curl_args(end_point, headers, data_file, timeout_seconds)
     local config = require('bilayer').config
     local curl_extra_args = M.get_or_eval_value(config.curl_extra_args)
     ---@cast curl_extra_args string[]
@@ -988,15 +998,19 @@ function M.make_curl_args(end_point, headers, data_file)
     end
 
     table.insert(args, '-L')
+    -- Treat HTTP 4xx/5xx responses as process failures so callers can apply
+    -- their configured fallback policy instead of displaying an error body.
+    table.insert(args, '--fail-with-body')
 
     for k, v in pairs(headers) do
         table.insert(args, '-H')
         table.insert(args, k .. ': ' .. v)
     end
 
-    if config.request_timeout > 0 then
+    timeout_seconds = timeout_seconds or config.request_timeout
+    if timeout_seconds and timeout_seconds > 0 then
         table.insert(args, '--max-time')
-        table.insert(args, tostring(config.request_timeout))
+        table.insert(args, tostring(timeout_seconds))
     end
 
     table.insert(args, '-d')

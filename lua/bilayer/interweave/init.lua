@@ -4,6 +4,7 @@ local edits = require 'bilayer.interweave.edits'
 local preview = require 'bilayer.interweave.preview'
 local utils = require 'bilayer.interweave.utils'
 local shared_utils = require 'bilayer.utils'
+local routes = require 'bilayer.ai_routes'
 
 local M = {}
 
@@ -97,7 +98,9 @@ local function clear_state(bufnr, state)
 end
 
 local function current_provider()
-    return require('bilayer').config.interweave.provider
+    local config = require 'bilayer'
+    local backend = routes.backend_for(config.config, 'interweave', 'interweave')
+    return backend or config.config.interweave.provider
 end
 
 ---@param opts? { flush_timeout?: integer, context_lines?: integer, diagnostic?: vim.Diagnostic, on_done?: fun() } flush_timeout bounds the recent-edits wait in milliseconds; defaults to recent_edits.flush_timeout. The other fields are passed to the context builder. on_done runs once the request settles, whether or not it produced a preview.
@@ -124,6 +127,9 @@ local function predict(opts)
     edits.flush(bufnr, { wait = true, timeout = opts and opts.flush_timeout })
 
     local current_context = context.build(bufnr, opts)
+    local route = opts and opts.provider and nil or routes.resolve(require('bilayer').config, 'interweave')
+    current_context.request = current_context.request or {}
+    current_context.request.route = route
     local provider_name = (opts and opts.provider) or current_provider()
     local ok, backend = pcall(require, 'bilayer.interweave.backends.' .. provider_name)
 
